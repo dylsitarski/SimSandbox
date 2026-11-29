@@ -1,6 +1,6 @@
 # 0055 — Open nodes saved, values inside subsystems, popped-out windows drawn on their own
 
-- **Status:** Accepted
+- **Status:** Accepted; `controls.open` superseded by [0115](0115-parameters-are-set-inputs-are-wired.md)
 - **Date:** 2026-10-24
 
 ## Context

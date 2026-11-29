@@ -1,9 +1,9 @@
 # 0115 — Parameters are set, inputs are wired; a node shows its interface
 
-- **Status:** Proposed
+- **Status:** Accepted (owner, 2026-11-29)
 - **Date:** 2026-11-29
 - **Answers:** [Q67](../open-questions.md) (owner, 2026-11-29), in part: what this ADR covers.
-- **Supersedes, when accepted:**
+- **Supersedes:**
   - [ADR 0075](0075-parameters-are-inputs-with-defaults.md) points 1, 2 and 5 (every parameter may be wired; value rows with ports);
   - [ADR 0106](0106-mechanism-forces-are-parameters.md) (the mechanism's forces are parameters);
   - [ADR 0053](0053-docked-panes-inspector-and-node-values.md)'s values on nodes and [ADR 0055](0055-open-nodes-subsystem-values-deferred-windows.md)'s `controls.open`;
@@ -87,9 +87,9 @@ In the examples today, only the cart-pole drives parameters: its three force wir
 
 **Not in this ADR** (owner, 2026-11-29): bodies and joints as nodes of the diagram joined by physical, acausal connections, assembled into one solver per tree. This is to be visited afterwards in its own ADR ([Q68](../open-questions.md)).
 
-**To settle when accepted:**
-- the field names `inputs` (parameters made inputs) and `show` (ports on the node);
-- whether a node keeps a one-line summary of its key values.
+**Settled by the owner (2026-11-29):** accepted with the field names `inputs` (parameters made inputs) and `show` (ports on the node).
+
+**Left for step 3:** whether a node keeps a one-line summary of its key values.
 
 **Order of work:**
 

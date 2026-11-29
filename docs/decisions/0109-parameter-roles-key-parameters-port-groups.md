@@ -1,6 +1,6 @@
 # 0109 — Block metadata: parameter roles, key parameters, port groups, descriptions
 
-- **Status:** Accepted (owner, 2026-11-21)
+- **Status:** Accepted; the `drive` role superseded by [0115](0115-parameters-are-set-inputs-are-wired.md)
 - **Date:** 2026-11-21
 - **Builds on:** [ADR 0108](0108-interface-synchronized-projections.md) (the interface, legibility first: this is its second step), [ADR 0107](0107-model-cards-and-agent-notes.md) (model cards), [ADR 0053](0053-docked-panes-inspector-and-node-values.md) and [ADR 0054](0054-controls-pane-pins-and-node-toggles.md) (pinned controls), [ADR 0074](0074-model-interfaces.md) (exposed parameters), [ADR 0039](0039-ai-agent-access.md)
 

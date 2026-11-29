@@ -1,6 +1,6 @@
 # 0106 — A mechanism's joint forces and body loads are parameters, not inputs
 
-- **Status:** Accepted (owner, 2026-11-20)
+- **Status:** Superseded by [0115](0115-parameters-are-set-inputs-are-wired.md)
 - **Date:** 2026-11-20
 - **Supersedes:** [ADR 0105](0105-mechanism-file-form.md) point 4's inputs and its settings `actuated` and `loaded`
 - **Builds on:** [ADR 0075](0075-parameters-are-inputs-with-defaults.md) (parameters are inputs with defaults: a wire may drive any parameter, read at every evaluation)

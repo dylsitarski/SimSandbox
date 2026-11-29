@@ -1,6 +1,6 @@
 # 0053 — Docked panes, an inspector, and values on nodes
 
-- **Status:** Accepted; the Controls, pins and values on nodes are amended by [0054](0054-controls-pane-pins-and-node-toggles.md)
+- **Status:** Accepted; values on nodes superseded by [0115](0115-parameters-are-set-inputs-are-wired.md)
 - **Date:** 2026-10-23
 - **Amended by:** [ADR 0110](0110-encapsulated-models.md) (the table of uses shows declared parameters)
 
