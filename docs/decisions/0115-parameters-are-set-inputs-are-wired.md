@@ -1,0 +1,132 @@
+# 0115 — Parameters are set, inputs are wired; a node shows its interface
+
+- **Status:** Proposed
+- **Date:** 2026-11-29
+- **Answers:** [Q67](../open-questions.md) (owner, 2026-11-29), in part: what this ADR covers.
+- **Supersedes, when accepted:**
+  - [ADR 0075](0075-parameters-are-inputs-with-defaults.md) points 1, 2 and 5 (every parameter may be wired; value rows with ports);
+  - [ADR 0106](0106-mechanism-forces-are-parameters.md) (the mechanism's forces are parameters);
+  - [ADR 0053](0053-docked-panes-inspector-and-node-values.md)'s values on nodes and [ADR 0055](0055-open-nodes-subsystem-values-deferred-windows.md)'s `controls.open`;
+  - the `drive` role of [ADR 0109](0109-parameter-roles-key-parameters-port-groups.md).
+- **Amends:** [ADR 0105](0105-mechanism-file-form.md) point 4 (which ports a mechanism has on its node).
+- **Block contract:** `PortSpec` gains an optional default ([block contract](../architecture/block-contract.md)); the `Block` trait is unchanged.
+
+## Context
+
+The owner wants the diagram to be the main place a person builds a model (2026-11-29), and found three problems with it:
+
+- **Too many values on a node.** The cart-pole's mechanism alone shows 33 values and 11 outputs.
+- **Nodes that do several things.** The cart-pole's controller holds both the balancing law and the grab spring. A mechanism grows a row of values and ports with every body.
+- **Parameters crowd nodes because they can be wired.** [ADR 0075](0075-parameters-are-inputs-with-defaults.md) made every parameter an input with a default, so every value needs a row with a port, in case it is driven. [ADR 0106](0106-mechanism-forces-are-parameters.md) then made the mechanism's forces parameters.
+
+The owner's principle: **one node does one digestible thing**. Detail is found by looking inside a node: in a deeper level of the diagram (ADR 0110), or in its block's own editor (the Definitions pane, ADR 0108).
+
+The root of all three is that a node's face shows everything the block contains. Folding unwired ports by zoom (the Structure lens, step 3) hides the crowding but does not remove it.
+
+In the examples today, only the cart-pole drives parameters: its three force wires into the mechanism.
+
+## Options considered
+
+**What a wire may feed**
+
+| Option | Pros | Cons |
+| --- | --- | --- |
+| A. As now: every parameter may be wired (ADR 0075) | Anything can be driven without planning | Every value needs a row and a port; nodes crowd; what is meant to be driven is not said |
+| **B. Parameters are set, not wired; inputs are wired and may have a default** | A node shows only what is meant to be fed; a block says which values it expects to be driven | Driving a value nobody expected needs one step ("Make it an input"); an older file's driven parameters convert |
+| C. Every parameter wireable, but hidden until wired | Nothing to convert | Hidden targets cannot be wired by dragging; the model still does not say what it expects |
+
+**What a node shows**
+
+| Option | Pros | Cons |
+| --- | --- | --- |
+| **A. The ports the model chooses for each block; a block type suggests them; wired ports always shown** | The node is the block's interface in this model; a mechanism with ten bodies can show two ports | One more field per block |
+| B. Every port, with groups collapsed | Nothing to choose | Still grows with every body; a collapsed group must be opened to wire |
+
+## Decision
+
+**B, then A.**
+
+1. **A parameter is set; it is not wired.** A person, a slider, a pin, a study, a run's schedule or a formula of declared parameters sets it. A connection may not end on a parameter. `check` refuses one, saying "make it an input" and how.
+2. **An input is what a wire feeds, and it may have a default.**
+   - A block type may give a scalar input a default (`PortSpec::default`).
+   - Unwired, an input with a default reads its value. That value is written in the block's `params` under the input's name, as a parameter's is (ADR 0075 point 2's one namespace stays). It is set the way parameters are (slider, pin, schedule, study).
+   - Wired, the wire replaces the value; lifting the wire gives the value back.
+   - An unwired input without a default stays an error, as now.
+   - What ADR 0075 decided about reading driven values (point 3: every evaluation, at the start for a starting value, at the study's run for a study) and about feedthrough (point 4) now applies to inputs with defaults.
+3. **Built-in types offer inputs with defaults for what is expected, but not required, to be driven** (owner). The mechanism's joint forces and torques and its bodies' `fx`, `fy` and `torque` become inputs with default 0, under ADR 0105's names, so the cart-pole's wires stay as written. Each built-in type is reviewed for others.
+4. **"Make it an input" is for values less expected to be driven** (owner).
+   - **In typed equations** it rewrites the line: `param k [N/m] = 2` becomes `input k [N/m] = 2`. `input NAME [unit] = number` is the form of an input with a default.
+   - **For other block types** it lists the parameter in the block's `inputs` field. The block then has an input of that name, with the parameter's value as its default. ADR 0075's machinery for driving a parameter is how this is done, so no block type needs changing.
+   - **"Make it a parameter"** reverses either, when nothing is wired to it.
+5. **A node shows the ports the model chooses** (owner).
+   - A block's `show` field lists the inputs and outputs on its node.
+   - Absent, the node shows what its type suggests (`PortSpec::shown`, true unless the type says otherwise).
+   - A wired port is always shown: connecting adds it to `show`.
+   - **The mechanism suggests its joints' coordinates and rates**: no force inputs, and no body rows. The model adds what it uses. Its pictures read the body rows whether they are shown or not.
+   - An output that is not shown is still read by views, probes and filters by name: observing stays open (ADR 0110 point 4). A wire needs it shown.
+6. **Values leave the node.**
+   - A node shows no parameter rows: no value rows, ports on values or expander.
+   - Values are in the Inspector, the Controls and the Definitions pane.
+   - `controls.open` is read and ignored.
+7. **One node, one thing** (the owner's principle), as guidance in the [interaction design](../design/interaction.md) and the examples:
+   - The cart-pole's controller becomes two nodes: its balancing law, and a **grab spring**, a model defined in the file and used, so it can be used again (pointer and a body's position in, force out).
+   - A mechanism's detail is its inside: the Definitions pane shows its picture and bodies today. Its bodies and joints as a small graph is a later step.
+8. **Older files convert as they are read** ([changing the file format](../guides/changing-the-file-format.md)):
+   - A connection into a built-in parameter that is now an input stays as written. This covers the cart-pole.
+   - A connection into another parameter: in typed equations, the `param` line becomes an `input` line with its value as default; in another type, the parameter is listed in the block's `inputs`.
+   - Into a declared parameter of a model defined in the file: that model gains an input of the same name, with the parameter's value as its default.
+   - Into one of a separate model file: reported with the fix, and left as written (as ADR 0110 does).
+   - A conversion note names this ADR.
+9. **Roles.** The `drive` role retires: its parameters become inputs with defaults (point 3). The other roles stay.
+10. **Discoverable** ([ADR 0039](0039-ai-agent-access.md)):
+    - `describe` lists each input's default and whether its type shows it.
+    - `check` lists what is shown, and refuses a wire into a parameter with the fix.
+    - The card lists a block's inputs with defaults apart from those wired.
+    - Python gains `Model.make_input(key)`, `Model.make_parameter(key)` and `Model.show(block, ports)`.
+    - Agents follow the same rules.
+
+**Not in this ADR** (owner, 2026-11-29): bodies and joints as nodes of the diagram joined by physical, acausal connections, assembled into one solver per tree. This is to be visited afterwards in its own ADR ([Q68](../open-questions.md)).
+
+**To settle when accepted:**
+- the field names `inputs` (parameters made inputs) and `show` (ports on the node);
+- whether a node keeps a one-line summary of its key values.
+
+**Order of work:**
+
+1. Kernel and file:
+   - `PortSpec::default` and `PortSpec::shown`;
+   - an unwired input with a default reads its value from `params`;
+   - wires into parameters refused, with the fix;
+   - a block's `inputs` (parameters made inputs) and `show`;
+   - typed equations' `input NAME [unit] = number`;
+   - the conversion, `describe`, `check` and Python.
+2. The mechanism's forces as inputs with default 0, and what it suggests showing. The `drive` role retired; built-in types reviewed.
+3. The diagram:
+   - nodes show their chosen ports, with no value rows;
+   - **Make it an input**, **Make it a parameter** and **Show on the node** in the Inspector and Definitions;
+   - connecting by intent (`wiring.rs`) offers inputs only;
+   - the Structure lens's folding is reviewed against shown ports.
+4. The cart-pole example as three parts: the mechanism, its balancing law, and a grab spring used from a model defined in the file.
+5. A mechanism's bodies and joints as a graph in the Definitions pane.
+
+## Consequences
+
+- **A node says what the block is for in this model:** what it expects to be fed and what the model reads from it.
+- **Driving a value nobody expected takes one step,** "Make it an input". This is the cost of saying what is expected.
+- **Smaller nodes make more of them affordable,** so models split into parts that each do one thing. Used models (ADR 0110) make a split part reusable.
+- **Several things change or go:**
+  - connecting by intent loses its parameter targets;
+  - the Structure lens's value rows go;
+  - folding to wired ports matters less once each block shows only its chosen ports.
+- **Documents to update when built:**
+  - the [block contract](../architecture/block-contract.md);
+  - the [mechanism reference](../reference/mechanisms.md);
+  - the [typed equations reference](../reference/typed-equations.md);
+  - the [headless guide](../guides/headless.md);
+  - the [interaction design](../design/interaction.md);
+  - the model file schema.
+
+**Concepts added or removed** ([concept list](../architecture/overview.md#concepts)):
+- **Removed:** the driven parameter. A value is either set (a parameter) or fed (an input).
+- **Added:** an input's default. Without it, every force a mechanism can take would need a wire, or would have to be a parameter, which is what crowded the nodes.
+- **Added:** the ports a block shows, which a model chooses. A block type's full list of ports is not the interface the model uses. The existing interface concept (ADR 0074, 0110) is a model's, not a block's.

@@ -43,6 +43,7 @@
 - 2026-11-27: the Structure lens, step 3: `Diagram::fold`, `Node::{shows, row_of, rows_on, hidden, port_rows, role, stateful}`, the zoom ladder (0.5 components, 0.9 all ports), **Detail** with four choices, `render --diagram --wired`.
 - 2026-11-28: the Structure lens, step 4: `wiring::{sources, pairs, fits}`, **Wire into it…**, the **wire** handle and its window (`app/wiring.rs`), drops on the Overview and the diagram (`Request::Wire`), `simsandbox sources`, `Model.sources()`. The Structure lens's order of work is done.
 - 2026-11-28: Definitions, first increment: `simsandbox_session::definition` (`declares`, `definition`), `Session::outputs_of`, `Views::state_for`, the Definitions pane (`Pane::Definitions`, `"definitions"` in layouts), Show definition going there, `explain --definition`, `Model.definition()`.
+- 2026-11-29: owner's review of the diagram (Q67): one node, one thing; parameters set, inputs wired. Answers: built-in types offer inputs with defaults for what is expected to be driven, "Make it an input" for the rest; the model chooses what a node shows; physical connections later (Q68). [ADR 0115](../decisions/0115-parameters-are-set-inputs-are-wired.md) drafted (proposed).
 
 ## Left open
 
