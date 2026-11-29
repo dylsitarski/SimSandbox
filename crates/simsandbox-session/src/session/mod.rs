@@ -827,6 +827,28 @@ impl Session {
         result.map(|_| ())
     }
 
+    /// Set the ports block `block`'s node shows (ADR 0115 point 5), at
+    /// `scope`, in the file and in what runs; nothing restarts, as for a
+    /// node's place.
+    pub fn set_show_in(
+        &mut self,
+        scope: &crate::diagram::Scope,
+        block: &str,
+        ports: Vec<String>,
+    ) -> Result<(), String> {
+        let mut file = std::mem::take(&mut self.file);
+        let edit = crate::diagram::Edit::ShowPorts {
+            block: block.into(),
+            ports: ports.clone(),
+        };
+        let result = crate::diagram::apply_in(&mut file, scope, &Registry::new(), &edit);
+        self.file = file;
+        if let Some(b) = self.flat.blocks.iter_mut().find(|b| b.name == block) {
+            b.show = ports;
+        }
+        result.map(|_| ())
+    }
+
     /// Whether any block starts from a saved state instead of its
     /// parameters.
     pub fn has_start_states(&self) -> bool {

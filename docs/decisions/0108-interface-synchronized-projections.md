@@ -123,5 +123,6 @@ As in the report, section 5: keep and fix the canvas (A), text first (B), stage 
   - A line is read by its first word or its left side (`definition::declares`), not by the typed-equations front end, which stays private to `simsandbox-eq`; a line it cannot read shows without a value.
   - Tests: the cart-pole controller's sheet (a parameter with its unit and note, an input's wired value, a defined output, every line), a mechanism with its picture, a study, a use, a plain block; the pane painted for the controller and the mechanism, the bodies drawn after a run; Show definition going to the pane; the CLI and Python.
   - Not yet: lines as typeset maths (they are monospace text); a block type or plugin supplying its own definition form, which waits for the plugin interface (point 5's next item); editing a value in place on the sheet.
+- **Since ADR 0115 (2026-11-29):** nodes show their chosen ports and no values; the Structure lens's folding works within the ports the model shows.
 - Not yet: Definitions beyond the first increment (above); the Inspector's own headless form beyond `explain` (the card carries the same facts). (point 5's fourth step), then default pictures, one selection, the Structure lens, Definitions.
 

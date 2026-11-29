@@ -39,6 +39,15 @@ Architecture: [visualization](../architecture/visualization.md) ([ADR 0015](../d
 2. Code: a Python (later Julia) API that produces the same graph.
 3. Natural language: an AI assistant drafts Blocks and equations; the result is ordinary, editable model code that passes the same unit and validation checks.
 
+## One node, one thing
+
+The diagram is where a person builds a model (owner, 2026-11-29; [ADR 0115](../decisions/0115-parameters-are-set-inputs-are-wired.md)). Each node does one digestible thing and shows only its interface.
+
+- **A node shows what is fed and what is read:** the inputs and outputs the model chooses (**On the node…**), and every wired port. Values are not on nodes: they are in the Inspector, the Controls and the Definitions pane.
+- **A wire feeds an input.** Parameters are set (by a person, a slider, a study, a schedule). A value that must be driven is made an input (**Make an input…**), keeping its value as its default.
+- **Split a node that does two things.** The cart-pole's controller holds a balancing law and a grab spring: two parts, the spring a model used, so it can be used again.
+- **Detail is inside:** a deeper level of the diagram (a used model, ADR 0110) or the block's own editor (the Definitions pane, ADR 0108).
+
 ## Labels in the UI
 
 Speed and accuracy labels appear on the model, on every plot and on every export, with the Block that sets each limit ([method classification](../architecture/method-classification.md)).

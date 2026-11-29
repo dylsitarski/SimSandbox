@@ -89,7 +89,7 @@ In the examples today, only the cart-pole drives parameters: its three force wir
 
 **Settled by the owner (2026-11-29):** accepted with the field names `inputs` (parameters made inputs) and `show` (ports on the node).
 
-**Left for step 3:** whether a node keeps a one-line summary of its key values.
+**Settled in step 3 (2026-11-29):** a node keeps no summary of its values; key values stay in the Inspector, the Controls and the Overview, so the node is its interface alone.
 
 **Order of work:**
 
@@ -168,3 +168,20 @@ In the examples today, only the cart-pole drives parameters: its three force wir
   - **The `drive` role is retired:** `ParamRole::Drive` goes. In typed equations `param F … as drive` is converted on reading to `input F … = value` (with ` = 1` where no value was written).
   - **The Inspector, the Overview and the card** group inputs with defaults first ("inputs with defaults", the card's `input` group), then the roles. Inputs at 0 that nothing feeds are counted, not listed, as drive parameters were.
   - Tests: the `as drive` conversion; what the cart-pole's node shows, by suggestion, by `show` and by wire; the heat rod's ends; the card's group; the Inspector's groups.
+- **Step 3 (2026-11-29), the diagram:**
+  - **A node's ports** (`simsandbox-session/src/diagram.rs`). Its inputs with defaults (its type's, typed `input … = …` lines, those the model made) are input ports after its own, not values. `Node::shown` holds what the model shows: the block's `show`, else its type's suggestion and its made inputs, and every wired port (`show_wired`, also for what the data layer reads). The painter and the canvas draw and hit only those (`Node::shows`). The Structure lens's folding to wired ports at middle zoom works within them, and its hint counts only the ports the model shows.
+  - **Values leave the node:** `Node::value_rows` is 0, so no value rows, ports on values or expander. A wire into a used model's declared parameter, which acts as its input, ends at an input port of that name on the use's node (`driven_to_ports`). Expanded in place, it reaches the inner inputs the parameter sets.
+  - **Edits:**
+    - `Edit::MakeInput` and `Edit::MakeParameter`: a typed line rewritten, else the block's `inputs`; refused while wired.
+    - `Edit::ShowPorts`: the block's `show`. It changes only the layout: the app saves it through the session (`Session::set_show_in`) without restarting, as a node's place.
+  - **In the app:** **On the node…** (a checkbox per port, wired ones fixed; "What its type suggests" clears `show`), **Make an input…** and **Make a parameter…**, in the Inspector under what the block does and atop the Definitions pane.
+  - Connecting by intent offers inputs only, those with defaults among them. A port the model does not show is not a drop target while a wire is drawn: connect to it by intent, or show it.
+  - Typing a value on a node, and the canvas's toggles exposing a value inside a used model (ADR 0074), go with the value rows. Values are changed in the Inspector, and exposed there or with **Expose** (ADR 0110).
+  - Tests:
+    - the cart-pole's node (its wired forces as input ports, its idle forces present but not shown, its joints, no value rows);
+    - the edits (a typed line, a mechanism's `inputs`, refused while wired, `ShowPorts` changing no model);
+    - the app saving what a node shows without a restart, and its menus drawing;
+    - a wire dropped on and lifted off a force on the canvas;
+    - the forced spring's wire into a use and expanded.
+
+    The tests of values typed on nodes and wires dropped on values went with them.

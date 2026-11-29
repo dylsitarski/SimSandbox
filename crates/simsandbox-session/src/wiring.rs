@@ -57,8 +57,9 @@ fn same_unit(a: &str, b: &str) -> bool {
     }
 }
 
-/// What can be fed on node `to`: its inputs, then its parameter values,
-/// each with its unit, shape and whether something feeds it now.
+/// What can be fed on node `to`: its inputs (inputs with defaults among
+/// them, ADR 0115), each with its unit, shape and whether something feeds
+/// it now.
 fn targets(d: &Diagram, to: usize) -> Vec<(String, String, Shape, bool, bool)> {
     let n = &d.nodes[to];
     let fed = |name: &str| d.wires.iter().any(|w| w.to_name == name);
@@ -69,15 +70,6 @@ fn targets(d: &Diagram, to: usize) -> Vec<(String, String, Shape, bool, bool)> {
             let now = fed(&key);
             (key, p.unit.clone(), p.shape, now, false)
         })
-        .chain(
-            n.values
-                .iter()
-                .filter(|v| v.input && v.formula.is_none())
-                .map(|v| {
-                    let now = v.driven.is_some() || v.exposed.is_some();
-                    (v.key.clone(), v.unit.clone(), Shape::Scalar, now, true)
-                }),
-        )
         .collect()
 }
 

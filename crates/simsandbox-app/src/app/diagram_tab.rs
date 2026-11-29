@@ -83,6 +83,15 @@ impl SimApp {
                 }
                 Outcome::Open(name) => self.open_block(m, &name),
                 Outcome::Wire(from, to) => self.offer_wiring(&from, &to),
+                Outcome::Shown(scope, block, ports) => {
+                    if let Some(live) = &self.session {
+                        live.send(None, move |s, c| {
+                            if let Err(e) = s.set_show_in(&scope, &block, ports) {
+                                c.error(e);
+                            }
+                        });
+                    }
+                }
                 Outcome::Error(e) => self.error = Some(e),
                 Outcome::Placed {
                     filters,

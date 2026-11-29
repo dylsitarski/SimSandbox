@@ -188,6 +188,8 @@ impl SimApp {
                 plot
             })
             .inner;
+        // Its interface in this model (ADR 0115).
+        ui.horizontal(|ui| self.interface_menus(ui, block));
         let m = &part["method"];
         let fused: Vec<&str> = part["fused"]["with"]
             .as_array()

@@ -231,7 +231,28 @@ fn splice(d: &mut Diagram, i: usize, mut sub: Diagram, full: &str) {
                 .get(w0.to.1)
                 .map(|p| p.name.clone())
                 .unwrap_or_default();
-            inner(d, true, &port)
+            let fed = inner(d, true, &port);
+            if fed.is_empty() {
+                // A declared parameter acting as the use's input (ADR
+                // 0115): the inner inputs with defaults it sets.
+                let head = format!("par:{name}/");
+                let set: Vec<String> = d
+                    .exposed
+                    .iter()
+                    .filter(|(k, v)| k.starts_with(&head) && **v == port)
+                    .map(|(k, _)| k[head.len()..].to_string())
+                    .collect();
+                set.iter()
+                    .filter_map(|t| {
+                        let (block, param) = t.split_once('.')?;
+                        let k = d.node(&format!("{name}/{block}"))?;
+                        let j = d.nodes[k].inputs.iter().position(|p| p.name == param)?;
+                        Some((k, j))
+                    })
+                    .collect()
+            } else {
+                fed
+            }
         } else {
             vec![w0.to]
         };
@@ -764,8 +785,9 @@ mod tests {
         let mut d = Diagram::new(&f, &r);
         d.expand(&f, &r, &["held".into()]);
         let mass = d.node("held/mass").unwrap();
-        let w = d.wires.iter().find(|w| w.param && w.to.0 == mass).unwrap();
-        assert_eq!(d.nodes[mass].values[w.to.1].name, "F");
+        // An input with a default inside (ADR 0115): a port.
+        let w = d.wires.iter().find(|w| w.to.0 == mass && !w.param).unwrap();
+        assert_eq!(d.nodes[mass].inputs[w.to.1].name, "F");
         // Lifted from inside the outline: the use's wire goes.
         let (_, e) = route(
             &d,

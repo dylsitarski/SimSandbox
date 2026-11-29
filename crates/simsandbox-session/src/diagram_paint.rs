@@ -651,7 +651,8 @@ impl View {
     /// Where a node's values are opened and closed: the top-right corner
     /// of its header, on nodes with values, when they can be shown.
     pub fn expander(&self, origin: Pos2, n: &Node) -> Option<Rect> {
-        if n.values.is_empty() || self.zoom < SHOW_VALUES || self.compact() {
+        // Values leave the node (ADR 0115 point 6): nothing to open.
+        if n.values.is_empty() || self.zoom < SHOW_VALUES || self.compact() || n.value_rows() == 0 {
             return None;
         }
         let r = self.node_rect(origin, n);

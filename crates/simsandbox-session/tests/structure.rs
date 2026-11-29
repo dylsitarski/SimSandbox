@@ -32,7 +32,8 @@ fn wires_between_two_blocks_are_one_bundle_named_by_their_group() {
     assert_eq!(find("hand", "control").2, "pointer");
     assert_eq!(find("hand", "control").3, 4);
     // The controller's forces drive the mechanism's parameters.
-    assert_eq!(find("control", "cartpole").2, "3 drives");
+    // Into the mechanism's forces, inputs with defaults (ADR 0115).
+    assert_eq!(find("control", "cartpole").2, "3 wires");
     // The joints come back to the controller: a loop, one bundle.
     let back = find("cartpole", "control");
     assert_eq!(back.2, "joints");
@@ -173,11 +174,10 @@ fn a_folded_block_draws_its_wired_ports_and_counts_the_rest() {
             "hinge_rate"
         ]
     );
-    assert_eq!(
-        n.hidden(),
-        n.inputs.len() + n.outputs.len() - n.rows_on(Causality::Input) - shown.len()
-    );
-    assert!(n.height() < whole);
+    // Every port the model shows is wired here: none folded away. What it
+    // does not show (energy, the body rows) is not counted (ADR 0115).
+    assert_eq!(n.hidden(), 0);
+    assert!(n.height() <= whole);
     // Every wire still ends at a port that is drawn.
     for w in &d.wires {
         assert!(
@@ -237,9 +237,117 @@ fn what_fits_an_input_or_parameter_is_offered_by_unit_and_name() {
         .all(|p| p.from.starts_with("control.") && p.to.starts_with("cartpole.")));
     let first_replacing = p.iter().position(|p| p.replaces).unwrap_or(p.len());
     assert!(p[first_replacing..].iter().all(|p| p.replaces));
+    // A force nothing feeds, an input with a default (ADR 0115), can be.
     assert!(
-        p.iter().any(|p| p.drives && !p.replaces),
+        p.iter().any(|p| p.to == "cartpole.cart_fx" && !p.replaces),
         "an idle force can be driven"
     );
     assert!(pairs(&d, "control", "control").is_empty());
+}
+
+#[test]
+fn a_node_shows_its_interface_and_no_values() {
+    // ADR 0115 points 5 and 6.
+    use simsandbox_core::block::Causality;
+    let d = diagram("Cart-pole");
+    let n = &d.nodes[d.node("cartpole").unwrap()];
+    let shown = |c: Causality, ports: &[simsandbox_session::diagram::Port]| -> Vec<String> {
+        (0..ports.len())
+            .filter(|&k| n.shows(c, k))
+            .map(|k| ports[k].name.clone())
+            .collect()
+    };
+    // Its wired forces are input ports; the others are there, not shown.
+    assert_eq!(
+        shown(Causality::Input, &n.inputs),
+        ["slider_force", "pole_fx", "pole_fy"]
+    );
+    assert!(n.inputs.iter().any(|p| p.name == "pole_torque"));
+    assert_eq!(
+        shown(Causality::Output, &n.outputs),
+        [
+            "slider_position",
+            "slider_speed",
+            "hinge_angle",
+            "hinge_rate"
+        ]
+    );
+    // No value rows, and the forces are not values.
+    assert_eq!(n.value_rows(), 0);
+    assert!(!n.values.iter().any(|v| v.name == "slider_force"));
+}
+
+#[test]
+fn an_input_is_made_and_unmade_and_a_node_shows_what_is_chosen() {
+    use simsandbox_session::diagram::{apply, Edit};
+    let e = EXAMPLES
+        .iter()
+        .find(|e| e.name.starts_with("Cart-pole"))
+        .unwrap();
+    let (mut f, _) = simsandbox_file::ModelFile::from_json(e.text).unwrap();
+    let r = registry();
+    // Typed equations: the line.
+    apply(
+        &mut f,
+        &r,
+        &Edit::MakeInput {
+            key: "control.ks".into(),
+        },
+    )
+    .unwrap();
+    let control = f.blocks.iter().find(|b| b.name == "control").unwrap();
+    assert!(control
+        .equations
+        .iter()
+        .any(|l| l.trim_start().starts_with("input ks")));
+    apply(
+        &mut f,
+        &r,
+        &Edit::MakeParameter {
+            key: "control.ks".into(),
+        },
+    )
+    .unwrap();
+    let control = f.blocks.iter().find(|b| b.name == "control").unwrap();
+    assert!(control
+        .equations
+        .iter()
+        .any(|l| l.trim_start().starts_with("param ks")));
+    // Another type: its inputs.
+    apply(
+        &mut f,
+        &r,
+        &Edit::MakeInput {
+            key: "cartpole.pole_mass".into(),
+        },
+    )
+    .unwrap();
+    let cartpole = f.blocks.iter().find(|b| b.name == "cartpole").unwrap();
+    assert_eq!(cartpole.inputs, ["pole_mass"]);
+    let d = Diagram::new(&f, &r);
+    let n = &d.nodes[d.node("cartpole").unwrap()];
+    let k = n.inputs.iter().position(|p| p.name == "pole_mass").unwrap();
+    assert!(
+        n.shows(simsandbox_core::block::Causality::Input, k),
+        "a made input is shown"
+    );
+    // Refused while wired.
+    let wired = Edit::MakeParameter {
+        key: "cartpole.slider_force".into(),
+    };
+    assert!(apply(&mut f, &r, &wired)
+        .unwrap_err()
+        .contains("wire feeds"));
+    // What the node shows: only the layout.
+    let show = Edit::ShowPorts {
+        block: "cartpole".into(),
+        ports: vec!["energy".into()],
+    };
+    assert!(!show.changes_model());
+    apply(&mut f, &r, &show).unwrap();
+    let d = Diagram::new(&f, &r);
+    let n = &d.nodes[d.node("cartpole").unwrap()];
+    let energy = n.outputs.iter().position(|p| p.name == "energy").unwrap();
+    assert!(n.shows(simsandbox_core::block::Causality::Output, energy));
+    assert!(simsandbox_session::describe::check(&f.to_json(), &r)["ok"] == true);
 }

@@ -28,6 +28,8 @@ const UNDO_DEPTH: usize = 100;
 /// What the app should do after a frame of the canvas.
 #[derive(Debug, PartialEq)]
 pub enum Outcome {
+    /// The ports a node shows changed (ADR 0115): saved, no restart.
+    Shown(Scope, String, Vec<String>),
     /// A block dropped on another: offer the connections that fit.
     Wire(String, String),
     /// Open this model file (it loads), from t = 0, then log the notes.
@@ -1311,7 +1313,7 @@ impl DiagramTab {
         let scope = self.scope.clone();
         let (moves, rest): (Vec<Edit>, Vec<Edit>) = edits
             .into_iter()
-            .partition(|e| matches!(e, Edit::Move { .. }));
+            .partition(|e| matches!(e, Edit::Move { .. } | Edit::ShowPorts { .. }));
         if self.draft.is_some() || rest.iter().any(Edit::changes_model) {
             self.rebuild(
                 base,
@@ -1325,6 +1327,11 @@ impl DiagramTab {
         let mut recorder_at = None;
         let mut model_moves = Vec::new();
         for e in moves {
+            // What a node shows: the file, no restart (ADR 0115).
+            if let Edit::ShowPorts { block, ports } = e {
+                out.push(Outcome::Shown(scope.clone(), block, ports));
+                continue;
+            }
             let Edit::Move { block, at } = e else {
                 continue;
             };

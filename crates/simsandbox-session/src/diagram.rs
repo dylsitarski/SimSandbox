@@ -105,6 +105,10 @@ pub struct Node {
     /// Which inputs and which outputs have a wire, as [`Diagram::fold`]
     /// found them.
     pub wired: [Vec<bool>; 2],
+    /// Which inputs and outputs the model shows on the node (ADR 0115
+    /// point 5): its `show`, else its type's suggestion, and every wired
+    /// one. Empty is every port (data-layer nodes, uses).
+    pub shown: [Vec<bool>; 2],
 }
 
 /// A parameter value shown on a node.
@@ -140,7 +144,8 @@ impl Node {
             Causality::Input => 0,
             Causality::Output => 1,
         };
-        !self.folded || self.wired[side].get(k).copied().unwrap_or(false)
+        let shown = self.shown[side].get(k).copied().unwrap_or(true);
+        shown && (!self.folded || self.wired[side].get(k).copied().unwrap_or(false))
     }
 
     /// The row port `k` is drawn in, among the ports drawn on its side.
@@ -159,10 +164,16 @@ impl Node {
     }
 
     /// How many ports are not drawn (folded away).
+    /// How many of the ports the model shows are folded away (unwired, at
+    /// middle zoom); the ports the model does not show are not counted.
     pub fn hidden(&self) -> usize {
-        self.inputs.len() + self.outputs.len()
-            - self.rows_on(Causality::Input)
-            - self.rows_on(Causality::Output)
+        let count = |side: usize, n: usize, c: Causality| {
+            (0..n)
+                .filter(|&k| self.shown[side].get(k).copied().unwrap_or(true) && !self.shows(c, k))
+                .count()
+        };
+        count(0, self.inputs.len(), Causality::Input)
+            + count(1, self.outputs.len(), Causality::Output)
     }
 
     /// The rows of ports drawn, and below them, on a folded node with
@@ -194,14 +205,9 @@ impl Node {
     /// Rows of values drawn: all of them while the node is open, else
     /// the driven ones, which come first (their wires end there, ADR 0075).
     pub fn value_rows(&self) -> usize {
-        if self.open {
-            self.values.len()
-        } else {
-            self.values
-                .iter()
-                .take_while(|v| v.driven.is_some())
-                .count()
-        }
+        // Values leave the node (ADR 0115 point 6): they are in the
+        // Inspector, the Controls and the Definitions pane.
+        0
     }
 
     /// Where a wire driving value `k` attaches: the left of its row.
@@ -760,6 +766,8 @@ impl Diagram {
             }
         }
         drive_values(&mut nodes, &mut wires);
+        driven_to_ports(&mut nodes, &mut wires);
+        show_wired(&mut nodes, &wires);
         // What each block does (the card's roles, ADR 0108).
         let stateful: BTreeMap<String, bool> =
             nodes.iter().map(|n| (n.name.clone(), n.stateful)).collect();
@@ -811,6 +819,8 @@ impl Diagram {
         for n in &mut self.nodes {
             n.folded = n.is_block() && !unfold(&n.name);
         }
+        // What the data layer reads is shown too.
+        show_wired(&mut self.nodes, &self.wires);
     }
 
     /// [`Diagram::bounds`], with nodes drawn as their headers if `compact`
@@ -1172,6 +1182,49 @@ fn value_of(nodes: &[Node], index: &BTreeMap<String, usize>, to: &str) -> Option
     Some((n, k))
 }
 
+/// A wire into a value (a used model's declared parameter acting as its
+/// input, ADR 0115) ends at an input port of that name, added to the node,
+/// since values are not drawn.
+fn driven_to_ports(nodes: &mut [Node], wires: &mut [Wire]) {
+    for w in wires.iter_mut().filter(|w| w.param) {
+        let n = &mut nodes[w.to.0];
+        let Some(v) = n.values.get(w.to.1).cloned() else {
+            continue;
+        };
+        let k = match n.inputs.iter().position(|p| p.name == v.name) {
+            Some(k) => k,
+            None => {
+                n.inputs.push(Port {
+                    name: v.name.clone(),
+                    unit: v.unit.clone(),
+                    shape: Shape::Scalar,
+                    group: None,
+                });
+                if !n.shown[0].is_empty() {
+                    n.shown[0].push(true);
+                }
+                n.inputs.len() - 1
+            }
+        };
+        w.to.1 = k;
+        w.param = false;
+    }
+}
+
+/// Every wired port is shown, whatever the model says (ADR 0115 point 5).
+fn show_wired(nodes: &mut [Node], wires: &[Wire]) {
+    for w in wires {
+        if let Some(s) = nodes[w.from.0].shown[1].get_mut(w.from.1) {
+            *s = true;
+        }
+        if !w.param {
+            if let Some(s) = nodes[w.to.0].shown[0].get_mut(w.to.1) {
+                *s = true;
+            }
+        }
+    }
+}
+
 /// Mark the values wires drive and list them first on their nodes, so a
 /// closed node still shows where its wires end; wires follow the values.
 pub(crate) fn drive_values(nodes: &mut [Node], wires: &mut [Wire]) {
@@ -1226,6 +1279,7 @@ fn node(
     let mut method = b.method.name.clone();
     let mut values = Vec::new();
     let mut stateful = false;
+    let mut shown = [Vec::new(), Vec::new()];
     let (mut inputs, outputs, error) = match build(b, registry, folder) {
         Ok(block) => {
             stateful = !block.spec().states.is_empty() || !block.spec().tables.is_empty();
@@ -1258,11 +1312,40 @@ fn node(
                 });
             }
             values.sort_by_key(|v| v.initial);
-            (
-                ports(block.spec(), Causality::Input),
-                ports(block.spec(), Causality::Output),
-                None,
-            )
+            let spec = block.spec();
+            // Its inputs with defaults are input ports (ADR 0115), after
+            // its own; they are not values.
+            let made = |name: &str| b.inputs.iter().any(|i| i == name);
+            values.retain(|v| {
+                !spec
+                    .params
+                    .iter()
+                    .any(|p| p.name == v.name && (p.input || made(&p.name)))
+            });
+            let mut inputs = ports(spec, Causality::Input);
+            let mut shown_in: Vec<bool> = spec.inputs().map(|p| p.shown).collect();
+            for p in spec.params.iter().filter(|p| p.input || made(&p.name)) {
+                inputs.push(Port {
+                    name: p.name.clone(),
+                    unit: unit_text(&p.unit),
+                    shape: Shape::Scalar,
+                    group: None,
+                });
+                shown_in.push(p.shown || made(&p.name));
+            }
+            let outputs = ports(spec, Causality::Output);
+            let mut shown_out: Vec<bool> = spec.outputs().map(|p| p.shown).collect();
+            // What the model shows, where it says (ADR 0115 point 5).
+            if !b.show.is_empty() {
+                for (k, p) in inputs.iter().enumerate() {
+                    shown_in[k] = b.show.contains(&p.name);
+                }
+                for (k, p) in outputs.iter().enumerate() {
+                    shown_out[k] = b.show.contains(&p.name);
+                }
+            }
+            shown = [shown_in, shown_out];
+            (inputs, outputs, None)
         }
         Err(e) => (Vec::new(), Vec::new(), Some(e)),
     };
@@ -1272,6 +1355,10 @@ fn node(
         if let Some(k) = inputs.iter().position(|p| p.name == "activate") {
             let port = inputs.remove(k);
             inputs.insert(0, port);
+            if k < shown[0].len() {
+                let s = shown[0].remove(k);
+                shown[0].insert(0, s);
+            }
         }
         settings.insert("activate".into(), mode.clone());
     }
@@ -1304,6 +1391,7 @@ fn node(
         status: None,
         settings,
         stateful,
+        shown,
         ..Default::default()
     }
 }
@@ -1645,6 +1733,16 @@ pub enum Edit {
         key: String,
         text: String,
     },
+    /// "Make it an input" (ADR 0115 point 4): the parameter `block.param`
+    /// becomes an input with its value as default; in typed equations its
+    /// `param` line becomes `input`, else it is listed in `inputs`.
+    MakeInput { key: String },
+    /// "Make it a parameter": the reverse, refused while a wire feeds it.
+    MakeParameter { key: String },
+    /// The ports block `block`'s node shows (ADR 0115 point 5): its `show`.
+    /// Empty shows what its type suggests. Only the layout: never restarts
+    /// the run.
+    ShowPorts { block: String, ports: Vec<String> },
 }
 
 impl Edit {
@@ -1666,7 +1764,7 @@ impl Edit {
 
     /// Whether the edit changes the model (and so rebuilds and restarts).
     pub fn changes_model(&self) -> bool {
-        !matches!(self, Edit::Move { .. }) && !self.data_only()
+        !matches!(self, Edit::Move { .. } | Edit::ShowPorts { .. }) && !self.data_only()
     }
 
     /// Whether the edit changes only filters and views, which apply to the
@@ -2062,6 +2160,17 @@ fn edit_level(
             } else {
                 format!("{block} has no restart input")
             })
+        }
+        Edit::MakeInput { key } => make_input(l, key),
+        Edit::MakeParameter { key } => make_parameter(l, key),
+        Edit::ShowPorts { block, ports } => {
+            let entry = l
+                .blocks
+                .iter_mut()
+                .find(|b| b.name == *block)
+                .ok_or_else(|| format!("no block '{block}'"))?;
+            entry.show.clone_from(ports);
+            Ok(String::new())
         }
         Edit::Review { block } => {
             if block.is_empty() {
@@ -3671,13 +3780,13 @@ mod tests {
         let car1 = &d.nodes[d.node("car1").unwrap()];
         let names: Vec<&str> = car1.values.iter().map(|v| v.name.as_str()).collect();
         assert_eq!(names, ["mass"]);
-        // Closed, a node is as tall as its ports; open, its values add rows.
+        // Values leave the node (ADR 0115 point 6): open or not, a node is
+        // as tall as its ports.
         let closed: Vec<f64> = d.nodes.iter().map(Node::height).collect();
         for n in &mut d.nodes {
             n.open = true;
         }
-        assert!(d.height_check());
-        assert!(d.nodes.iter().zip(closed).all(|(n, h)| n.height() >= h));
+        assert!(d.nodes.iter().zip(closed).all(|(n, h)| n.height() == h));
         // The running values replace the file's.
         let s = crate::Session::load("p", &f.to_json(), &r).unwrap();
         let mut rows = s.params();
@@ -3692,16 +3801,6 @@ mod tests {
             car2.values.iter().find(|v| v.name == "mass").unwrap().value,
             1234.0
         );
-    }
-
-    impl Diagram {
-        /// Nodes with values are taller by their value rows.
-        fn height_check(&self) -> bool {
-            self.nodes.iter().all(|n| {
-                let ports = HEADER + ROW * n.inputs.len().max(n.outputs.len()).max(1) as f64;
-                (n.height() > ports) == !n.values.is_empty()
-            })
-        }
     }
 
     #[test]
@@ -3921,17 +4020,20 @@ mod tests {
         let mut f = file("Forced spring");
         let d = Diagram::new(&f, &r);
         let shaken = d.node("shaken").unwrap();
-        // The wire ends at the driven value, listed first and shown on the
-        // closed node (ADR 0075).
-        let w = d.wires.iter().find(|w| w.param).unwrap();
+        // The wire into the use's declared parameter, which acts as its
+        // input (ADR 0115), ends at an input port of that name; values are
+        // not drawn.
+        let w = d.wires.iter().find(|w| w.to_name == "shaken/F").unwrap();
+        assert!(!w.param);
         assert_eq!(w.to.0, shaken);
-        let v = &d.nodes[shaken].values[w.to.1];
-        assert_eq!(
-            (v.name.as_str(), v.driven.as_deref()),
-            ("F", Some("push.F"))
-        );
-        assert_eq!(w.to.1, 0);
-        assert_eq!(d.nodes[shaken].value_rows(), 1);
+        assert_eq!(d.nodes[shaken].inputs[w.to.1].name, "F");
+        let v = d.nodes[shaken]
+            .values
+            .iter()
+            .find(|v| v.name == "F")
+            .unwrap();
+        assert_eq!(v.driven.as_deref(), Some("push.F"));
+        assert_eq!(d.nodes[shaken].value_rows(), 0);
         assert!(d.dangling.is_empty(), "{:?}", d.dangling);
         // Wiring a value keeps its own, which applies again once the wire
         // is lifted (ADR 0075).
@@ -3955,7 +4057,8 @@ mod tests {
         assert_eq!(held.params["F"], ParamValue::Number(0.5));
         let d = Diagram::new(&f, &r);
         let h = d.node("held").unwrap();
-        assert_eq!(d.nodes[h].values[0].driven.as_deref(), Some("push.F"));
+        let v = d.nodes[h].values.iter().find(|v| v.name == "F").unwrap();
+        assert_eq!(v.driven.as_deref(), Some("push.F"));
         assert!(crate::describe::check(&f.to_json(), &r)["ok"] == true);
         // Lifted, it has its own value again, kept all along.
         apply(
@@ -3969,18 +4072,18 @@ mod tests {
         let d = Diagram::new(&f, &r);
         let h = d.node("held").unwrap();
         assert!(d.nodes[h].values.iter().all(|v| v.driven.is_none()));
-        // Expanded, the wire ends at the inner value set to F.
+        // Expanded, the wire ends at the inner input with a default the
+        // parameter sets (`input F [N] = 1`, ADR 0115).
         let f = file("Forced spring");
         let mut d = Diagram::new(&f, &r);
         d.expand(&f, &r, &["shaken".into()]);
         let mass = d.node("shaken/mass").unwrap();
-        let w = d.wires.iter().find(|w| w.param).unwrap();
-        assert_eq!(w.to.0, mass);
-        assert_eq!(d.nodes[mass].values[w.to.1].name, "F");
-        assert_eq!(
-            d.nodes[mass].values[w.to.1].driven.as_deref(),
-            Some("push.F")
-        );
+        let w = d
+            .wires
+            .iter()
+            .find(|w| w.to.0 == mass && !w.param && w.from_name == "push.F")
+            .unwrap();
+        assert_eq!(d.nodes[mass].inputs[w.to.1].name, "F");
     }
 
     #[test]
@@ -4777,4 +4880,84 @@ mod inside_tests {
         let e = apply_in(&mut file, &Scope::Model, &r, &formula).unwrap_err();
         assert!(e.contains("set by 'mass'"), "{e}");
     }
+}
+
+/// The line of typed equations declaring `word name` (`param k …`).
+fn declaring_line(lines: &[String], word: &str, name: &str) -> Option<usize> {
+    lines.iter().position(|l| {
+        l.trim_start()
+            .strip_prefix(word)
+            .and_then(|r| r.strip_prefix(' '))
+            .and_then(|r| r.trim_start().strip_prefix(name))
+            .is_some_and(|after| after.is_empty() || after.starts_with([' ', '[', '=']))
+    })
+}
+
+/// [`Edit::MakeInput`] at a level.
+fn make_input(l: &mut Subsystem, key: &str) -> Result<String, String> {
+    let (block, name) = key
+        .split_once('.')
+        .ok_or_else(|| format!("'{key}' is not 'block.param'"))?;
+    let entry = l
+        .blocks
+        .iter_mut()
+        .find(|b| b.name == block)
+        .ok_or_else(|| format!("no block '{block}'"))?;
+    if entry.type_name == simsandbox_eq::registry::EQUATIONS {
+        let k = declaring_line(&entry.equations, "param", name)
+            .ok_or_else(|| format!("{block} declares no 'param {name}' line"))?;
+        let line = entry.equations[k].clone();
+        let indent = line.len() - line.trim_start().len();
+        entry.equations[k] = format!(
+            "{}input {}",
+            &line[..indent],
+            &line[indent + "param ".len()..]
+        );
+        return Ok(format!(
+            "{block}.{name} is an input with a default: wire it"
+        ));
+    }
+    if !entry.inputs.iter().any(|i| i == name) {
+        entry.inputs.push(name.to_string());
+    }
+    Ok(format!(
+        "{block}.{name} is an input with a default: wire it"
+    ))
+}
+
+/// [`Edit::MakeParameter`] at a level.
+fn make_parameter(l: &mut Subsystem, key: &str) -> Result<String, String> {
+    let (block, name) = key
+        .split_once('.')
+        .ok_or_else(|| format!("'{key}' is not 'block.input'"))?;
+    if l.connections.iter().any(|c| c.to == key) {
+        return Err(format!("a wire feeds {key}: remove it first"));
+    }
+    let entry = l
+        .blocks
+        .iter_mut()
+        .find(|b| b.name == block)
+        .ok_or_else(|| format!("no block '{block}'"))?;
+    if entry.type_name == simsandbox_eq::registry::EQUATIONS {
+        let k = declaring_line(&entry.equations, "input", name)
+            .filter(|&k| entry.equations[k].contains('='))
+            .ok_or_else(|| format!("{block} has no 'input {name} = …' line"))?;
+        let line = entry.equations[k].clone();
+        let indent = line.len() - line.trim_start().len();
+        entry.equations[k] = format!(
+            "{}param {}",
+            &line[..indent],
+            &line[indent + "input ".len()..]
+        );
+        return Ok(format!("{block}.{name} is a parameter"));
+    }
+    let before = entry.inputs.len();
+    entry.inputs.retain(|i| i != name);
+    if entry.inputs.len() == before {
+        return Err(format!(
+            "{key} is not an input this model made (a type's inputs stay inputs)"
+        ));
+    }
+    entry.show.retain(|p| p != name);
+    Ok(format!("{block}.{name} is a parameter"))
 }

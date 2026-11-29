@@ -34,6 +34,7 @@ mod editors;
 mod files;
 mod forms;
 mod inspector;
+mod interface;
 mod mechanism;
 mod overview;
 mod param_rows;

@@ -1470,46 +1470,40 @@ mod tests {
     }
 
     #[test]
-    fn a_wire_dropped_on_a_value_drives_it_and_is_lifted_off_it() {
+    fn a_wire_is_dropped_on_an_input_with_a_default_and_lifted_off_it() {
+        // ADR 0115: a mechanism's forces are input ports, wired as any.
         let e = EXAMPLES
             .iter()
-            .find(|e| e.name.contains("Forced spring"))
+            .find(|e| e.name.starts_with("Cart-pole"))
             .unwrap();
         let (f, _) = ModelFile::from_json(e.text).unwrap();
         let mut d = Diagram::new(&f, &registry());
         let ctx = egui::Context::default();
-        let mut c = Canvas {
-            open: d.nodes.iter().map(|n| n.name.clone()).collect(),
-            ..Canvas::default()
-        };
-        frame(&ctx, &mut c, &mut d.clone(), vec![]);
-        // Zoomed in enough to show values (ADR 0053).
-        c.view.zoom = c.view.zoom.max(SHOW_VALUES);
-        frame(&ctx, &mut c, &mut d.clone(), vec![]);
-        let value = |c: &Canvas, d: &Diagram, node: &str, name: &str| {
-            let n = &d.nodes[d.node(node).unwrap()];
-            let k = n.values.iter().position(|v| v.name == name).unwrap();
-            c.view.to_screen(Pos2::ZERO, n.value_port(k))
-        };
-        // push.F onto held's value F: a wire that drives it (ADR 0075).
-        let a = screen(&c, &d, "push", Causality::Output, "F");
-        let b = value(&c, &d, "held", "F");
+        let mut c = Canvas::default();
+        frame(&ctx, &mut c, &mut d, vec![]);
+        c.view.zoom = c.view.zoom.max(SHOW_ALL_PORTS);
+        c.user_moved = true;
+        frame(&ctx, &mut c, &mut d, vec![]);
+        // control.fx onto the cart's force: it replaces what fed it.
+        let a = screen(&c, &d, "control", Causality::Output, "fx");
+        let b = screen(&c, &d, "cartpole", Causality::Input, "slider_force");
         let edits = drag(&ctx, &mut c, &mut d, a, b);
         assert_eq!(
             edits,
             [Edit::Connect {
-                from: "push.F".into(),
-                to: "held.F".into()
+                from: "control.fx".into(),
+                to: "cartpole.slider_force".into()
             }]
         );
-        // Off shaken's driven F onto empty canvas: the wire goes.
+        // Off the cart's force onto empty canvas: the wire goes.
         let mut d = Diagram::new(&f, &registry());
-        let from = value(&c, &d, "shaken", "F");
+        frame(&ctx, &mut c, &mut d, vec![]);
+        let from = screen(&c, &d, "cartpole", Causality::Input, "slider_force");
         let edits = drag(&ctx, &mut c, &mut d, from, Pos2::new(5.0, 590.0));
         assert_eq!(
             edits,
             [Edit::Disconnect {
-                to: "shaken.F".into()
+                to: "cartpole.slider_force".into()
             }]
         );
     }
@@ -1634,82 +1628,6 @@ mod tests {
                 .any(|e| matches!(e, Edit::Unbind { signal, .. } if signal == "cruise.F")),
             "{edits:?}"
         );
-    }
-
-    #[test]
-    fn values_on_nodes_are_typed_in_place_when_zoomed_in() {
-        let (mut d, mut c, ctx) = cruise();
-        let n = d.node("car").unwrap();
-        // Fitted at this size the zoom is high enough to edit; make sure.
-        c.view.zoom = c.view.zoom.max(1.0);
-        frame(&ctx, &mut c, &mut d, vec![]);
-        // Closed: no values until its triangle is clicked.
-        assert_eq!(d.nodes[n].value_rows(), 0);
-        let e = c.view.expander(Pos2::ZERO, &d.nodes[n]).unwrap().center();
-        let mut asked = Vec::new();
-        for events in [
-            vec![egui::Event::PointerMoved(e)],
-            vec![press(e, true), press(e, false)],
-            vec![],
-        ] {
-            asked.extend(frame(&ctx, &mut c, &mut d, events).1);
-        }
-        // Saved in the file as `controls.open`.
-        assert_eq!(asked, [Request::Opened(vec!["car".into()])]);
-        assert!(c.open.contains("car"));
-        assert_eq!(d.nodes[n].value_rows(), 3);
-        // Clicking it selected nothing.
-        assert_eq!(c.selected, None);
-        // (A new context, so that click does not count towards a double.)
-        let ctx = egui::Context::default();
-        let at = d.nodes[n].value_at(0);
-        let p = c.view.to_screen(Pos2::ZERO, [at[0] + 100.0, at[1] + 8.0]);
-        let click = |pressed| press(p, pressed);
-        for events in [
-            vec![egui::Event::PointerMoved(p)],
-            vec![click(true)],
-            vec![click(false)],
-            vec![click(true)],
-            vec![click(false)],
-            vec![],
-        ] {
-            frame(&ctx, &mut c, &mut d, events);
-        }
-        assert_eq!(c.editing.as_ref().map(|(k, _)| k.as_str()), Some("car.m"));
-        // Replace the text and press Enter.
-        c.editing = Some(("car.m".into(), "1500".into()));
-        frame(&ctx, &mut c, &mut d, vec![]);
-        let enter = egui::Event::Key {
-            key: egui::Key::Enter,
-            physical_key: None,
-            pressed: true,
-            repeat: false,
-            modifiers: Default::default(),
-        };
-        let (_, requests) = frame(&ctx, &mut c, &mut d, vec![enter.clone()]);
-        assert_eq!(
-            requests,
-            [Request::SetValue {
-                key: "car.m".into(),
-                value: 1500.0
-            }]
-        );
-        assert!(c.editing.is_none());
-        // '= expression' asks for a formula.
-        frame(&ctx, &mut c, &mut d, vec![]);
-        c.editing = Some(("car.m".into(), "= 2*600".into()));
-        frame(&ctx, &mut c, &mut d, vec![]);
-        let (_, requests) = frame(&ctx, &mut c, &mut d, vec![enter]);
-        assert_eq!(
-            requests,
-            [Request::SetFormula {
-                key: "car.m".into(),
-                formula: "2*600".into()
-            }]
-        );
-        // Zoomed out, values are not shown or edited.
-        c.view.zoom = 0.4;
-        assert!(c.value_under(&d, Pos2::ZERO, p).is_none());
     }
 
     #[test]

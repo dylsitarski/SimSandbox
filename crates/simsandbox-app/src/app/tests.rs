@@ -2138,3 +2138,41 @@ fn arranging_by_role_is_one_edit_undone_at_once() {
     app.diagram_outcomes(&m, outcomes);
     assert_eq!(placed(&app), before, "one Undo puts every node back");
 }
+
+#[test]
+fn choosing_what_a_node_shows_saves_it_without_a_restart() {
+    // ADR 0115 point 5: "On the node…" is a layout edit.
+    let mut app = SimApp::new(None, None, None, None);
+    let k = simsandbox_session::examples::EXAMPLES
+        .iter()
+        .position(|e| e.name.starts_with("Cart-pole"))
+        .unwrap();
+    app.open_example(k);
+    let live = app.session.as_ref().unwrap();
+    live.send(None, |s, _| {
+        s.run_until(0.5).unwrap();
+    });
+    live.sync();
+    let before = live.status().time;
+    app.edit_at(
+        simsandbox_session::diagram::Scope::Model,
+        simsandbox_session::diagram::Edit::ShowPorts {
+            block: "cartpole".into(),
+            ports: vec!["energy".into()],
+        },
+    );
+    let live = app.session.as_ref().unwrap();
+    live.sync();
+    assert!(live.status().time >= before, "the run went on");
+    let file = simsandbox_file::ModelFile::from_json(&app.saved_text().unwrap())
+        .unwrap()
+        .0;
+    let cartpole = file.blocks.iter().find(|b| b.name == "cartpole").unwrap();
+    assert_eq!(cartpole.show, ["energy"]);
+    // The menus draw, in the Inspector's place.
+    let ctx = egui::Context::default();
+    let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+        app.interface_menus(ui, "cartpole")
+    });
+    out.textures_delta.clear();
+}

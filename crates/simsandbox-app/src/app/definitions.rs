@@ -51,6 +51,10 @@ impl SimApp {
             ui.weak(format!("{block} is not in the running model"));
             return;
         };
+        // Its interface in this model (ADR 0115), above its definition.
+        if d["kind"] != "model" {
+            ui.horizontal(|ui| self.interface_menus(ui, &block));
+        }
         egui::ScrollArea::vertical()
             .id_salt("definitions")
             .show(ui, |ui| match d["kind"].as_str() {
