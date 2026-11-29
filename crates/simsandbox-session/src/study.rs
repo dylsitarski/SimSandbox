@@ -322,6 +322,7 @@ impl StudyBlock {
                     },
                     role: simsandbox_core::block::ParamRole::Property,
                     key: false,
+                    input: false,
                 }
             })
             .collect();

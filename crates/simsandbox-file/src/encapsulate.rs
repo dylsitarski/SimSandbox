@@ -45,9 +45,12 @@ pub fn encapsulate(
     registry: &Registry,
     folder: Option<&Path>,
 ) -> Result<Encapsulated, FileError> {
+    // Older wires into parameters feed inputs first (ADR 0115).
+    let (converted, made_inputs) = crate::inputs::wired_parameters(text, registry, folder);
+    let text = converted.as_str();
     let unchanged = |warnings| Encapsulated {
         text: text.to_string(),
-        conversions: Vec::new(),
+        conversions: made_inputs.clone(),
         warnings,
     };
     let Ok(mut root) = serde_json::from_str::<Value>(text) else {
@@ -59,7 +62,7 @@ pub fn encapsulate(
     let mut c = Converter {
         registry,
         folder,
-        conversions: Vec::new(),
+        conversions: made_inputs.clone(),
         skipped: BTreeSet::new(),
         warnings: Vec::new(),
         made: BTreeMap::new(),
@@ -70,7 +73,7 @@ pub fn encapsulate(
         c.apply(&mut root, found);
     }
     c.report_files(&root);
-    if c.conversions.is_empty() {
+    if c.conversions.len() == made_inputs.len() {
         return Ok(unchanged(c.warnings));
     }
     let text = serde_json::to_string_pretty(&root).map_err(|e| crate::invalid("", e))?;

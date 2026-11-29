@@ -91,6 +91,7 @@ fn param(name: &str, unit: Unit, default: f64, range: [f64; 2], description: &st
         description: description.into(),
         role: simsandbox_core::block::ParamRole::Property,
         key: false,
+        input: false,
     }
 }
 

@@ -1026,3 +1026,36 @@ def test_a_view_file_adds_views_or_draws_in_place_of_the_models(tmp_path):
     assert "stick" in m.data["templates"] and len(m.data["controls"]["views"]) == 4
     assert m.check()["warnings"] == []
 
+
+
+def test_a_parameter_is_made_an_input_and_back_and_a_node_shows_what_is_chosen() -> None:
+    # ADR 0115: parameters are set, inputs are wired and may have defaults.
+    m = ss.Model()
+    m.add_block("src", "eq.equations", equations=["param g0 [N] = 5", "G = g0"])
+    m.add_block(
+        "a",
+        "eq.equations",
+        equations=["param F [N] = 2", "param k [N] = 1", "state x [N*s] = 0", "dx/dt = F + k"],
+    )
+    assert "input F" in m.make_input("a.F")
+    assert "input F [N] = 2" in m.block("a")["equations"]
+    m.connect("src.G", "a.F")
+    assert m.check()["ok"]
+    with pytest.raises(ValueError, match="wire feeds"):
+        m.make_parameter("a.F")
+    m.data["connections"] = []
+    assert "param F" in m.make_parameter("a.F")
+    # Another block type lists it in its inputs.
+    m.add_block("mech", "mech.planar", bodies=[
+        {"name": "cart", "parent": "ground", "joint": "slider", "kind": "prismatic", "mass": 1}
+    ])
+    m.make_input("mech.cart_mass")
+    assert m.block("mech")["inputs"] == ["cart_mass"]
+    m.make_parameter("mech.cart_mass")
+    assert "inputs" not in m.block("mech")
+    m.show("mech", ["slider_position", "slider_force"])
+    assert m.check()["ok"], m.check()["errors"]
+    m.show("mech", ["nothing"])
+    assert not m.check()["ok"]
+    m.show("mech", None)
+    assert "show" not in m.block("mech")

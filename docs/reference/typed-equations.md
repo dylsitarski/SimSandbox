@@ -75,9 +75,10 @@ Axes (`grid`, `table`, `edges`, `cells`, `sides`) may be declared anywhere in th
 
 ```text
 input NAME [axes] [unit] {, NAME [axes] [unit]}
+input NAME [unit] = number [as ROLE]       an input with a default (ADR 0115)
 ```
 
-An input port. A formula that uses an input depends on it at the same instant (direct feedthrough, [ADR 0040](../decisions/0040-feedthrough-and-algebraic-loops.md)); a state does not.
+An input port. Written with `= number`, it is an input with a default: one scalar a wire may feed, reading the number (or the value the model sets for it, as for a parameter) while nothing is wired ([ADR 0115](../decisions/0115-parameters-are-set-inputs-are-wired.md)). A wire feeds only inputs: a `param` that must be driven is written `input` instead ("Make it an input"; older files are converted as they are read). A formula that uses an input depends on it at the same instant (direct feedthrough, [ADR 0040](../decisions/0040-feedthrough-and-algebraic-loops.md)); a state does not.
 
 ```ssbx
 input F [N], drag [N]

@@ -3,7 +3,7 @@
   "description": "One spring model used twice. `held` sets its force F as a parameter: it settles where the spring balances it. `shaken` has the same parameter driven by a wire from `push`, a force swinging at frequency w: it swings, most strongly near w = 1 rad/s, as the resonance curve predicts. A parameter is set or wired; the model is the same.",
   "models": {
     "spring": {
-      "description": "A mass on a damped spring, pushed by a force F: a parameter, which each use sets or drives.",
+      "description": "A mass on a damped spring, pushed by a force F: an input with a default, which each use sets or drives (ADR 0115).",
       "params": {
         "F": {"value": 1.0, "unit": "N", "description": "The force pushing the mass"},
         "m": {"value": 1.0, "unit": "kg", "description": "Mass"},
@@ -16,7 +16,7 @@
           "type": "eq.equations",
           "equations": [
             "# a mass m on a spring k with damping c, pushed by force F",
-            "param F [N] = 1",
+            "input F [N] = 1",
             "param m [kg] = 1",
             "param k [N/m] = 1",
             "param c [N*s/m] = 0.2",

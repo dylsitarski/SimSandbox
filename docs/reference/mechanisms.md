@@ -44,7 +44,7 @@ A number changed while the model runs acts from the next evaluation; the joints 
 
 Roles ([ADR 0109](../decisions/0109-parameter-roles-key-parameters-port-groups.md)): centres, joint points, turns and rests are `geometry`; masses, inertias, damping, stiffness and `g` are `property`; starts are `start`; forces and loads are `drive`. The outputs of the joints form the group `joints`, the rows `bodies`.
 
-Forces and loads are parameters, not inputs ([ADR 0106](../decisions/0106-mechanism-forces-are-parameters.md)): a controller's output wired to `cartpole.slider_force` drives it, read at every evaluation, and inside a fused group at every stage; what nothing drives stays at its value. No output depends on a force at the same instant, so a controller wired from the joints back to a force makes no algebraic loop. Wired to typed equations, the block is solved with them as one ODE (fusion), so a controller acts within the step.
+Forces and loads are inputs with default 0 ([ADR 0115](../decisions/0115-parameters-are-set-inputs-are-wired.md), which superseded ADR 0106's parameters): set like parameters while nothing is wired; a controller's output wired to `cartpole.slider_force` drives it, read at every evaluation, and inside a fused group at every stage; what nothing drives stays at its value. No output depends on a force at the same instant, so a controller wired from the joints back to a force makes no algebraic loop. Wired to typed equations, the block is solved with them as one ODE (fusion), so a controller acts within the step.
 
 ## Ports
 
@@ -55,7 +55,7 @@ Forces and loads are parameters, not inputs ([ADR 0106](../decisions/0106-mechan
 | `energy` | output | J | always: kinetic, plus the potential of gravity (0 at the world's origin) and of the joints' springs |
 | `x`, `y`, `angle`, `vx`, `vy`, `omega` | output over the rows `bodies` | m, m, rad, m/s, m/s, rad/s | always: each body's frame (its joint's point and angle) in the world and its origin's velocity; ids 0, 1, … in row order |
 
-A mechanism has no inputs; its forces are parameters (above).
+Its forces and loads are inputs with default 0 (above). The other numbers are parameters, which a wire does not feed: a model that must drive one lists it in the block's `inputs` ("Make it an input", ADR 0115).
 
 A scene draws the bodies with one frame over the rows and a layer per shape in it:
 
@@ -103,4 +103,4 @@ At the row and column (`bodies[1].parent`): a name that is not a name, used twic
 }
 ```
 
-Outputs `cartpole.slider_position`, `cartpole.slider_speed`, `cartpole.hinge_angle`, `cartpole.hinge_rate`, `cartpole.energy` and the rows; parameters `cartpole.slider_force` (wired from a controller), `cartpole.pole_fx` and the rest.
+Outputs `cartpole.slider_position`, `cartpole.slider_speed`, `cartpole.hinge_angle`, `cartpole.hinge_rate`, `cartpole.energy` and the rows; inputs with defaults `cartpole.slider_force` (wired from a controller), `cartpole.pole_fx` and the rest; parameters `cartpole.pole_mass` and the rest.

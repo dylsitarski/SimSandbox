@@ -21,6 +21,7 @@ import copy
 import functools
 import json
 import os
+import re
 from typing import TYPE_CHECKING, Any, Iterable, Iterator, Literal, cast, overload
 
 import numpy as np
@@ -859,6 +860,67 @@ class Model:
         self.data.setdefault("params", {})[name] = d
         self._marked()
         return self
+
+    def make_input(self, key: str) -> str:
+        """Make parameter ``key`` (``"block.param"``) an input with a default
+        (ADR 0115, "Make it an input"): a wire may then feed it, its value
+        the default while unwired. In typed equations its ``param`` line
+        becomes an ``input`` line; in another block it is listed in the
+        block's ``inputs``. Returns a note. A wire feeds only inputs."""
+        block, _, name = key.partition(".")
+        b = self.block(block)
+        if not name:
+            raise ValueError(f"'{key}' is not 'block.param'")
+        if b.get("type") == "eq.equations":
+            lines = b.get("equations", [])
+            for k, line in enumerate(lines):
+                head = line.lstrip()
+                rest = head[len("param "):].lstrip() if head.startswith("param ") else None
+                if rest is not None and re.match(rf"{re.escape(name)}(\b|\s|\[|=|$)", rest):
+                    indent = line[: len(line) - len(head)]
+                    lines[k] = indent + "input " + head[len("param "):]
+                    return f"{block}: 'param {name}' is now 'input {name}'"
+            raise ValueError(f"{block} declares no 'param {name}' line")
+        inputs = b.setdefault("inputs", [])
+        if name not in inputs:
+            inputs.append(name)
+        return f"{block}: {name} is an input, its value the default"
+
+    def make_parameter(self, key: str) -> str:
+        """Make input ``key`` a parameter again (ADR 0115): refused while a
+        wire feeds it. Returns a note."""
+        block, _, name = key.partition(".")
+        b = self.block(block)
+        if any(c.get("to") == key for c in self.data.get("connections", [])):
+            raise ValueError(f"a wire feeds {key}: remove it first")
+        if b.get("type") == "eq.equations":
+            lines = b.get("equations", [])
+            for k, line in enumerate(lines):
+                head = line.lstrip()
+                rest = head[len("input "):].lstrip() if head.startswith("input ") else None
+                if rest is not None and "=" in rest and re.match(rf"{re.escape(name)}(\b|\s|\[|=|$)", rest):
+                    indent = line[: len(line) - len(head)]
+                    lines[k] = indent + "param " + head[len("input "):]
+                    return f"{block}: 'input {name}' is now 'param {name}'"
+            raise ValueError(f"{block} has no 'input {name} = …' line")
+        inputs = b.get("inputs", [])
+        if name not in inputs:
+            raise ValueError(f"{key} is not an input this model made (its type's inputs stay inputs)")
+        inputs.remove(name)
+        if not inputs:
+            del b["inputs"]
+        return f"{block}: {name} is a parameter"
+
+    def show(self, block: str, ports: Iterable[str] | None) -> None:
+        """Choose the inputs and outputs ``block``'s node shows (ADR 0115);
+        ``None`` shows what its type suggests. A wired port is shown
+        whatever this says; ``check`` refuses a name the block does not
+        have."""
+        b = self.block(block)
+        if ports is None:
+            b.pop("show", None)
+        else:
+            b["show"] = list(ports)
 
     def duplicate(self, blocks: Iterable[str]) -> str:
         """Copy ``blocks`` (blocks or uses of models) beside themselves, with

@@ -122,7 +122,7 @@ impl SimApp {
                 .chain(
                     n.values
                         .iter()
-                        .filter(|v| v.formula.is_none() && !v.initial)
+                        .filter(|v| v.input && v.formula.is_none())
                         .map(|v| v.key.clone()),
                 )
                 .collect();

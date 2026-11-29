@@ -72,7 +72,7 @@ fn targets(d: &Diagram, to: usize) -> Vec<(String, String, Shape, bool, bool)> {
         .chain(
             n.values
                 .iter()
-                .filter(|v| v.formula.is_none() && !v.initial)
+                .filter(|v| v.input && v.formula.is_none())
                 .map(|v| {
                     let now = v.driven.is_some() || v.exposed.is_some();
                     (v.key.clone(), v.unit.clone(), Shape::Scalar, now, true)

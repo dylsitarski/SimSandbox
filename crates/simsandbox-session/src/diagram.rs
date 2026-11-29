@@ -128,6 +128,8 @@ pub struct NodeValue {
     /// The signal driving it (ADR 0075), `node.port`: shown instead of a
     /// number; the value is the signal's.
     pub driven: Option<String>,
+    /// An input with a default (ADR 0115): a wire may feed it.
+    pub input: bool,
 }
 
 impl Node {
@@ -1120,6 +1122,7 @@ fn use_node(
             overridden: Vec::new(),
             exposed: None,
             driven: None,
+            input: false,
         });
     }
     // What each declared output shows, so a signal named by it is drawn
@@ -1251,6 +1254,7 @@ fn node(
                     overridden: Vec::new(),
                     exposed,
                     driven: None,
+                    input: p.input || b.inputs.contains(&p.name),
                 });
             }
             values.sort_by_key(|v| v.initial);

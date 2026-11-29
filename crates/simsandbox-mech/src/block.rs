@@ -277,9 +277,10 @@ impl Mechanism {
                             if rev { "N*m" } else { "N" },
                             0.0,
                             10.0,
-                            "Drives the joint; a wire may drive it (ADR 0106)",
+                            "Drives the joint: an input with default 0 (ADR 0115)",
                         )
-                        .role(ParamRole::Drive),
+                        .role(ParamRole::Drive)
+                        .as_input(),
                     );
             }
             spec = spec
@@ -291,7 +292,8 @@ impl Mechanism {
                         10.0,
                         "A force at the centre of mass, x in world axes",
                     )
-                    .role(ParamRole::Drive),
+                    .role(ParamRole::Drive)
+                    .as_input(),
                 )
                 .param(
                     signed(
@@ -301,7 +303,8 @@ impl Mechanism {
                         10.0,
                         "A force at the centre of mass, y in world axes",
                     )
-                    .role(ParamRole::Drive),
+                    .role(ParamRole::Drive)
+                    .as_input(),
                 )
                 .param(
                     signed(
@@ -311,7 +314,8 @@ impl Mechanism {
                         10.0,
                         "A torque on the body",
                     )
-                    .role(ParamRole::Drive),
+                    .role(ParamRole::Drive)
+                    .as_input(),
                 );
             places.push(place);
         }

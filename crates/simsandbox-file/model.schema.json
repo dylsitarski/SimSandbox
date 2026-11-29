@@ -544,6 +544,16 @@
           },
           "description": "Values in each parameter's declared unit; omitted parameters take their defaults. A value may be a formula of the declared parameters of the model it is written in, e.g. \"2*capacity\". For a use of a model: its declared parameters, for this use only (ADR 0110). Values set inside it by path ('block.param', 'plant/car.m') are an older form: for a model defined in the file they become its declared parameters as the file is read; into a separate model file they still load, with a warning to expose them there."
         },
+        "inputs": {
+          "type": "array",
+          "items": {"type": "string"},
+          "description": "Parameters this model makes inputs (ADR 0115, 'Make it an input'): a wire may feed each, its value in params the default while unwired. A wire feeds only inputs: those of the block's type, those written 'input NAME [unit] = value' in typed equations, and these."
+        },
+        "show": {
+          "type": "array",
+          "items": {"type": "string"},
+          "description": "The inputs and outputs the block's node shows (ADR 0115); absent, those its type suggests. A wired port is shown whatever this says."
+        },
         "starts": {
           "type": "object",
           "additionalProperties": {

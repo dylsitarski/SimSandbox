@@ -67,6 +67,8 @@ pub(super) struct Declared {
     /// The declared parameters (an array's elements each), with their
     /// defaults and lines.
     pub(super) params: Vec<(String, f64, usize)>,
+    /// Parameters that are inputs with a default (ADR 0115).
+    pub(super) input_params: Vec<String>,
     pub(super) state_decls: Vec<StateDecl>,
     /// The axes of each name declared over some (an axis is over itself).
     pub(super) arrays: Shapes,
@@ -97,6 +99,9 @@ struct Names<'a> {
     inputs: Vec<String>,
     /// Declared parameters with their defaults and lines.
     params: Vec<(String, f64, usize)>,
+    /// Inputs with a default, `input F [N] = 0` (ADR 0115): declared as
+    /// parameters a wire may feed.
+    input_params: Vec<String>,
     /// `state` lines: name, line, and for an array its initial value as
     /// written, if any.
     states: Vec<(String, usize, Option<Option<Written>>)>,
@@ -317,6 +322,30 @@ impl Names<'_> {
 
     /// `input F [N], q[x] [W/m^3]`, `names` after `input`.
     fn input(&mut self, number: usize, names: &str) -> Result<()> {
+        // `input F [N] = 0`: an input with a default (ADR 0115), a
+        // parameter a wire may feed.
+        if names.contains('=') {
+            let head = names.split_once('=').map_or(names, |(h, _)| h);
+            if head.contains(',') {
+                return Err(definition_error(
+                    number,
+                    1,
+                    "an input with a default is one name: 'input F [N] = 0'",
+                ));
+            }
+            let before = self.params.len();
+            self.param(number, names)?;
+            if self.params.len() != before + 1 {
+                return Err(definition_error(
+                    number,
+                    1,
+                    "an input with a default is one number, not an array: 'input F [N] = 0'",
+                ));
+            }
+            let name = self.params[before].0.clone();
+            self.input_params.push(name);
+            return Ok(());
+        }
         for item in split_top(names)
             .into_iter()
             .filter(|n| !n.trim().is_empty())
@@ -459,6 +488,7 @@ fn read_names<'a>(
         units,
         inputs: Vec::new(),
         params: Vec::new(),
+        input_params: Vec::new(),
         states: Vec::new(),
         array_params: Vec::new(),
         edges: Vec::new(),
@@ -535,6 +565,7 @@ pub(super) fn declare(
         mut units,
         inputs,
         params,
+        input_params,
         states: state_lines,
         arrays,
         array_params,
@@ -622,6 +653,7 @@ pub(super) fn declare(
         defined,
         inputs,
         params,
+        input_params,
         state_decls,
         arrays,
         array_params,

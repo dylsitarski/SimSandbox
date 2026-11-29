@@ -130,3 +130,32 @@ In the examples today, only the cart-pole drives parameters: its three force wir
 - **Removed:** the driven parameter. A value is either set (a parameter) or fed (an input).
 - **Added:** an input's default. Without it, every force a mechanism can take would need a wire, or would have to be a parameter, which is what crowded the nodes.
 - **Added:** the ports a block shows, which a model chooses. A block type's full list of ports is not the interface the model uses. The existing interface concept (ADR 0074, 0110) is a model's, not a block's.
+
+## Built so far
+
+- **Step 1 (2026-11-29), kernel, file, typed equations, headless:**
+  - **An input with a default is built as a parameter its type marks as an input,** `ParamSpec::input` (`as_input`), not as a `PortSpec` default. It behaves as point 2 says: set like a parameter while unwired, replaced by its wire while wired. ADR 0075's driving does this, so no block type changes how it reads values.
+  - **Typed equations:** `input NAME [unit] = number [as ROLE]` declares one (`Names::input` reads it as a parameter marked as an input). A list with a default (`input F, G = 2`) or an array is refused at its line.
+  - **The mechanism's forces and loads are inputs with default 0,** done in this step rather than step 2, so the cart-pole's wires stay as written.
+  - **Blocks' `inputs` and `show`** are fields of a block entry, checked at `blocks[i].inputs[k]` and `blocks[i].show[k]` against the block's parameters and ports; in the schema.
+  - **A wire into a parameter** that is not an input is refused by the loader (`add_connection`), with the fix. As ADR 0110's refusal, it is reached only where no conversion applies: every load converts first (`simsandbox_file::inputs::wired_parameters`, called by the loader and by `encapsulate`), and `check` lists each conversion.
+    - In typed equations the `param` line becomes `input`, keeping its value.
+    - In another type the parameter is listed in `inputs`.
+    - A study's parameters (its model's declared ones) are listed in its `inputs`.
+    - **A used model's declared parameter** (`shaken/F`): each block value inside that the parameter sets becomes an input. The declared parameter then acts as the model's input with a default, set per use. This is point 8's "the model gains an input" without a new kind of model input. ADR 0074's model inputs still have no default.
+  - **Examples:** the forced spring's mass writes `input F [N] = 1` (its title now says so). The cart-pole is unchanged.
+  - **Headless:**
+    - `check` gives each parameter's `input`; `describe TYPE` gives each parameter's `input`.
+    - The diagram's values carry `input`, and connecting by intent (`wiring.rs`, the Inspector's menu) offers only inputs.
+    - Python: `Model.make_input`, `Model.make_parameter` (refused while wired), `Model.show`.
+  - Tests (`simsandbox-session/tests/inputs_with_defaults.rs`, Python):
+    - the default unwired, the wire's value wired, the value set;
+    - each conversion (typed line, built-in type's `inputs`, a study, a used model's declared parameter in the forced spring);
+    - a force needing none;
+    - `inputs` and `show` checked by name;
+    - a list with a default refused;
+    - the mechanism's forces as inputs.
+  - Not yet:
+    - nodes showing their chosen ports, and value rows going (step 3);
+    - the `drive` role retired (step 2);
+    - `check` listing what each node shows, and the card listing inputs with defaults (step 3).

@@ -116,7 +116,7 @@ pub const EXAMPLES: &[Example] = &[
         files: &[],
     },
     Example {
-        name: "Forced spring (a parameter driven by a wire)",
+        name: "Forced spring (an input with a default, driven by a wire)",
         text: include_str!("../../../examples/forced-spring.ssbx.json"),
         files: &[],
     },

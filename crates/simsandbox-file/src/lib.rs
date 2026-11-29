@@ -42,6 +42,7 @@ use std::fmt;
 pub mod compose;
 pub mod encapsulate;
 pub mod hold;
+pub mod inputs;
 pub mod layout;
 pub mod runs;
 pub mod sampling;
@@ -1110,6 +1111,14 @@ pub struct BlockEntry {
     /// `"field/grass"`).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub starts: BTreeMap<String, StartEntry>,
+    /// Parameters this model makes inputs (ADR 0115 point 4, "Make it an
+    /// input"): a wire may feed each, its value the default while unwired.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub inputs: Vec<String>,
+    /// The ports its node shows (ADR 0115 point 5); absent, those its type
+    /// suggests. A wired port is shown whatever this says.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub show: Vec<String>,
 }
 
 impl BlockEntry {
@@ -2144,7 +2153,8 @@ pub fn load_errors(text: &str, registry: &Registry) -> Vec<FileError> {
     };
     let all = (|| -> Option<Vec<FileError>> {
         let _reports = Reports::begin();
-        let (mut file, _) = ModelFile::from_json(text).ok()?;
+        let (text, _) = inputs::wired_parameters(text, registry, None);
+        let (mut file, _) = ModelFile::from_json(&text).ok()?;
         compose::runs_alone(&file).ok()?;
         if file.blocks.iter().any(BlockEntry::is_use) {
             return None;
@@ -2174,7 +2184,11 @@ fn load_in_folder(
 ) -> Result<Loaded, FileError> {
     // What blocks that load models of their own report as they are built.
     let _reports = Reports::begin();
+    // Older wires into parameters feed inputs (ADR 0115).
+    let (text, made_inputs) = inputs::wired_parameters(text, registry, folder);
+    let text = text.as_str();
     let (mut file, mut warnings) = ModelFile::from_json(text)?;
+    file.converted.extend(made_inputs);
     compose::runs_alone(&file)?;
     if let Some(k) = file.blocks.iter().position(BlockEntry::is_use) {
         return Err(invalid(
@@ -2841,6 +2855,33 @@ impl ModelFile {
                 }
                 _ => invalid(format!("{path}.method"), e),
             })?;
+        // What the model makes inputs and shows (ADR 0115) names what the
+        // block has.
+        let spec = block.spec();
+        for (k, name) in entry.inputs.iter().enumerate() {
+            if !spec.params.iter().any(|p| p.name == *name) {
+                return Err(invalid(
+                    format!("{path}.inputs[{k}]"),
+                    format!(
+                        "'{name}' is not a parameter of {} (only a parameter is made an input)",
+                        entry.name
+                    ),
+                ));
+            }
+        }
+        for (k, name) in entry.show.iter().enumerate() {
+            let port = spec.ports.iter().any(|p| p.name == *name);
+            let input = spec
+                .params
+                .iter()
+                .any(|p| p.name == *name && (p.input || entry.inputs.contains(name)));
+            if !port && !input {
+                return Err(invalid(
+                    format!("{path}.show[{k}]"),
+                    format!("'{name}' is not an input or output of {}", entry.name),
+                ));
+            }
+        }
         let start = entry
             .start
             .as_ref()
@@ -2891,11 +2932,32 @@ impl ModelFile {
             }
             None => port_ref(&c.from, ids).map_err(|m| invalid(format!("{path}.from"), m))?,
         };
-        // Into a parameter: it is driven (ADR 0075).
+        // Into a parameter: only one that is an input, by its type or as
+        // this model made it (ADR 0115); it is then driven (ADR 0075).
         let spec = model.block(to.0).map_err(|e| invalid(&path, e))?.spec();
-        let param =
-            !spec.inputs().any(|p| p.name == to.1) && spec.params.iter().any(|p| p.name == to.1);
-        if param {
+        let param = spec
+            .params
+            .iter()
+            .find(|p| p.name == to.1)
+            .filter(|_| !spec.inputs().any(|p| p.name == to.1));
+        if let Some(p) = param {
+            let block = c.to.rsplit_once('.').map_or(c.to.as_str(), |(b, _)| b);
+            let made = self
+                .blocks
+                .iter()
+                .find(|b| b.name == block)
+                .is_some_and(|b| b.inputs.contains(&p.name));
+            if !p.input && !made {
+                return Err(invalid(
+                    format!("{path}.to"),
+                    format!(
+                        "'{}' is a parameter, and a wire feeds only inputs (ADR 0115): make it an input by \
+                         listing \"{}\" in {block}'s \"inputs\" (in typed equations, write \
+                         'input {} [unit] = value')",
+                        c.to, p.name, p.name
+                    ),
+                ));
+            }
             model.drive(from, to).map_err(|e| invalid(&path, e))?;
         } else {
             model.connect(from, to).map_err(|e| invalid(&path, e))?;

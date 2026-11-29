@@ -44,6 +44,7 @@ fn value_param(name: &str, unit: Unit, range: [f64; 2], description: &str) -> Pa
         // Set from outside: by a view, a run file or a schedule (ADR 0109).
         role: simsandbox_core::block::ParamRole::Drive,
         key: false,
+        input: false,
     }
 }
 

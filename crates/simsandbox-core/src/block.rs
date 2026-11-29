@@ -435,6 +435,11 @@ pub struct ParamSpec {
     /// Suggested by its Block type as one that matters, shown first where
     /// its model pins nothing of the Block (ADR 0109).
     pub key: bool,
+    /// An input with a default (ADR 0115): a wire may feed it, replacing
+    /// its value while wired; unwired it is set as any parameter is. Block
+    /// types mark what is expected, not required, to be driven (a
+    /// mechanism's forces); a model makes others inputs by listing them.
+    pub input: bool,
 }
 
 /// What kind of value a parameter is (ADR 0109), for grouping and
@@ -498,7 +503,14 @@ impl ParamSpec {
             description: String::new(),
             role: ParamRole::Property,
             key: false,
+            input: false,
         }
+    }
+
+    /// Make it an input with a default (ADR 0115): a wire may feed it.
+    pub fn as_input(mut self) -> Self {
+        self.input = true;
+        self
     }
 
     pub fn described(mut self, description: &str) -> Self {

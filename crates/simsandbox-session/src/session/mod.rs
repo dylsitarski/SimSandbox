@@ -87,6 +87,9 @@ pub struct ParamRow {
     /// The signal driving it (ADR 0075), `block.port`: then its value is
     /// that signal's, not set by hand.
     pub driven: Option<String>,
+    /// An input with a default (ADR 0115): its type's, or listed in its
+    /// block's `inputs`; a wire may feed it.
+    pub input: bool,
 }
 
 /// The parameters of `model` driven by wires, as `block.param` to the
@@ -453,6 +456,7 @@ impl Session {
                 suggested_key: false,
                 value: d.value,
                 driven: None,
+                input: false,
             });
         }
         for entry in &self.flat.blocks {
@@ -482,6 +486,7 @@ impl Session {
                     suggested_key: p.key,
                     value,
                     driven: None,
+                    input: p.input || entry.inputs.contains(&p.name),
                 });
             }
         }

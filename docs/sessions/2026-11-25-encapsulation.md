@@ -44,6 +44,7 @@
 - 2026-11-28: the Structure lens, step 4: `wiring::{sources, pairs, fits}`, **Wire into it…**, the **wire** handle and its window (`app/wiring.rs`), drops on the Overview and the diagram (`Request::Wire`), `simsandbox sources`, `Model.sources()`. The Structure lens's order of work is done.
 - 2026-11-28: Definitions, first increment: `simsandbox_session::definition` (`declares`, `definition`), `Session::outputs_of`, `Views::state_for`, the Definitions pane (`Pane::Definitions`, `"definitions"` in layouts), Show definition going there, `explain --definition`, `Model.definition()`.
 - 2026-11-29: owner's review of the diagram (Q67): one node, one thing; parameters set, inputs wired. Answers: built-in types offer inputs with defaults for what is expected to be driven, "Make it an input" for the rest; the model chooses what a node shows; physical connections later (Q68). [ADR 0115](../decisions/0115-parameters-are-set-inputs-are-wired.md) drafted (proposed).
+- 2026-11-29: ADR 0115 accepted (owner; names `inputs` and `show`); step 1 built: `ParamSpec::input`, typed `input F [N] = 0`, blocks' `inputs` and `show`, the loader's refusal with the conversion on every load (`simsandbox_file::inputs`), the mechanism's forces as inputs, the forced-spring example, `check`/`describe` `input`, Python `make_input`/`make_parameter`/`show`.
 
 ## Left open
 
