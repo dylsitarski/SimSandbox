@@ -45,6 +45,7 @@
 - 2026-11-28: Definitions, first increment: `simsandbox_session::definition` (`declares`, `definition`), `Session::outputs_of`, `Views::state_for`, the Definitions pane (`Pane::Definitions`, `"definitions"` in layouts), Show definition going there, `explain --definition`, `Model.definition()`.
 - 2026-11-29: owner's review of the diagram (Q67): one node, one thing; parameters set, inputs wired. Answers: built-in types offer inputs with defaults for what is expected to be driven, "Make it an input" for the rest; the model chooses what a node shows; physical connections later (Q68). [ADR 0115](../decisions/0115-parameters-are-set-inputs-are-wired.md) drafted (proposed).
 - 2026-11-29: ADR 0115 accepted (owner; names `inputs` and `show`); step 1 built: `ParamSpec::input`, typed `input F [N] = 0`, blocks' `inputs` and `show`, the loader's refusal with the conversion on every load (`simsandbox_file::inputs`), the mechanism's forces as inputs, the forced-spring example, `check`/`describe` `input`, Python `make_input`/`make_parameter`/`show`.
+- 2026-11-29: ADR 0115 step 2: `PortSpec::shown`/`ParamSpec::shown` (`hidden()`), `Session::shown_ports`, `check`'s `shown`; `ParamRole::Drive` removed (`as drive` converted in `simsandbox_file::inputs`), the Inspector's `Group::Inputs`, the card's `input` group; the heat rod's ends as inputs.
 
 ## Left open
 

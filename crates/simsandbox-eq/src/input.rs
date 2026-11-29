@@ -42,9 +42,10 @@ fn value_param(name: &str, unit: Unit, range: [f64; 2], description: &str) -> Pa
         suggested_max: range[1],
         description: description.into(),
         // Set from outside: by a view, a run file or a schedule (ADR 0109).
-        role: simsandbox_core::block::ParamRole::Drive,
+        role: simsandbox_core::block::ParamRole::Property,
         key: false,
         input: false,
+        shown: true,
     }
 }
 

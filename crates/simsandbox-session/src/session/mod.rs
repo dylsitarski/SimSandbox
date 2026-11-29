@@ -404,6 +404,47 @@ impl Session {
 
     /// Every parameter: the declared ones (the model's, then each
     /// instance's), then every block's in flat block order.
+    /// The ports block `block`'s node shows (ADR 0115 point 5), in its
+    /// type's order, inputs with defaults after its ports: those its `show`
+    /// lists, else those its type suggests (and parameters the model made
+    /// inputs); and every wired one.
+    pub fn shown_ports(&self, block: &str) -> Vec<String> {
+        let (Some(entry), Some(&id)) = (
+            self.flat.blocks.iter().find(|b| b.name == block),
+            self.ids.get(block),
+        ) else {
+            return Vec::new();
+        };
+        let Ok(b) = self.sim.model().block(id) else {
+            return Vec::new();
+        };
+        let spec = b.spec();
+        let wired = |name: &str| {
+            let key = format!("{block}.{name}");
+            self.flat
+                .connections
+                .iter()
+                .any(|c| c.to == key || c.from == key)
+        };
+        let chosen = |name: &str, suggested: bool| {
+            entry.show.iter().any(|s| s == name)
+                || (entry.show.is_empty() && suggested)
+                || wired(name)
+        };
+        let ports = spec
+            .ports
+            .iter()
+            .filter(|p| chosen(&p.name, p.shown))
+            .map(|p| p.name.clone());
+        let inputs = spec
+            .params
+            .iter()
+            .filter(|p| p.input || entry.inputs.contains(&p.name))
+            .filter(|p| chosen(&p.name, p.shown || entry.inputs.contains(&p.name)))
+            .map(|p| p.name.clone());
+        ports.chain(inputs).collect()
+    }
+
     /// A block's scalar outputs now, by name, each with its unit (the
     /// first value of one that is not scalar).
     pub fn outputs_of(&self, block: &str) -> Vec<(String, f64, String)> {

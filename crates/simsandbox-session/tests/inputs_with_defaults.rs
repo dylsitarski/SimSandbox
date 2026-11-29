@@ -175,3 +175,111 @@ fn a_mechanisms_forces_are_inputs_with_defaults() {
     assert_eq!(input("m.cart_fx"), Some(json!(true)));
     assert_eq!(input("m.cart_mass"), Some(json!(false)));
 }
+
+#[test]
+fn the_drive_role_is_retired_and_its_lines_become_inputs() {
+    assert_eq!(simsandbox_core::block::ParamRole::parse("drive"), None);
+    let old = model(
+        &[
+            "param F [N] = 2 as drive  # pushes it",
+            "param k [N] = 1",
+            "state x [N*s] = 0",
+            "dx/dt = F + k",
+        ],
+        json!({}),
+        json!([]),
+    );
+    let (text, conversions, _) = upgrade(&old.to_string(), &registry()).unwrap();
+    assert!(
+        conversions
+            .iter()
+            .any(|c| c.contains("drive role is retired")),
+        "{conversions:?}"
+    );
+    let upgraded: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(
+        upgraded["blocks"][1]["equations"][0],
+        "input F [N] = 2  # pushes it"
+    );
+    assert!((x_at_end(&upgraded) - 3.0).abs() < 1e-9);
+}
+
+#[test]
+fn a_node_shows_what_its_type_suggests_what_the_model_chooses_and_what_is_wired() {
+    let cartpole = simsandbox_session::examples::EXAMPLES
+        .iter()
+        .find(|e| e.name.starts_with("Cart-pole"))
+        .unwrap()
+        .text;
+    let report = check(cartpole, &registry());
+    // The mechanism suggests its joints; its forces show because they are
+    // wired; its body rows, energy and other forces do not.
+    assert_eq!(
+        report["shown"]["cartpole"],
+        json!([
+            "slider_position",
+            "slider_speed",
+            "hinge_angle",
+            "hinge_rate",
+            "slider_force",
+            "pole_fx",
+            "pole_fy"
+        ])
+    );
+    // The model chooses: its `show`, plus what is wired.
+    let mut m: Value = serde_json::from_str(cartpole).unwrap();
+    let b = m["blocks"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|b| b["name"] == "cartpole")
+        .unwrap();
+    b["show"] = json!(["hinge_angle", "energy"]);
+    let report = check(&m.to_string(), &registry());
+    let shown: Vec<String> = serde_json::from_value(report["shown"]["cartpole"].clone()).unwrap();
+    assert!(shown.contains(&"energy".to_string()), "{shown:?}");
+    for unchosen in ["x", "angle", "pole_torque"] {
+        assert!(
+            !shown.contains(&unchosen.to_string()),
+            "{unchosen} in {shown:?}"
+        );
+    }
+    assert!(
+        shown.contains(&"slider_position".to_string()),
+        "wired: {shown:?}"
+    );
+    // The heat rod's ends are inputs with defaults, not suggested.
+    let d = simsandbox_session::describe::block_type(&registry(), "eq.heat_rod");
+    let left = d["interface"]["params"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["name"] == "left")
+        .unwrap()
+        .clone();
+    assert_eq!(
+        (left["input"].clone(), left["shown"].clone()),
+        (json!(true), json!(false))
+    );
+}
+
+#[test]
+fn the_card_groups_inputs_with_defaults_apart() {
+    let e = simsandbox_session::examples::EXAMPLES
+        .iter()
+        .find(|e| e.name.starts_with("Cart-pole"))
+        .unwrap();
+    let s = simsandbox_session::session::Session::load(e.name, e.text, &registry()).unwrap();
+    let card = simsandbox_session::card::card(&s, &|_| None);
+    let part = card["parts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["name"] == "cartpole")
+        .unwrap();
+    let inputs = part["params"]["input"].as_array().unwrap();
+    assert!(inputs.iter().any(|p| p["name"] == "slider_force"));
+    assert!(part["params"].get("drive").is_none());
+    let md = simsandbox_session::card::markdown(&card);
+    assert!(md.contains("inputs at 0 that nothing feeds"), "{md}");
+}

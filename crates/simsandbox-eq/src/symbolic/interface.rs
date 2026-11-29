@@ -42,6 +42,7 @@ fn param_specs(d: &Declared, s: &Shaped, units: &Units) -> Vec<ParamSpec> {
             role: simsandbox_core::block::ParamRole::Property,
             key: false,
             input: d.input_params.contains(p),
+            shown: true,
         })
         .collect();
     for (state, i) in d.states.iter().zip(&s.initial) {

@@ -42,7 +42,7 @@ Every number of a row is a parameter of the block, the row's value its default: 
 
 A number changed while the model runs acts from the next evaluation; the joints keep their coordinates.
 
-Roles ([ADR 0109](../decisions/0109-parameter-roles-key-parameters-port-groups.md)): centres, joint points, turns and rests are `geometry`; masses, inertias, damping, stiffness and `g` are `property`; starts are `start`; forces and loads are `drive`. The outputs of the joints form the group `joints`, the rows `bodies`.
+Roles ([ADR 0109](../decisions/0109-parameter-roles-key-parameters-port-groups.md)): centres, joint points, turns and rests are `geometry`; masses, inertias, damping, stiffness and `g` are `property`; starts are `start`; forces and loads are inputs with defaults, not a role (ADR 0115). The outputs of the joints form the group `joints`, the rows `bodies`. Its node shows, unless the model's `show` says otherwise, the joints' coordinates and rates and whatever is wired; the forces, the energy and the rows are hidden until shown or wired (ADR 0115 point 5).
 
 Forces and loads are inputs with default 0 ([ADR 0115](../decisions/0115-parameters-are-set-inputs-are-wired.md), which superseded ADR 0106's parameters): set like parameters while nothing is wired; a controller's output wired to `cartpole.slider_force` drives it, read at every evaluation, and inside a fused group at every stage; what nothing drives stays at its value. No output depends on a force at the same instant, so a controller wired from the joints back to a force makes no algebraic loop. Wired to typed equations, the block is solved with them as one ODE (fusion), so a controller acts within the step.
 

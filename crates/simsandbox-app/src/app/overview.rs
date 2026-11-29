@@ -11,7 +11,7 @@ use super::*;
 use serde_json::Value;
 
 /// Roles shown open; the others start closed when long.
-const OPEN_ROLES: [&str; 3] = ["property", "drive", "tuning"];
+const OPEN_ROLES: [&str; 3] = ["input", "property", "tuning"];
 
 fn text(v: &Value) -> &str {
     v.as_str().unwrap_or("")
@@ -305,9 +305,9 @@ impl SimApp {
                         if let Some(by_role) = part["params"].as_object() {
                             for (role, list) in by_role {
                                 let list: Vec<&Value> = list.as_array().into_iter().flatten().collect();
-                                // Drive parameters that nothing drives and sit at 0.
+                                // Inputs nothing feeds that sit at 0 (ADR 0115).
                                 let idle = |p: &Value| {
-                                    p["role"] == "drive" && p["driven_by"].is_null() && p["value"].as_f64() == Some(0.0)
+                                    p["input"] == true && p["driven_by"].is_null() && p["value"].as_f64() == Some(0.0)
                                 };
                                 let shown: Vec<&&Value> = list.iter().filter(|p| !idle(p)).collect();
                                 let resting = list.len() - shown.len();

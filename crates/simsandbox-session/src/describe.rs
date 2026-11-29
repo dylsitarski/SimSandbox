@@ -61,6 +61,10 @@ fn port(p: &PortSpec) -> Value {
         "unit": p.unit.to_string(),
         "shape": shape(&p.shape),
     });
+    // Not suggested for its node (ADR 0115 point 5), when so.
+    if !p.shown {
+        v["shown"] = json!(false);
+    }
     if !p.axis_names.is_empty() {
         v["axes"] = json!(p.axis_names);
     }
@@ -108,6 +112,7 @@ pub fn block(b: &dyn Block) -> Value {
             "role": p.role.name(),
             "key": p.key,
             "input": p.input,
+            "shown": p.input && p.shown,
             "description": p.description,
         })).collect::<Vec<_>>(),
         "states": s.states.len(),
@@ -425,6 +430,8 @@ pub fn check(text: &str, r: &Registry) -> Value {
                 "driven": crate::session::drives(s.sim_model()).into_iter().map(|(to, from)| json!({"param": to, "from": from})).collect::<Vec<_>>(),
                 "definitions": crate::compose::definitions(&s.file),
                 "blocks": s.flat.blocks.iter().map(|b| &b.name).collect::<Vec<_>>(),
+                // The ports each block's node shows (ADR 0115 point 5).
+                "shown": s.flat.blocks.iter().map(|b| (b.name.clone(), json!(s.shown_ports(&b.name)))).collect::<serde_json::Map<_, _>>(),
                 // How each block made from equations runs (ADR 0084, 0089).
                 "code": code(s.sim_model(), &s.ids, |n| n.to_string()),
                 "filters": s.filters().iter().map(|f| f.name.clone()).collect::<Vec<_>>(),

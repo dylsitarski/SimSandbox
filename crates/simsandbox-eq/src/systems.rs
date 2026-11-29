@@ -25,6 +25,7 @@ pub(crate) fn param(
         role: simsandbox_core::block::ParamRole::Property,
         key: false,
         input: false,
+        shown: true,
     }
 }
 

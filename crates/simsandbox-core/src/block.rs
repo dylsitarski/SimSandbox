@@ -290,6 +290,9 @@ pub struct PortSpec {
     pub group: Option<String>,
     /// What it carries, in a sentence; empty if not said (ADR 0109).
     pub description: String,
+    /// Whether its Block type suggests showing it on the Block's node,
+    /// where the model does not say (ADR 0115 point 5).
+    pub shown: bool,
 }
 
 /// How a mesh's cells are drawn (ADR 0086): structure only, no geometry
@@ -331,7 +334,15 @@ impl PortSpec {
             mesh: None,
             group: None,
             description: String::new(),
+            shown: true,
         }
+    }
+
+    /// Not suggested for its node: shown only where the model says or a
+    /// wire needs it (ADR 0115 point 5).
+    pub fn hidden(mut self) -> Self {
+        self.shown = false;
+        self
     }
 
     /// Put it in a group (ADR 0109).
@@ -411,6 +422,7 @@ impl PortSpec {
             mesh: None,
             group: None,
             description: String::new(),
+            shown: true,
         }
     }
 }
@@ -440,6 +452,9 @@ pub struct ParamSpec {
     /// types mark what is expected, not required, to be driven (a
     /// mechanism's forces); a model makes others inputs by listing them.
     pub input: bool,
+    /// For an input: whether its Block type suggests showing it on the
+    /// Block's node (ADR 0115 point 5).
+    pub shown: bool,
 }
 
 /// What kind of value a parameter is (ADR 0109), for grouping and
@@ -453,8 +468,6 @@ pub enum ParamRole {
     Geometry,
     /// The state it starts from; acts on restart.
     Start,
-    /// Pushes the model from outside, usually driven by a wire.
-    Drive,
     /// A design choice: gains, limits, set points.
     Tuning,
     /// How it is computed rather than what is modelled.
@@ -463,11 +476,10 @@ pub enum ParamRole {
 
 impl ParamRole {
     /// Every role, in the order interfaces group them.
-    pub const ALL: [ParamRole; 6] = [
+    pub const ALL: [ParamRole; 5] = [
         ParamRole::Property,
         ParamRole::Geometry,
         ParamRole::Start,
-        ParamRole::Drive,
         ParamRole::Tuning,
         ParamRole::Numerics,
     ];
@@ -478,7 +490,6 @@ impl ParamRole {
             ParamRole::Property => "property",
             ParamRole::Geometry => "geometry",
             ParamRole::Start => "start",
-            ParamRole::Drive => "drive",
             ParamRole::Tuning => "tuning",
             ParamRole::Numerics => "numerics",
         }
@@ -504,12 +515,19 @@ impl ParamSpec {
             role: ParamRole::Property,
             key: false,
             input: false,
+            shown: true,
         }
     }
 
     /// Make it an input with a default (ADR 0115): a wire may feed it.
     pub fn as_input(mut self) -> Self {
         self.input = true;
+        self
+    }
+
+    /// An input not suggested for its node (ADR 0115 point 5).
+    pub fn hidden(mut self) -> Self {
+        self.shown = false;
         self
     }
 

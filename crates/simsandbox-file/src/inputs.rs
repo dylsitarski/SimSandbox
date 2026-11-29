@@ -30,6 +30,9 @@ pub fn wired_parameters(
     let Ok(mut root) = serde_json::from_str::<Value>(text) else {
         return (text.to_string(), Vec::new());
     };
+    // The retired `drive` role (ADR 0115 point 9): its parameters are
+    // inputs with defaults.
+    let mut notes = drive_lines(&mut root);
     // What each level's wires feed: (level, block, name), a level being
     // `None` for the file or a model's name.
     let mut wanted: Vec<(Option<String>, String, String)> = Vec::new();
@@ -105,7 +108,6 @@ pub fn wired_parameters(
             (k.clone(), declared)
         })
         .collect();
-    let mut notes = Vec::new();
     for (level, block, name) in wanted {
         let (at, target) = match &level {
             None => (String::new(), &mut root),
@@ -218,4 +220,84 @@ fn make_input(
     Some(format!(
         "{block}: '{name}' listed in its inputs, keeping its value as the default: a wire feeds it, and a wire feeds only inputs (ADR 0115)"
     ))
+}
+
+/// Typed-equations lines `param NAME … as drive` (ADR 0109's role, retired
+/// by ADR 0115) rewritten `input NAME … = value`, at every level; a
+/// sentence per line.
+fn drive_lines(root: &mut Value) -> Vec<String> {
+    let mut notes = Vec::new();
+    let mut levels: Vec<(String, &mut Value)> = Vec::new();
+    let (top, models) = match root.as_object_mut() {
+        Some(o) => {
+            let models = o.remove("models");
+            (o, models)
+        }
+        None => return notes,
+    };
+    let mut models = models;
+    if let Some(blocks) = top.get_mut("blocks") {
+        levels.push((String::new(), blocks));
+    }
+    let mut defs: Vec<(String, &mut Value)> = Vec::new();
+    if let Some(Value::Object(ms)) = models.as_mut() {
+        for (k, v) in ms.iter_mut() {
+            if let Some(blocks) = v.get_mut("blocks") {
+                defs.push((format!("models.{k}: "), blocks));
+            }
+        }
+    }
+    levels.extend(defs);
+    for (at, blocks) in levels {
+        for b in blocks.as_array_mut().into_iter().flatten() {
+            if b.get("type").and_then(Value::as_str) != Some("eq.equations") {
+                continue;
+            }
+            let name = b
+                .get("name")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            for line in b
+                .get_mut("equations")
+                .and_then(Value::as_array_mut)
+                .into_iter()
+                .flatten()
+            {
+                let Some(text) = line.as_str() else { continue };
+                let (code, note) = match text.split_once('#') {
+                    Some((c, n)) => (c, Some(n)),
+                    None => (text, None),
+                };
+                let trimmed = code.trim_start();
+                let Some(rest) = trimmed.strip_prefix("param ") else {
+                    continue;
+                };
+                let Some(head) = rest.trim_end().strip_suffix("as drive") else {
+                    continue;
+                };
+                let indent = &code[..code.len() - trimmed.len()];
+                let head = head.trim_end();
+                let head = if head.contains('=') {
+                    head.to_string()
+                } else {
+                    format!("{head} = 1")
+                };
+                let mut rewritten = format!("{indent}input {head}");
+                if let Some(n) = note {
+                    rewritten.push_str("  #");
+                    rewritten.push_str(n);
+                }
+                let param = head.split_whitespace().next().unwrap_or("").to_string();
+                *line = Value::String(rewritten);
+                notes.push(format!(
+                    "{at}{name}: 'param {param} … as drive' is now 'input {param}': the drive role is retired, its values are inputs with defaults (ADR 0115)"
+                ));
+            }
+        }
+    }
+    if let (Some(m), Some(o)) = (models, root.as_object_mut()) {
+        o.insert("models".into(), m);
+    }
+    notes
 }

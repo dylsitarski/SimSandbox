@@ -97,7 +97,7 @@ param NAME[table] [unit] [= expression]   a value per row, which does not change
 ```
 
 - A default is a plain number, not an expression.
-- `as ROLE` says what kind of value it is ([ADR 0109](../decisions/0109-parameter-roles-key-parameters-port-groups.md)): `property` (the default), `geometry`, `start` (acts when the run starts again), `drive` (pushes the model from outside), `tuning` (gains, limits, set points) or `numerics`. A state's initial value (`x0`) is `start`. Another word is an error at its line. Interfaces group parameters by role: `param k1 [N/m] = -10 as tuning  # gain on position`.
+- `as ROLE` says what kind of value it is ([ADR 0109](../decisions/0109-parameter-roles-key-parameters-port-groups.md)): `property` (the default), `geometry`, `start` (acts when the run starts again), `tuning` (gains, limits, set points) or `numerics`. A state's initial value (`x0`) is `start`. Another word is an error at its line. The retired `drive` role ([ADR 0115](../decisions/0115-parameters-are-set-inputs-are-wired.md)) is converted as a file is read: `param F … as drive` becomes `input F … = value`, an input with a default. Interfaces group parameters by role: `param k1 [N/m] = -10 as tuning  # gain on position`.
 - Every other name used in an equation, a grid's ends, an array's initial value, an edge value or a [rule](#rules-between-steps) is a parameter too, with default 1, in order of first use (those used only in rules after the others).
 - A value per row is kept with the rows and filled from the table's `start` file; it is an output of the block and has no entry among the parameters. It needs a block with states (`dx/dt = …`, `x' = …` or `x[n+1] = …`).
 

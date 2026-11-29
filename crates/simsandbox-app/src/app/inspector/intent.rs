@@ -1,31 +1,64 @@
 //! The Inspector by intent (ADR 0108 point 5's fourth step, ADR 0109
 //! point 5): for a block, what it does first (its purpose or summary, its
 //! method and labels, what it is solved with), then its key parameters,
-//! then the rest grouped by role, starting values last. Drive parameters
-//! at 0 that nothing drives are counted, not listed.
+//! then its inputs with defaults (ADR 0115), then the rest grouped by
+//! role, starting values last. Inputs at 0 that nothing feeds are counted,
+//! not listed.
 
 use super::*;
 use serde_json::Value;
 use simsandbox_core::block::ParamRole;
 
 /// Roles shown open; the others start closed when long.
-const OPEN_ROLES: [ParamRole; 3] = [ParamRole::Property, ParamRole::Drive, ParamRole::Tuning];
+const OPEN_ROLES: [ParamRole; 2] = [ParamRole::Property, ParamRole::Tuning];
 
 /// Parameter rows by their names in the block.
 type Rows = Vec<(String, ParamRow)>;
 
-/// A drive parameter at 0 that nothing drives: there, but idle.
+/// How the Inspector groups a block's values: its inputs with defaults
+/// (ADR 0115), then its parameters by role.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Group {
+    Inputs,
+    Role(ParamRole),
+}
+
+impl Group {
+    fn name(self) -> &'static str {
+        match self {
+            Group::Inputs => "inputs",
+            Group::Role(r) => r.name(),
+        }
+    }
+
+    fn title(self, n: usize) -> String {
+        match self {
+            Group::Inputs => format!("inputs with defaults ({n})"),
+            Group::Role(ParamRole::Start) => format!("start values ({n})"),
+            Group::Role(r) => format!("{} ({n})", r.name()),
+        }
+    }
+
+    fn open(self) -> bool {
+        match self {
+            Group::Inputs => true,
+            Group::Role(r) => OPEN_ROLES.contains(&r),
+        }
+    }
+}
+
+/// An input at 0 that nothing feeds: there, but idle.
 fn idle(r: &ParamRow) -> bool {
-    r.role == ParamRole::Drive && r.driven.is_none() && r.value == 0.0
+    r.input && r.driven.is_none() && r.value == 0.0
 }
 
 /// The rows of a block in the order the Inspector tells them: key
-/// parameters, then each role's (starting values last), and how many
-/// drive parameters sit idle.
+/// parameters, then its inputs with defaults, then each role's (starting
+/// values last), and how many inputs sit idle.
 pub(super) fn by_intent(
     rows: &[(String, ParamRow)],
     pins: &BTreeMap<String, simsandbox_file::ParamControl>,
-) -> (Rows, Vec<(ParamRole, Rows)>, usize) {
+) -> (Rows, Vec<(Group, Rows)>, usize) {
     let pinned = |r: &ParamRow| pins.get(&r.key).is_some_and(|c| c.pinned());
     let any_pinned = rows.iter().any(|(_, r)| pinned(r));
     let key = |r: &ParamRow| {
@@ -38,14 +71,23 @@ pub(super) fn by_intent(
     let keys: Vec<(String, ParamRow)> = rows.iter().filter(|(_, r)| key(r)).cloned().collect();
     let mut groups = Vec::new();
     let mut resting = 0;
-    let mut order = ParamRole::ALL.to_vec();
+    let mut order = vec![Group::Inputs];
     // Starting values last, as they apply on Restart.
-    order.retain(|r| *r != ParamRole::Start);
-    order.push(ParamRole::Start);
-    for role in order {
+    order.extend(
+        ParamRole::ALL
+            .into_iter()
+            .filter(|r| *r != ParamRole::Start)
+            .map(Group::Role),
+    );
+    order.push(Group::Role(ParamRole::Start));
+    for group in order {
         let list: Vec<(String, ParamRow)> = rows
             .iter()
-            .filter(|(_, r)| r.role == role && !key(r))
+            .filter(|(_, r)| !key(r))
+            .filter(|(_, r)| match group {
+                Group::Inputs => r.input,
+                Group::Role(role) => !r.input && r.role == role,
+            })
             .filter(|(_, r)| {
                 let i = idle(r);
                 resting += usize::from(i);
@@ -54,7 +96,7 @@ pub(super) fn by_intent(
             .cloned()
             .collect();
         if !list.is_empty() {
-            groups.push((role, list));
+            groups.push((group, list));
         }
     }
     (keys, groups, resting)
@@ -219,9 +261,9 @@ impl SimApp {
         }
         // With no key parameters and one role, no headers are needed.
         let plain = keys.is_empty() && groups.len() == 1;
-        for (role, list) in &groups {
+        for (group, list) in &groups {
             let draw = |ui: &mut egui::Ui, app: &mut SimApp, c: &mut Collected| {
-                egui::Grid::new(("intent", salt, role.name()))
+                egui::Grid::new(("intent", salt, group.name()))
                     .num_columns(4)
                     .spacing([6.0, 4.0])
                     .show(ui, |ui| {
@@ -234,23 +276,16 @@ impl SimApp {
                 draw(ui, self, c);
                 continue;
             }
-            let title = if *role == ParamRole::Start {
-                format!("start values ({})", list.len())
-            } else {
-                format!("{} ({})", role.name(), list.len())
-            };
-            egui::CollapsingHeader::new(title)
-                .id_salt(("intent role", salt, role.name()))
-                .default_open(OPEN_ROLES.contains(role) || list.len() <= 4)
+            egui::CollapsingHeader::new(group.title(list.len()))
+                .id_salt(("intent role", salt, group.name()))
+                .default_open(group.open() || list.len() <= 4)
                 .show(ui, |ui| draw(ui, self, c));
         }
         if resting > 0 {
-            ui.weak(format!(
-                "and {resting} drive parameters at 0 that nothing drives"
-            ))
-            .on_hover_text(
-                "Forces and loads nothing sets: wire one, or tick \"computed\" to list them",
-            );
+            ui.weak(format!("and {resting} inputs at 0 that nothing feeds"))
+                .on_hover_text(
+                    "Inputs with defaults nothing sets or wires, such as forces and loads: wire one, or tick \"computed\" to list them",
+                );
         }
     }
 }
@@ -280,10 +315,15 @@ mod tests {
         // The model pins pole_mass, so that is its key parameter.
         let keys: Vec<&str> = keys.iter().map(|(n, _)| n.as_str()).collect();
         assert_eq!(keys, ["pole_mass"]);
-        let roles: Vec<ParamRole> = groups.iter().map(|(r, _)| *r).collect();
-        assert_eq!(roles.last(), Some(&ParamRole::Start));
-        assert!(roles.contains(&ParamRole::Geometry), "{roles:?}");
-        // Forces and loads nothing drives are counted, not listed.
+        let roles: Vec<Group> = groups.iter().map(|(r, _)| *r).collect();
+        assert_eq!(roles.last(), Some(&Group::Role(ParamRole::Start)));
+        assert!(
+            roles.contains(&Group::Role(ParamRole::Geometry)),
+            "{roles:?}"
+        );
+        // The forces wired from the controller are its inputs, listed
+        // first; those nothing feeds at 0 are counted, not listed.
+        assert_eq!(roles.first(), Some(&Group::Inputs));
         assert!(resting > 0);
         assert!(groups.iter().flat_map(|(_, l)| l).all(|(_, r)| !idle(r)));
         // Drawn, with what it does, headless.

@@ -157,5 +157,14 @@ In the examples today, only the cart-pole drives parameters: its three force wir
     - the mechanism's forces as inputs.
   - Not yet:
     - nodes showing their chosen ports, and value rows going (step 3);
-    - the `drive` role retired (step 2);
-    - `check` listing what each node shows, and the card listing inputs with defaults (step 3).
+    - the `drive` role retired, and `check` listing what each node shows: done in step 2.
+- **Step 2 (2026-11-29), built-in types and the `drive` role:**
+  - **Suggestions:** `PortSpec::shown` and `ParamSpec::shown` (`hidden()`). The mechanism suggests its joints' coordinates and rates. Its forces and loads, its energy and its body rows are hidden until the model shows or wires them.
+  - **`Session::shown_ports`** resolves what a node shows: the block's `show`, else its type's suggestion (and parameters the model made inputs), then every wired port; `check` lists it under `shown`. The cart-pole's mechanism shows 7 ports (four joint outputs, three wired forces), where it had 33 values and 11 outputs.
+  - **Built-in types reviewed:**
+    - the heat rod's end temperatures `left` and `right` are inputs with defaults, hidden;
+    - the pendulum, Lorenz, coupled oscillators, orbits, grass and grazers have only properties and starting values, and already have the inputs they need;
+    - input blocks' values are set from outside, not wired, and are now `property`.
+  - **The `drive` role is retired:** `ParamRole::Drive` goes. In typed equations `param F … as drive` is converted on reading to `input F … = value` (with ` = 1` where no value was written).
+  - **The Inspector, the Overview and the card** group inputs with defaults first ("inputs with defaults", the card's `input` group), then the roles. Inputs at 0 that nothing feeds are counted, not listed, as drive parameters were.
+  - Tests: the `as drive` conversion; what the cart-pole's node shows, by suggestion, by `show` and by wire; the heat rod's ends; the card's group; the Inspector's groups.

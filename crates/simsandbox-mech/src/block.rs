@@ -128,9 +128,13 @@ impl Mechanism {
                 );
         }
         spec = spec.port(
-            PortSpec::output("energy", unit("J"), Shape::Scalar).described(
-                "Kinetic energy plus the potential of gravity and of the joints' springs",
-            ),
+            // Suggested for the node: the joints' coordinates and rates
+            // only (ADR 0115 point 5); the rest is shown where the model says.
+            PortSpec::output("energy", unit("J"), Shape::Scalar)
+                .described(
+                    "Kinetic energy plus the potential of gravity and of the joints' springs",
+                )
+                .hidden(),
         );
         for (port, u) in POSES {
             spec = spec.port(
@@ -138,7 +142,8 @@ impl Mechanism {
                     .grouped("bodies")
                     .described(&format!(
                         "Each body's frame in the world: {port}, a row per body"
-                    )),
+                    ))
+                    .hidden(),
             );
         }
         // Parameters: gravity, then each row's numbers.
@@ -279,7 +284,7 @@ impl Mechanism {
                             10.0,
                             "Drives the joint: an input with default 0 (ADR 0115)",
                         )
-                        .role(ParamRole::Drive)
+                        .hidden()
                         .as_input(),
                     );
             }
@@ -292,7 +297,7 @@ impl Mechanism {
                         10.0,
                         "A force at the centre of mass, x in world axes",
                     )
-                    .role(ParamRole::Drive)
+                    .hidden()
                     .as_input(),
                 )
                 .param(
@@ -303,7 +308,7 @@ impl Mechanism {
                         10.0,
                         "A force at the centre of mass, y in world axes",
                     )
-                    .role(ParamRole::Drive)
+                    .hidden()
                     .as_input(),
                 )
                 .param(
@@ -314,7 +319,7 @@ impl Mechanism {
                         10.0,
                         "A torque on the body",
                     )
-                    .role(ParamRole::Drive)
+                    .hidden()
                     .as_input(),
                 );
             places.push(place);

@@ -56,7 +56,10 @@ impl HeatRod {
                         -100.0,
                         100.0,
                         "Temperature held at the left end",
-                    ),
+                    )
+                    // Expected, not required, to be driven (ADR 0115).
+                    .as_input()
+                    .hidden(),
                     param(
                         "right",
                         k,
@@ -64,7 +67,10 @@ impl HeatRod {
                         -100.0,
                         100.0,
                         "Temperature held at the right end",
-                    ),
+                    )
+                    // Expected, not required, to be driven (ADR 0115).
+                    .as_input()
+                    .hidden(),
                     initial(
                         "peak",
                         k,

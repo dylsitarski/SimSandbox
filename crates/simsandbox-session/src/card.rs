@@ -6,7 +6,7 @@
 
 use crate::session::{ParamRow, Session};
 use serde_json::{json, Value};
-use simsandbox_core::block::{Causality, ParamRole};
+use simsandbox_core::block::Causality;
 use std::collections::BTreeMap;
 
 /// Each registered type's summary, for [`card`]: a map that can be sent
@@ -47,8 +47,15 @@ fn param_json(r: &ParamRow) -> Value {
         "description": if r.description == simsandbox_eq::symbolic::IMPLICIT_PARAMETER { "" } else { r.description.as_str() },
         "driven_by": r.driven,
         "formula": r.formula,
+        "input": r.input,
     })
 }
+
+/// How the card groups a block's values: `input` for its inputs with
+/// defaults (ADR 0115), then each parameter role.
+pub const PARAM_GROUPS: [&str; 6] = [
+    "input", "property", "geometry", "start", "tuning", "numerics",
+];
 
 /// The card of a loaded model, its top level; a part without a summary
 /// of its own has its type's (`summary_of`, from a registry's
@@ -195,15 +202,23 @@ pub fn card_at(
             .find(|g| g.blocks.contains(&entry.name))
             .map(|g| json!({"with": g.blocks.iter().filter(|b| **b != entry.name).map(|b| local(b)).collect::<Vec<_>>(), "method": g.method}));
         let mine: Vec<&ParamRow> = rows.iter().filter(|r| r.owner == entry.name).collect();
+        // Its inputs with defaults first (ADR 0115), then its parameters
+        // by role.
         let mut by_role = serde_json::Map::new();
-        for role in ParamRole::ALL {
+        for group in PARAM_GROUPS {
             let list: Vec<Value> = mine
                 .iter()
-                .filter(|r| r.role == role)
+                .filter(|r| {
+                    if group == "input" {
+                        r.input
+                    } else {
+                        !r.input && r.role.name() == group
+                    }
+                })
                 .map(|r| param_json(r))
                 .collect();
             if !list.is_empty() {
-                by_role.insert(role.name().into(), Value::Array(list));
+                by_role.insert(group.into(), Value::Array(list));
             }
         }
         let ports = |c: Causality| -> Vec<Value> {
@@ -896,19 +911,19 @@ pub fn markdown(card: &Value) -> String {
             line("");
         }
         if let Some(by_role) = part["params"].as_object().filter(|m| !m.is_empty()) {
-            // What drives nothing and sits at 0 is counted, not listed.
+            // An input nothing feeds that sits at 0 is counted, not listed.
             let idle = |p: &Value| {
-                p["role"] == "drive" && p["driven_by"].is_null() && p["value"].as_f64() == Some(0.0)
+                p["input"] == true && p["driven_by"].is_null() && p["value"].as_f64() == Some(0.0)
             };
             let resting = by_role
-                .get("drive")
+                .get("input")
                 .and_then(Value::as_array)
                 .map_or(0, |l| l.iter().filter(|p| idle(p)).count());
             line("| Parameter | Value | Role | What it is |");
             line("| --- | --- | --- | --- |");
-            for role in ParamRole::ALL {
+            for group in PARAM_GROUPS {
                 for p in by_role
-                    .get(role.name())
+                    .get(group)
                     .and_then(Value::as_array)
                     .into_iter()
                     .flatten()
@@ -918,16 +933,14 @@ pub fn markdown(card: &Value) -> String {
                         "| `{}` | {} | {} | {} |",
                         p["name"].as_str().unwrap_or(""),
                         md_escape(&value_text(p)),
-                        role.name(),
+                        if group == "input" { "input" } else { group },
                         md_escape(p["description"].as_str().unwrap_or("")),
                     ));
                 }
             }
             line("");
             if resting > 0 {
-                line(&format!(
-                    "And {resting} drive parameters at 0 that nothing drives."
-                ));
+                line(&format!("And {resting} inputs at 0 that nothing feeds."));
                 line("");
             }
         }
