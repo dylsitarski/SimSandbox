@@ -700,7 +700,8 @@ mod tests {
             .iter()
             .map(|p| p["role"].as_str().unwrap())
             .collect();
-        assert_eq!(roles, ["interaction", "system", "controller"]);
+        // The grab spring is a model used (ADR 0115 point 7).
+        assert_eq!(roles, ["interaction", "model", "system", "controller"]);
         // An edit changes the file, and the card with it.
         app.edit_at(
             Scope::Model,
@@ -711,8 +712,11 @@ mod tests {
             },
         );
         let card = app.overview_card().unwrap();
-        let control = &card["parts"][2];
-        assert_eq!(control["name"], "control");
+        assert!(card["parts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["name"] == "control"));
         // Drawn with the rest of the app, headless.
         let ctx = egui::Context::default();
         let input = egui::RawInput {

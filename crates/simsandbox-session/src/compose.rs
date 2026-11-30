@@ -124,7 +124,7 @@ pub fn check(text: &str, registry: &Registry) -> Value {
         .iter()
         .map(|l| json!({"probe": c.probes[l.probe].name, "from": l.signal, "to": l.block}))
         .collect();
-    json!({
+    let mut out = json!({
         "ok": true,
         "errors": [],
         "warnings": c.warnings,
@@ -142,21 +142,41 @@ pub fn check(text: &str, registry: &Registry) -> Value {
             .collect::<std::collections::BTreeMap<_, _>>(),
         "definitions": definitions(&c.file),
         // Every parameter by full name, as the app lists them (ADR 0068).
-        "params": crate::Session::load_in("check", text, registry, None)
-            .map(|s| {
-                s.params()
-                    .iter()
-                    .map(|p| json!({"key": p.key, "value": p.value, "formula": p.formula, "unit": p.unit, "driven_by": p.driven}))
-                    .collect::<Vec<_>>()
-            })
-            .unwrap_or_default(),
+        // Every parameter by full name, as the app lists them (ADR 0068):
+        // below, from the session's report.
+        "params": [],
         "models": models,
         "links": links,
         "tick": c.ticks.seconds(),
         "order": c.order.iter().map(|&d| c.domains[d].name()).collect::<Vec<_>>(),
         "loops": c.loops,
         "model_hash": c.hash(),
-    })
+    });
+    // What the model reports as it runs, as for a model without uses:
+    // its parameters, groups, what each block shows, its templates and
+    // pictures (ADR 0115, 0113, 0114). The composition's own keys stay.
+    if let Ok(s) = crate::Session::load_in("check", text, registry, None) {
+        if let (Some(o), Value::Object(more)) =
+            (out.as_object_mut(), crate::describe::session_report(&s))
+        {
+            for (k, v) in more {
+                if k == "warnings" {
+                    // Both: what views and templates say, once each.
+                    let list = o.entry("warnings").or_insert_with(|| json!([]));
+                    if let (Some(have), Some(new)) = (list.as_array_mut(), v.as_array()) {
+                        for w in new {
+                            if !have.contains(w) {
+                                have.push(w.clone());
+                            }
+                        }
+                    }
+                } else if k == "params" || !o.contains_key(&k) {
+                    o.insert(k, v);
+                }
+            }
+        }
+    }
+    out
 }
 
 /// The models defined in `file` (ADR 0068), each with its ports (input

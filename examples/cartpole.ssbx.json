@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "description": "The Phase 2 gate's cart-pole (ADR 0103, ADR 0105): a cart on a rail and a pole hinged on it, one mech.planar block, balanced upright by an LQR controller written as typed equations. The controller reads the joints and drives the cart's force; wired to the mechanism it is solved with it as one ODE. Press on the pole in the scene and drag: while it is held, a damped spring pulls the pole's centre toward the pointer (it drives the pole's load parameters, pole_fx and pole_fy); let go and the controller catches it, unless the cart's force limit (umax) cannot. Rewind and run on: the grab is recorded input and replays exactly; Runs ▸ Save run… keeps it, and simsandbox run --inputs replays it headless. The dots and short axes are the bodies' frames, drawn from the mechanism's rows: the axes are the template body_axes, drawn once a body (ADR 0113).",
+  "description": "The Phase 2 gate's cart-pole (ADR 0103, ADR 0105), in three parts, each doing one thing (ADR 0115): the mechanism, a cart on a rail and a pole hinged on it, one mech.planar block; control, an LQR law written as typed equations, which reads the joints and drives the cart's force; and grab, a damped spring defined once as the model grab_spring and used here, which pulls the pole's centre toward the pointer while the pole is held. Wired to the mechanism, the law and the spring are solved with it as one ODE: the numbers are those of the earlier single controller, bit for bit. Press on the pole in the scene and drag: the spring pulls it (it drives the pole's loads pole_fx and pole_fy, inputs with defaults); let go and the controller catches it, unless the cart's force limit (umax) cannot. Rewind and run on: the grab is recorded input and replays exactly; Runs > Save run… keeps it, and simsandbox run --inputs replays it headless. The dots and short axes are the bodies' frames, drawn from the mechanism's rows: the axes are the template body_axes, drawn once a body (ADR 0113).",
   "run": {
     "dt": 0.002
   },
@@ -141,7 +141,11 @@
         "max": "2.5",
         "min": "-2.5",
         "unit": "m"
-      }
+      },
+      "canvas": [
+        0.0,
+        0.0
+      ]
     },
     {
       "name": "cartpole",
@@ -171,14 +175,17 @@
             0.0
           ]
         }
+      ],
+      "canvas": [
+        520.0,
+        0.0
       ]
     },
     {
       "name": "control",
       "type": "eq.equations",
       "equations": [
-        "# LQR for the upright pole (Q = diag(10, 1, 100, 1), R = 0.1), the force limited to umax;",
-        "# while the pole is held, a damped spring pulls its centre toward the pointer",
+        "# LQR for the upright pole (Q = diag(10, 1, 100, 1), R = 0.1), the force limited to umax",
         "input x [m]  # the cart's position",
         "input v [m/s]  # the cart's speed",
         "input th [rad]  # the pole's angle from upright",
@@ -188,19 +195,19 @@
         "param k3 [N] = 78.104 as tuning  # gain on the pole's angle",
         "param k4 [N*s] = 18.676 as tuning  # gain on the pole's rate",
         "param umax [N] = 30 as tuning  # the most force the cart's motor gives",
-        "F = min(max(-(k1*x + k2*v + k3*th + k4*w), -umax), umax) [N]  # the force on the cart",
-        "input hx [m]  # the pointer, across",
-        "input hy [m]  # the pointer, up",
-        "input down  # 1 while the pointer is pressed",
-        "input picked  # what is held: 0 the pole, -1 nothing",
-        "param lh [m] = 0.5 as geometry  # from the hinge to the pole's centre",
-        "param ks [N/m] = 20 as tuning  # the grab spring's stiffness",
-        "param cs [N*s/m] = 2 as tuning  # the grab spring's damping",
-        "held = down*(picked >= 0)  # 1 while the pole is held",
-        "cx = x - lh*sin(th) [m]  # the pole's centre, across",
-        "cy = lh*cos(th) [m]  # the pole's centre, up",
-        "fx = held*(ks*(hx - cx) - cs*(v - lh*cos(th)*w)) [N]  # the spring's pull, across",
-        "fy = held*(ks*(hy - cy) + cs*lh*sin(th)*w) [N]  # the spring's pull, up"
+        "F = min(max(-(k1*x + k2*v + k3*th + k4*w), -umax), umax) [N]  # the force on the cart"
+      ],
+      "canvas": [
+        260.0,
+        250.0
+      ]
+    },
+    {
+      "name": "grab",
+      "model": "grab_spring",
+      "canvas": [
+        260.0,
+        0.0
       ]
     }
   ],
@@ -233,31 +240,47 @@
     },
     {
       "from": "hand.x",
-      "to": "control.hx"
+      "to": "grab/hx"
     },
     {
       "from": "hand.y",
-      "to": "control.hy"
+      "to": "grab/hy"
     },
     {
       "from": "hand.down",
-      "to": "control.down"
+      "to": "grab/down"
     },
     {
       "from": "hand.picked",
-      "to": "control.picked"
+      "to": "grab/picked"
     },
     {
       "from": "control.F",
       "to": "cartpole.slider_force"
     },
     {
-      "from": "control.fx",
+      "from": "grab/fx",
       "to": "cartpole.pole_fx"
     },
     {
-      "from": "control.fy",
+      "from": "grab/fy",
       "to": "cartpole.pole_fy"
+    },
+    {
+      "from": "cartpole.slider_position",
+      "to": "grab/x"
+    },
+    {
+      "from": "cartpole.slider_speed",
+      "to": "grab/v"
+    },
+    {
+      "from": "cartpole.hinge_angle",
+      "to": "grab/th"
+    },
+    {
+      "from": "cartpole.hinge_rate",
+      "to": "grab/w"
     }
   ],
   "controls": {
@@ -320,9 +343,9 @@
             "bind": {
               "colour": "red",
               "width": "hand.down",
-              "x1": "control.cx",
+              "x1": "grab/cx",
               "x2": "hand.x",
-              "y1": "control.cy",
+              "y1": "grab/cy",
               "y2": "hand.y"
             }
           },
@@ -359,5 +382,137 @@
         }
       }
     ]
+  },
+  "models": {
+    "grab_spring": {
+      "description": "A damped spring that pulls a pole's centre toward a pointer while the pole is held (picked is 0): what lets a person grab a balanced pole and pull it. It reads the cart's position and speed and the pole's angle and rate, and gives the force on the pole's centre.",
+      "params": {
+        "lh": {
+          "value": 0.5,
+          "unit": "m",
+          "description": "From the hinge to the pole's centre"
+        },
+        "ks": {
+          "value": 20.0,
+          "unit": "N/m",
+          "description": "The spring's stiffness"
+        },
+        "cs": {
+          "value": 2.0,
+          "unit": "N*s/m",
+          "description": "The spring's damping"
+        }
+      },
+      "inputs": [
+        {
+          "name": "x",
+          "to": [
+            "spring.x"
+          ],
+          "unit": "m"
+        },
+        {
+          "name": "v",
+          "to": [
+            "spring.v"
+          ],
+          "unit": "m/s"
+        },
+        {
+          "name": "th",
+          "to": [
+            "spring.th"
+          ],
+          "unit": "rad"
+        },
+        {
+          "name": "w",
+          "to": [
+            "spring.w"
+          ],
+          "unit": "rad/s"
+        },
+        {
+          "name": "hx",
+          "to": [
+            "spring.hx"
+          ],
+          "unit": "m"
+        },
+        {
+          "name": "hy",
+          "to": [
+            "spring.hy"
+          ],
+          "unit": "m"
+        },
+        {
+          "name": "down",
+          "to": [
+            "spring.down"
+          ],
+          "unit": ""
+        },
+        {
+          "name": "picked",
+          "to": [
+            "spring.picked"
+          ],
+          "unit": ""
+        }
+      ],
+      "outputs": [
+        {
+          "name": "fx",
+          "from": "spring.fx"
+        },
+        {
+          "name": "fy",
+          "from": "spring.fy"
+        },
+        {
+          "name": "held",
+          "from": "spring.held"
+        },
+        {
+          "name": "cx",
+          "from": "spring.cx"
+        },
+        {
+          "name": "cy",
+          "from": "spring.cy"
+        }
+      ],
+      "blocks": [
+        {
+          "name": "spring",
+          "type": "eq.equations",
+          "equations": [
+            "# while the pole is held, a damped spring pulls its centre toward the pointer",
+            "input x [m]  # the cart's position",
+            "input v [m/s]  # the cart's speed",
+            "input th [rad]  # the pole's angle from upright",
+            "input w [rad/s]  # the pole's turning rate",
+            "input hx [m]  # the pointer, across",
+            "input hy [m]  # the pointer, up",
+            "input down  # 1 while the pointer is pressed",
+            "input picked  # what is held: 0 the pole, -1 nothing",
+            "param lh [m] = 0.5 as geometry  # from the hinge to the pole's centre",
+            "param ks [N/m] = 20 as tuning  # the grab spring's stiffness",
+            "param cs [N*s/m] = 2 as tuning  # the grab spring's damping",
+            "held = down*(picked >= 0)  # 1 while the pole is held",
+            "cx = x - lh*sin(th) [m]  # the pole's centre, across",
+            "cy = lh*cos(th) [m]  # the pole's centre, up",
+            "fx = held*(ks*(hx - cx) - cs*(v - lh*cos(th)*w)) [N]  # the spring's pull, across",
+            "fy = held*(ks*(hy - cy) + cs*lh*sin(th)*w) [N]  # the spring's pull, up"
+          ],
+          "params": {
+            "lh": "lh",
+            "ks": "ks",
+            "cs": "cs"
+          }
+        }
+      ]
+    }
   }
 }

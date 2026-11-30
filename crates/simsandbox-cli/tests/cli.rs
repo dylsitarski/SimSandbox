@@ -613,8 +613,16 @@ fn the_cartpole_balances_and_a_grab_replays_headless() {
     };
     let alone = run(&[]);
     let grabbed = run(&["--inputs", &grab]);
+    // A model using models (the grab spring, ADR 0115) gives its results
+    // under `models["."]`; replaying a run file gives them flat.
     let angle = |out: &Output| -> Vec<f64> {
-        json(out)["outputs"]["cartpole.hinge_angle"]["values"]
+        let o = json(out);
+        let o = if o["models"]["."].is_object() {
+            o["models"]["."].clone()
+        } else {
+            o
+        };
+        o["outputs"]["cartpole.hinge_angle"]["values"]
             .as_array()
             .unwrap()
             .iter()
@@ -629,8 +637,11 @@ fn the_cartpole_balances_and_a_grab_replays_headless() {
     assert!(a.last().unwrap().abs() < 1e-3 && g.last().unwrap().abs() < 1e-3);
     let itself = simsandbox(&["run", &grab, "--t-end", "6", "--format", "json"]);
     assert_eq!(
-        bits(&itself, "cartpole.hinge_angle"),
-        bits(&grabbed, "cartpole.hinge_angle")
+        angle(&itself)
+            .iter()
+            .map(|v| v.to_bits())
+            .collect::<Vec<_>>(),
+        g.iter().map(|v| v.to_bits()).collect::<Vec<_>>()
     );
 }
 
@@ -677,12 +688,23 @@ fn explain_prints_the_models_card() {
         "## Key parameters (pinned by the model)",
         "### control — controller (`eq.equations`)",
         "| `k1` | -10.0 N/m | tuning | gain on the cart's position |",
-        "- control → cartpole: F → slider_force, fx → pole_fx, fy → pole_fy",
+        "- control → cartpole: F → slider_force",
+        "- grab → cartpole: fx → pole_fx, fy → pole_fy",
     ] {
         assert!(text.contains(wanted), "lacks {wanted:?}:\n{text}");
     }
     let card = json(&simsandbox(&["explain", &model, "--format", "json"]));
-    assert_eq!(card["parts"][1]["role"], "system");
+    let part = |name: &str| {
+        card["parts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["name"] == name)
+            .unwrap()
+            .clone()
+    };
+    assert_eq!(part("cartpole")["role"], "system");
+    assert_eq!(part("grab")["role"], "model");
     // A model that cannot load fails as check does; a bad format is usage.
     let bad = scratch(
         "explain-bad.json",
@@ -873,7 +895,7 @@ fn sources_lists_what_fits_a_target_and_what_goes_between_blocks() {
         .iter()
         .map(|s| s["from"].as_str().unwrap().to_string())
         .collect();
-    assert_eq!(from, ["control.F", "control.fx", "control.fy"]);
+    assert_eq!(from, ["control.F", "grab/fx", "grab/fy"]);
     let out = simsandbox(&["sources", &cartpole, "control", "--from", "cartpole"]);
     assert!(out.status.success());
     assert!(json(&out)
@@ -913,4 +935,75 @@ fn explain_gives_a_blocks_definition_with_its_values() {
     assert_eq!(json(&out)["kind"], "bodies");
     let out = simsandbox(&["explain", &cartpole, "--definition", "nothing"]);
     assert_eq!(out.status.code(), Some(1));
+}
+
+#[test]
+fn the_cartpole_in_three_parts_runs_as_in_one() {
+    // ADR 0115 step 4: the example as its mechanism, its law and a grab
+    // spring used from a model gives the numbers of the single controller
+    // it replaced (the platform hashes' fixture), every column bit for bit,
+    // alone and with a grab.
+    let one = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/pinned/cartpole-one-controller.ssbx.json")
+        .to_string_lossy()
+        .into_owned();
+    let three = example("cartpole.ssbx.json");
+    let track = serde_json::json!([
+        [0.5, "hand.x", 0.6],
+        [0.5, "hand.y", 0.6],
+        [0.5, "hand.down", 1.0],
+        [0.5, "hand.picked", 0.0],
+        [1.0, "hand.down", 0.0],
+        [1.0, "hand.picked", -1.0]
+    ]);
+    let table = |out: &Output| -> (Vec<String>, Vec<Vec<String>>) {
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let text = String::from_utf8_lossy(&out.stdout).into_owned();
+        let mut rows = text
+            .lines()
+            .filter(|l| !l.starts_with('#') && !l.is_empty())
+            .map(|l| l.split(',').map(str::to_string).collect::<Vec<_>>());
+        let head = rows.next().unwrap();
+        (head, rows.collect())
+    };
+    // The spring's outputs moved from the controller into the use.
+    let renamed = |name: &str| match name {
+        "control.held" | "control.cx" | "control.cy" | "control.fx" | "control.fy" => {
+            name.replacen("control.", "grab/spring.", 1)
+        }
+        _ => name.to_string(),
+    };
+    for grabbed in [false, true] {
+        let run = |model: &str, file: &str| {
+            let mut args = vec![
+                "run".to_string(),
+                model.to_string(),
+                "--t-end".into(),
+                "6".into(),
+            ];
+            if grabbed {
+                args.push("--inputs".into());
+                args.push(run_file(file, model, track.clone()));
+            }
+            let args: Vec<&str> = args.iter().map(String::as_str).collect();
+            table(&simsandbox(&args))
+        };
+        let (h1, r1) = run(&one, "one-grab.run.json");
+        let (h3, r3) = run(&three, "three-grab.run.json");
+        assert_eq!(r1.len(), r3.len());
+        for (i, name) in h1.iter().enumerate() {
+            let j = h3
+                .iter()
+                .position(|n| *n == renamed(name))
+                .unwrap_or_else(|| panic!("{name} missing from {h3:?}"));
+            assert!(
+                r1.iter().zip(&r3).all(|(a, b)| a[i] == b[j]),
+                "{name} differs (grabbed: {grabbed})"
+            );
+        }
+    }
 }

@@ -185,3 +185,15 @@ In the examples today, only the cart-pole drives parameters: its three force wir
     - the forced spring's wire into a use and expanded.
 
     The tests of values typed on nodes and wires dropped on values went with them.
+- **Step 4 (2026-11-30), the cart-pole in three parts:**
+  - `examples/cartpole.ssbx.json`:
+    - `cartpole`, the mechanism;
+    - `control`, the LQR law alone (the joints in, `F` out);
+    - `grab`, a use of `grab_spring`, a model defined in the file. Its inputs are exposed: the joints, and the pointer's `hx`, `hy`, `down` and `picked`. It offers `fx`, `fy`, `held`, `cx` and `cy`. It declares `lh`, `ks` and `cs`, so a use can set them.
+  - `hand` stays at the top level, so "Two balancing poles" still finds `left/hand`.
+  - The scene binds `grab/cx` and `grab/cy`.
+  - **The same numbers, bit for bit:** every column of the one-controller example, with the spring's columns now `grab/spring.*`, alone and grabbed (`the_cartpole_in_three_parts_runs_as_in_one`). The law, the spring and the mechanism are still fused into one ODE.
+  - **The platform hashes** now run a frozen copy of the one-controller example (`crates/simsandbox-cli/tests/pinned/`), so the pins on every platform stand. The test above shows the example gives the same numbers.
+  - **`check` of a model that uses models** now also gives the session's report: `fused_groups`, `shown`, `templates`, `pictures`, `params` with roles and inputs, `views`, `blocks` and `code`, with both reports' warnings. The cart-pole is such a model now. Before, it gave the composition's report alone, without these.
+  - **Placed by hand,** not by Arrange: the pointer, the spring and the mechanism along the top, the law below the spring. Arrange counts every used model as part of the plant, so it put the spring after the mechanism; a used model that reads a system and drives one is a controller by its wiring, which Arrange does not yet see.
+  - Tests updated for the three parts: the bundles (`pointer` into `grab`, the law's one wire and the spring's two into the mechanism, the joints back to both), what fits a force (`control.F`, `grab/fx`, `grab/fy`), the card's roles (`grab` a `model`), the CLI's runs (a model using models gives `models["."]`; replaying a run file gives the flat form).

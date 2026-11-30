@@ -307,9 +307,9 @@ def test_a_scene_is_added_checked_saved_and_drawn(tmp_path):
     path = pathlib.Path(__file__).resolve().parents[2] / "examples" / "cartpole.ssbx.json"
     if path.exists():
         cp = ss.Model.load(path)
-        assert [s["from"] for s in cp.sources("cartpole.slider_force")] == ["control.F", "control.fx", "control.fy"]
-        pairs = cp.sources("control", from_block="cartpole")
-        assert pairs and all(p["to"].startswith("control.") for p in pairs)
+        assert [s["from"] for s in cp.sources("cartpole.slider_force")] == ["control.F", "grab/fx", "grab/fy"]
+        pairs = cp.sources("grab", from_block="cartpole")
+        assert pairs and all(p["to"].startswith("grab/") for p in pairs)
         with pytest.raises(ss.ModelError):
             cp.sources("cartpole.nothing")
         # Where a block is defined, with its values (ADR 0108).
@@ -924,10 +924,11 @@ def test_a_model_explains_itself():
     assert "## Parts" in text and "control — controller" in text and "| `k1` |" in text
     card = m.explain(format="json")
     roles = {p["name"]: p["role"] for p in card["parts"]}
-    assert roles == {"hand": "interaction", "cartpole": "system", "control": "controller"}
+    assert roles == {"hand": "interaction", "cartpole": "system", "control": "controller", "grab": "model"}
     assert [k["key"] for k in card["key_parameters"]["params"]] == ["cartpole.pole_mass", "control.umax"]
     tuning = [p["name"] for p in next(p for p in card["parts"] if p["name"] == "control")["params"]["tuning"]]
-    assert tuning == ["k1", "k2", "k3", "k4", "umax", "ks", "cs"]
+    # The grab spring's ks and cs are its own model's now (ADR 0115).
+    assert tuning == ["k1", "k2", "k3", "k4", "umax"]
     with pytest.raises(ValueError):
         m.explain(format="html")  # type: ignore[call-overload]
 

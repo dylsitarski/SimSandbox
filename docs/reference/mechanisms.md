@@ -103,4 +103,4 @@ At the row and column (`bodies[1].parent`): a name that is not a name, used twic
 }
 ```
 
-Outputs `cartpole.slider_position`, `cartpole.slider_speed`, `cartpole.hinge_angle`, `cartpole.hinge_rate`, `cartpole.energy` and the rows; inputs with defaults `cartpole.slider_force` (wired from a controller), `cartpole.pole_fx` and the rest; parameters `cartpole.pole_mass` and the rest.
+Outputs `cartpole.slider_position`, `cartpole.slider_speed`, `cartpole.hinge_angle`, `cartpole.hinge_rate`, `cartpole.energy` and the rows; inputs with defaults `cartpole.slider_force` (wired from a controller), `cartpole.pole_fx` and the rest; parameters `cartpole.pole_mass` and the rest. The example (`examples/cartpole.ssbx.json`) is three parts (ADR 0115): this mechanism, `control`, an LQR law in typed equations driving `slider_force`, and `grab`, a use of the model `grab_spring` defined in the file, a damped spring toward the pointer driving `pole_fx` and `pole_fy` while the pole is held.

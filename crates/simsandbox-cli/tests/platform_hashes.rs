@@ -77,7 +77,10 @@ fn chain(links: usize, method: &str) -> String {
 
 /// Each case's name and its results' hash on this platform.
 fn hashes() -> Map<String, Value> {
-    let model = here("../../examples/cartpole.ssbx.json");
+    // The cart-pole as it was pinned (2026-11-20): one controller block, the
+    // grab spring in it. The example is now three parts with the same
+    // numbers (`the_cartpole_in_three_parts_runs_as_in_one`, cli tests).
+    let model = here("tests/pinned/cartpole-one-controller.ssbx.json");
     let model = model.to_string_lossy();
     let grab = scratch(
         "pinned-grab.run.json",

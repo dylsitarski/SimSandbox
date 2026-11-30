@@ -380,69 +380,74 @@ pub fn check(text: &str, r: &Registry) -> Value {
     }
     match Session::load("check", text, r) {
         Err(e) => json!({"ok": false, "errors": [{"message": e}], "warnings": []}),
-        Ok(s) => {
-            let labels = s.labels();
-            // Views that cannot be shown, as the app and `render` find
-            // them: a scene's layers at their paths (ADR 0093).
-            let mut warnings = s.warnings.clone();
-            {
-                let h = s.signals();
-                let mut views = crate::views::Views::new(crate::examples::view_registry());
-                views.templates = s.templates();
-                warnings.extend(views.open(&s.available(&h), &s.file.controls.views));
-            }
-            // Templates that do not read, used or not (ADR 0113), and the
-            // pictures the blocks offer (ADR 0114).
-            let (templates, problems) = templates(&s.file);
-            warnings.extend(problems);
-            let (pictures, problems) =
-                templates_listed(&crate::session::block_pictures(s.sim_model(), &s.ids));
-            warnings.extend(problems);
-            json!({
-                "ok": true,
-                "errors": [],
-                "warnings": warnings,
-                "conversions": s.conversions,
-                "labels": labels.map(self::labels),
-                // What it offers to models that use it (ADR 0066 step 4b).
-                "declared_outputs": s.file.outputs.iter().map(|o| json!({"name": o.name, "from": o.from})).collect::<Vec<_>>(),
-                "fused_groups": s.groups.iter().map(|g| json!({"blocks": g.blocks, "method": g.method.to_string()})).collect::<Vec<_>>(),
-                // What views and probes can take (ADR 0063); what the history
-                // records follows the views.
-                "recorded": {
-                    "signals": s.bindable_scalars(),
-                    "fields": recorded_fields(&s),
-                },
-                "params": s.params().iter().map(|p| json!({
-                    "key": p.key,
-                    "value": p.value,
-                    "formula": p.formula,
-                    "unit": p.unit,
-                    "suggested": p.suggested,
-                    "initial_condition": p.initial_condition,
-                    "role": p.role.name(),
-                    "suggested_key": p.suggested_key,
-                    "input": p.input,
-                    "description": p.description,
-                    "driven_by": p.driven,
-                })).collect::<Vec<_>>(),
-                // Parameters driven by wires (ADR 0075).
-                "driven": crate::session::drives(s.sim_model()).into_iter().map(|(to, from)| json!({"param": to, "from": from})).collect::<Vec<_>>(),
-                "definitions": crate::compose::definitions(&s.file),
-                "blocks": s.flat.blocks.iter().map(|b| &b.name).collect::<Vec<_>>(),
-                // The ports each block's node shows (ADR 0115 point 5).
-                "shown": s.flat.blocks.iter().map(|b| (b.name.clone(), json!(s.shown_ports(&b.name)))).collect::<serde_json::Map<_, _>>(),
-                // How each block made from equations runs (ADR 0084, 0089).
-                "code": code(s.sim_model(), &s.ids, |n| n.to_string()),
-                "filters": s.filters().iter().map(|f| f.name.clone()).collect::<Vec<_>>(),
-                "views": s.file.controls.views.iter().map(|v| v.template.as_ref().map_or_else(|| v.type_name.clone(), |t| format!("template {t}"))).collect::<Vec<_>>(),
-                // Views with an interface (ADR 0113): what each takes.
-                "templates": templates,
-                // What the blocks offer to draw, by `block/name` (ADR 0114).
-                "pictures": pictures,
-            })
-        }
+        Ok(s) => session_report(&s),
     }
+}
+
+/// What `check` reports of a model that loads: its views and templates,
+/// what each block shows and offers, its parameters, groups and code. A
+/// model using models reports these too, beside its composition.
+pub fn session_report(s: &Session) -> Value {
+    let labels = s.labels();
+    // Views that cannot be shown, as the app and `render` find
+    // them: a scene's layers at their paths (ADR 0093).
+    let mut warnings = s.warnings.clone();
+    {
+        let h = s.signals();
+        let mut views = crate::views::Views::new(crate::examples::view_registry());
+        views.templates = s.templates();
+        warnings.extend(views.open(&s.available(&h), &s.file.controls.views));
+    }
+    // Templates that do not read, used or not (ADR 0113), and the
+    // pictures the blocks offer (ADR 0114).
+    let (templates, problems) = templates(&s.file);
+    warnings.extend(problems);
+    let (pictures, problems) =
+        templates_listed(&crate::session::block_pictures(s.sim_model(), &s.ids));
+    warnings.extend(problems);
+    json!({
+        "ok": true,
+        "errors": [],
+        "warnings": warnings,
+        "conversions": s.conversions,
+        "labels": labels.map(self::labels),
+        // What it offers to models that use it (ADR 0066 step 4b).
+        "declared_outputs": s.file.outputs.iter().map(|o| json!({"name": o.name, "from": o.from})).collect::<Vec<_>>(),
+        "fused_groups": s.groups.iter().map(|g| json!({"blocks": g.blocks, "method": g.method.to_string()})).collect::<Vec<_>>(),
+        // What views and probes can take (ADR 0063); what the history
+        // records follows the views.
+        "recorded": {
+            "signals": s.bindable_scalars(),
+            "fields": recorded_fields(s),
+        },
+        "params": s.params().iter().map(|p| json!({
+            "key": p.key,
+            "value": p.value,
+            "formula": p.formula,
+            "unit": p.unit,
+            "suggested": p.suggested,
+            "initial_condition": p.initial_condition,
+            "role": p.role.name(),
+            "suggested_key": p.suggested_key,
+            "input": p.input,
+            "description": p.description,
+            "driven_by": p.driven,
+        })).collect::<Vec<_>>(),
+        // Parameters driven by wires (ADR 0075).
+        "driven": crate::session::drives(s.sim_model()).into_iter().map(|(to, from)| json!({"param": to, "from": from})).collect::<Vec<_>>(),
+        "definitions": crate::compose::definitions(&s.file),
+        "blocks": s.flat.blocks.iter().map(|b| &b.name).collect::<Vec<_>>(),
+        // The ports each block's node shows (ADR 0115 point 5).
+        "shown": s.flat.blocks.iter().map(|b| (b.name.clone(), json!(s.shown_ports(&b.name)))).collect::<serde_json::Map<_, _>>(),
+        // How each block made from equations runs (ADR 0084, 0089).
+        "code": code(s.sim_model(), &s.ids, |n| n.to_string()),
+        "filters": s.filters().iter().map(|f| f.name.clone()).collect::<Vec<_>>(),
+        "views": s.file.controls.views.iter().map(|v| v.template.as_ref().map_or_else(|| v.type_name.clone(), |t| format!("template {t}"))).collect::<Vec<_>>(),
+        // Views with an interface (ADR 0113): what each takes.
+        "templates": templates,
+        // What the blocks offer to draw, by `block/name` (ADR 0114).
+        "pictures": pictures,
+    })
 }
 
 /// A file's templates (ADR 0113), as `check` lists them: each one's view

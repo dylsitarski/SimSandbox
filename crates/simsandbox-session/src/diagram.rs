@@ -4514,7 +4514,7 @@ mod tests {
         };
         assert!(wired(&f, "control.F", "cartpole.rail_force"));
         assert!(wired(&f, "cartpole.rail_position", "control.x"));
-        assert!(wired(&f, "control.fx", "cartpole.arm_fx"));
+        assert!(wired(&f, "grab/fx", "cartpole.arm_fx"));
         assert!(f.controls.params.contains_key("cartpole.arm_mass"));
         // The scene's template layer binds the cart-pole's picture
         // (ADR 0113) to the renamed joint.

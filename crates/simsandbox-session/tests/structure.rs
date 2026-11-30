@@ -29,14 +29,17 @@ fn wires_between_two_blocks_are_one_bundle_named_by_their_group() {
             .clone()
     };
     // The pointer's four outputs share a group.
-    assert_eq!(find("hand", "control").2, "pointer");
-    assert_eq!(find("hand", "control").3, 4);
-    // The controller's forces drive the mechanism's parameters.
-    // Into the mechanism's forces, inputs with defaults (ADR 0115).
-    assert_eq!(find("control", "cartpole").2, "3 wires");
-    // The joints come back to the controller: a loop, one bundle.
-    let back = find("cartpole", "control");
-    assert_eq!(back.2, "joints");
+    // The pointer's four outputs share a group, into the grab spring.
+    assert_eq!(find("hand", "grab").2, "pointer");
+    assert_eq!(find("hand", "grab").3, 4);
+    // Into the mechanism's forces, inputs with defaults (ADR 0115): the
+    // law's one, the spring's two.
+    assert_eq!(find("control", "cartpole").2, "F to slider_force");
+    assert_eq!(find("grab", "cartpole").2, "2 wires");
+    // The joints come back to the controller and the spring: loops, a
+    // bundle each.
+    assert_eq!(find("cartpole", "control").2, "joints");
+    assert_eq!(find("cartpole", "grab").2, "joints");
     // Every wire is in exactly one bundle.
     let mut held: Vec<usize> = bundles(&d).iter().flat_map(|b| b.wires.clone()).collect();
     held.sort_unstable();
@@ -218,7 +221,7 @@ fn what_fits_an_input_or_parameter_is_offered_by_unit_and_name() {
         .into_iter()
         .map(|s| s.signal)
         .collect();
-    assert_eq!(from, ["control.F", "control.fx", "control.fy"]);
+    assert_eq!(from, ["control.F", "grab/fx", "grab/fy"]);
     assert!(fits(&d, "control.F", "cartpole.slider_force"));
     assert!(
         !fits(&d, "cartpole.slider_position", "cartpole.slider_force"),
@@ -291,7 +294,7 @@ fn an_input_is_made_and_unmade_and_a_node_shows_what_is_chosen() {
         &mut f,
         &r,
         &Edit::MakeInput {
-            key: "control.ks".into(),
+            key: "control.k1".into(),
         },
     )
     .unwrap();
@@ -299,12 +302,12 @@ fn an_input_is_made_and_unmade_and_a_node_shows_what_is_chosen() {
     assert!(control
         .equations
         .iter()
-        .any(|l| l.trim_start().starts_with("input ks")));
+        .any(|l| l.trim_start().starts_with("input k1")));
     apply(
         &mut f,
         &r,
         &Edit::MakeParameter {
-            key: "control.ks".into(),
+            key: "control.k1".into(),
         },
     )
     .unwrap();
@@ -312,7 +315,7 @@ fn an_input_is_made_and_unmade_and_a_node_shows_what_is_chosen() {
     assert!(control
         .equations
         .iter()
-        .any(|l| l.trim_start().starts_with("param ks")));
+        .any(|l| l.trim_start().starts_with("param k1")));
     // Another type: its inputs.
     apply(
         &mut f,

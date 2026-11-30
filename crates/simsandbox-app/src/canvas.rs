@@ -1484,15 +1484,15 @@ mod tests {
         c.view.zoom = c.view.zoom.max(SHOW_ALL_PORTS);
         c.user_moved = true;
         frame(&ctx, &mut c, &mut d, vec![]);
-        // control.fx onto the cart's force: it replaces what fed it.
-        let a = screen(&c, &d, "control", Causality::Output, "fx");
-        let b = screen(&c, &d, "cartpole", Causality::Input, "slider_force");
+        // control.F onto the pole's load: it replaces what fed it.
+        let a = screen(&c, &d, "control", Causality::Output, "F");
+        let b = screen(&c, &d, "cartpole", Causality::Input, "pole_fx");
         let edits = drag(&ctx, &mut c, &mut d, a, b);
         assert_eq!(
             edits,
             [Edit::Connect {
-                from: "control.fx".into(),
-                to: "cartpole.slider_force".into()
+                from: "control.F".into(),
+                to: "cartpole.pole_fx".into()
             }]
         );
         // Off the cart's force onto empty canvas: the wire goes.
