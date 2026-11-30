@@ -48,9 +48,11 @@
 - 2026-11-29: ADR 0115 step 2: `PortSpec::shown`/`ParamSpec::shown` (`hidden()`), `Session::shown_ports`, `check`'s `shown`; `ParamRole::Drive` removed (`as drive` converted in `simsandbox_file::inputs`), the Inspector's `Group::Inputs`, the card's `input` group; the heat rod's ends as inputs.
 - 2026-11-29: ADR 0115 step 3: `Node::shown`, inputs with defaults as ports, `show_wired`, `driven_to_ports`, no value rows; `Edit::{MakeInput, MakeParameter, ShowPorts}`, `Session::set_show_in`, `Outcome::Shown`; `app/interface.rs` menus in the Inspector and Definitions; expand routes a use's declared-parameter wire to the inner inputs; value-row tests replaced. Settled: no summary of values on nodes.
 - 2026-11-30: ADR 0115 step 4: the cart-pole in three parts (`grab_spring` used as `grab`), the same numbers bit for bit (`the_cartpole_in_three_parts_runs_as_in_one`); the platform hashes' fixture `tests/pinned/cartpole-one-controller.ssbx.json`; `describe::session_report` shared with the composition `check`. Seen: `run --format json` of a model using models nests results under `models["."]` but gives them flat with `--inputs`; Arrange puts a used model in the plant even when its wiring makes it a controller.
+- 2026-11-30: both fixed (`Node::stateful` from a use's model, `roles` from the diagram, Arrange's plant by role; `Results::write_json_by_model`); the cart-pole carries Arrange's layout. ADR 0115 step 5: `definition::bodies_graph`, the tree in the Definitions pane. ADR 0115 is done.
 
 ## Left open
 
+- Q68 next (owner, 2026-11-29: visited after ADR 0115).
 - After Definitions' first increment: typeset lines, editing values on the sheet, and definitions supplied by block types or plugins (with the plugin interface, Q28). Dragging straight off a scene body is not built: the view's **wire** handle stands in. Show definition of a plain block goes to the diagram.
 - The setup-script warning at this session's start was a stale file from 2026-11-14 (the old script); the stored script and installed packages are right.
 

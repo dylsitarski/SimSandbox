@@ -118,6 +118,7 @@ fn arranged_by_role_interaction_is_left_the_controller_below_the_plant() {
     let roles = simsandbox_session::diagram::roles(&file, &registry());
     assert_eq!(roles["hand"], "interaction");
     assert_eq!(roles["control"], "controller");
+    assert_eq!(roles["grab"], "controller");
     assert_eq!(roles["cartpole"], "system");
 }
 
@@ -145,6 +146,10 @@ fn arranging_a_file_writes_places_and_a_second_time_moves_nothing() {
         .unwrap();
     let (mut file, _) = simsandbox_file::ModelFile::from_json(e.text).unwrap();
     let r = registry();
+    // The example is arranged already: from no places.
+    for b in &mut file.blocks {
+        b.canvas = None;
+    }
     assert!(simsandbox_session::diagram::arrange_file(&mut file, &r).unwrap() > 0);
     assert!(file.blocks.iter().all(|b| b.canvas.is_some()));
     assert_eq!(

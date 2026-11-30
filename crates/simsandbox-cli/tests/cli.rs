@@ -614,15 +614,9 @@ fn the_cartpole_balances_and_a_grab_replays_headless() {
     let alone = run(&[]);
     let grabbed = run(&["--inputs", &grab]);
     // A model using models (the grab spring, ADR 0115) gives its results
-    // under `models["."]`; replaying a run file gives them flat.
+    // under `models["."]`, run alone or replaying a run file.
     let angle = |out: &Output| -> Vec<f64> {
-        let o = json(out);
-        let o = if o["models"]["."].is_object() {
-            o["models"]["."].clone()
-        } else {
-            o
-        };
-        o["outputs"]["cartpole.hinge_angle"]["values"]
+        json(out)["models"]["."]["outputs"]["cartpole.hinge_angle"]["values"]
             .as_array()
             .unwrap()
             .iter()

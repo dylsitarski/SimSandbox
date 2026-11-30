@@ -175,6 +175,16 @@ impl SimApp {
         if let Some(p) = &picture {
             self.definition_picture(ui, p);
         }
+        // Its bodies and joints as a tree (ADR 0115 step 5): a body pressed
+        // opens its row of the table below.
+        let open = self
+            .mech_open
+            .as_ref()
+            .filter(|(b, _)| b == block)
+            .map(|(_, k)| *k);
+        if let Some(row) = bodies_graph(ui, &d["graph"], open) {
+            self.mech_open = Some((block.to_string(), row));
+        }
         let entry = self.session.as_ref().and_then(|l| {
             l.model()
                 .file
@@ -280,5 +290,153 @@ impl SimApp {
                     ui.end_row();
                 }
             });
+    }
+}
+
+/// A mechanism's bodies and joints drawn as a tree from the ground, from
+/// `definition`'s `graph`: each body a box (the one whose row is open
+/// outlined), each joint a line from parent to body labelled with its name
+/// and kind. The row of a body pressed, if one was.
+fn bodies_graph(ui: &mut egui::Ui, graph: &Value, open: Option<usize>) -> Option<usize> {
+    let nodes = graph["nodes"].as_array()?;
+    let (w, h, gx, gy) = (118.0_f32, 34.0_f32, 74.0_f32, 12.0_f32);
+    let depth = |n: &Value| n["depth"].as_u64().unwrap_or(0) as f32;
+    let slot = |n: &Value| n["slot"].as_u64().unwrap_or(0) as f32;
+    let rows = nodes
+        .iter()
+        .map(|n| slot(n) as usize + 1)
+        .max()
+        .unwrap_or(1) as f32;
+    let (rect, response) = ui.allocate_exact_size(
+        // Room above the first row for the joints' labels.
+        egui::vec2(ui.available_width(), rows * (h + gy) + gy + 14.0),
+        egui::Sense::click(),
+    );
+    let painter = ui.painter_at(rect);
+    let at = |n: &Value| {
+        egui::Rect::from_min_size(
+            rect.min
+                + egui::vec2(
+                    6.0 + depth(n) * (w + gx),
+                    14.0 + gy / 2.0 + slot(n) * (h + gy),
+                ),
+            egui::vec2(w, h),
+        )
+    };
+    let find = |name: &str| nodes.iter().find(|n| n["name"] == name);
+    let visuals = ui.visuals().clone();
+    let line = egui::Stroke::new(1.5, visuals.widgets.inactive.fg_stroke.color);
+    for e in graph["edges"].as_array().into_iter().flatten() {
+        let (Some(a), Some(b)) = (
+            e["from"].as_str().and_then(find),
+            e["to"].as_str().and_then(find),
+        ) else {
+            continue;
+        };
+        let (p, q) = (at(a).right_center(), at(b).left_center());
+        painter.line_segment([p, q], line);
+        painter.text(
+            p.lerp(q, 0.5) - egui::vec2(0.0, 7.0),
+            egui::Align2::CENTER_BOTTOM,
+            format!(
+                "{} · {}",
+                e["joint"].as_str().unwrap_or(""),
+                e["kind"].as_str().unwrap_or("")
+            ),
+            egui::FontId::proportional(10.5),
+            visuals.weak_text_color(),
+        );
+    }
+    let mut pressed = None;
+    for n in nodes {
+        let r = at(n);
+        let row = n["row"].as_u64().map(|k| k as usize);
+        let fill = if row.is_none() {
+            visuals.extreme_bg_color
+        } else {
+            visuals.widgets.inactive.bg_fill
+        };
+        painter.rect_filled(r, egui::CornerRadius::same(5), fill);
+        let stroke = if row.is_some() && row == open {
+            egui::Stroke::new(2.0, visuals.selection.stroke.color)
+        } else {
+            visuals.window_stroke
+        };
+        painter.rect_stroke(
+            r,
+            egui::CornerRadius::same(5),
+            stroke,
+            egui::StrokeKind::Inside,
+        );
+        let name = n["name"].as_str().unwrap_or("");
+        let label = match n["mass"].as_f64() {
+            Some(m) => format!(
+                "{name}  {} kg",
+                simsandbox_session::diagram_paint::format_number(m)
+            ),
+            None => name.to_string(),
+        };
+        painter.text(
+            r.center(),
+            egui::Align2::CENTER_CENTER,
+            label,
+            egui::FontId::proportional(12.0),
+            visuals.text_color(),
+        );
+        if let (Some(p), Some(row)) = (response.interact_pointer_pos(), row) {
+            if response.clicked() && r.contains(p) {
+                pressed = Some(row);
+            }
+        }
+    }
+    response.on_hover_text(
+        "The bodies, each hanging from its parent by its joint: press one to open its row",
+    );
+    pressed
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pressing_a_body_in_the_tree_gives_its_row() {
+        let rows: Vec<serde_json::Map<String, Value>> = serde_json::from_value(serde_json::json!([
+            {"name": "cart", "parent": "ground", "joint": "slider", "kind": "prismatic", "mass": 1},
+            {"name": "pole", "parent": "cart", "joint": "hinge", "kind": "revolute", "mass": 0.1}
+        ]))
+        .unwrap();
+        let graph = simsandbox_session::definition::bodies_graph(&rows);
+        let ctx = egui::Context::default();
+        let mut origin = egui::Pos2::ZERO;
+        let frame = |events: Vec<egui::Event>, origin: &mut egui::Pos2| {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(800.0, 400.0),
+                )),
+                events,
+                ..Default::default()
+            };
+            let mut pressed = None;
+            let mut out = ctx.run_ui(input, |ui| {
+                *origin = ui.next_widget_position();
+                pressed = bodies_graph(ui, &graph, None);
+            });
+            out.textures_delta.clear();
+            pressed
+        };
+        frame(vec![], &mut origin);
+        // The pole: depth 2, the first of its depth.
+        let at = origin + egui::vec2(6.0 + 2.0 * (118.0 + 74.0) + 59.0, 14.0 + 6.0 + 17.0);
+        let press = |down: bool| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed: down,
+            modifiers: Default::default(),
+        };
+        frame(vec![egui::Event::PointerMoved(at)], &mut origin);
+        frame(vec![press(true)], &mut origin);
+        assert_eq!(frame(vec![press(false)], &mut origin), Some(1));
     }
 }

@@ -2101,11 +2101,12 @@ fn a_screenshot_exits_even_with_unsaved_changes() {
 #[test]
 fn arranging_by_role_is_one_edit_undone_at_once() {
     // The Structure lens (ADR 0108 point 3): "Arrange" moves every node in
-    // one edit; Undo puts them all back.
+    // one edit; Undo puts them all back. Cruise control, as written,
+    // saves no places (the cart-pole is arranged already).
     let mut app = SimApp::new(None, None, None, None);
     let k = simsandbox_session::examples::EXAMPLES
         .iter()
-        .position(|e| e.name.starts_with("Cart-pole"))
+        .position(|e| e.name.starts_with("Cruise control"))
         .unwrap();
     app.open_example(k);
     let live = app.session.as_ref().unwrap();

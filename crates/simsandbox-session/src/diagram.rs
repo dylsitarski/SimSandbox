@@ -340,23 +340,17 @@ pub fn role(
 
 /// The role of each block and use of the model's own level, by name, from
 /// the file alone (each block built by itself, so a model that cannot run
-/// still has them). A used model counts as a system for what reads and
-/// drives it.
+/// still has them), as its diagram gives them. A used model with states is
+/// a `model`, a system for what reads and drives it; one without takes its
+/// role from its wiring, as a block does (a grab spring reading the plant
+/// and driving it is a `controller`).
 pub fn roles(file: &ModelFile, registry: &Registry) -> BTreeMap<String, &'static str> {
-    let stateful: BTreeMap<&str, bool> = file
-        .blocks
-        .iter()
-        .map(|b| {
-            let has = b.is_use()
-                || build(b, registry, file.folder.as_deref()).is_ok_and(|block| {
-                    !block.spec().states.is_empty() || !block.spec().tables.is_empty()
-                });
-            (b.name.as_str(), has)
-        })
-        .collect();
-    roles_of(&file.blocks, &file.connections, &|n| {
-        stateful.get(n).copied().unwrap_or(false)
-    })
+    Diagram::new(file, registry)
+        .nodes
+        .into_iter()
+        .filter(|n| n.is_block())
+        .map(|n| (n.name, n.role))
+        .collect()
 }
 
 /// [`roles`], given which blocks have states.
@@ -372,7 +366,9 @@ fn roles_of(
     blocks
         .iter()
         .map(|b| {
-            if b.is_use() {
+            // A used model with states is a model of the plant; one without
+            // takes its role from its wiring (a controller, formulas).
+            if b.is_use() && system(&b.name) {
                 return (b.name.clone(), "model");
             }
             let wires = connections.iter().filter(|c| !c.from.starts_with("probe:"));
@@ -414,8 +410,9 @@ pub fn arrange(d: &Diagram, roles: &BTreeMap<String, &'static str>) -> Vec<Edit>
         .filter(|&i| !d.nodes[i].name.contains('/'))
         .collect();
     let role = |i: usize| roles.get(&d.nodes[i].name).copied().unwrap_or("formulas");
-    let plant =
-        |i: usize| d.nodes[i].kind == NodeKind::Use || matches!(role(i), "system" | "model");
+    // A used model with states is plant; one without has its wiring's
+    // role (ADR 0115).
+    let plant = |i: usize| matches!(role(i), "system" | "model");
     let moves = |nodes: &[Node]| -> Vec<Edit> {
         ours.iter()
             .map(|&i| Edit::Move {
@@ -1165,6 +1162,9 @@ fn use_node(
         None if has_states => format!("every {} s", model.run.dt),
         None => "on new data".into(),
     };
+    // A used model without states (a law, a spring) takes its role from
+    // its wiring, as a block does (ADR 0115).
+    n.stateful = has_states;
     n
 }
 

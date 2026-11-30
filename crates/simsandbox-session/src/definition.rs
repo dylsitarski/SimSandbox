@@ -146,6 +146,7 @@ pub fn definition(s: &Session, block: &str) -> Result<Value, String> {
             "kind": "bodies",
             "bodies": entry.bodies,
             "pictures": pictures,
+            "graph": bodies_graph(&entry.bodies),
         }));
     }
     if entry.type_name == simsandbox_file::STUDY {
@@ -170,9 +171,76 @@ pub fn definition(s: &Session, block: &str) -> Result<Value, String> {
     }))
 }
 
+/// A mechanism's bodies and joints as a graph (ADR 0115 step 5): the
+/// ground and each body a node, with its depth in the tree (the ground 0)
+/// and its place among the nodes of that depth; each joint an edge from
+/// the parent to the body it carries, with its kind.
+pub fn bodies_graph(rows: &[serde_json::Map<String, Value>]) -> Value {
+    let text = |r: &serde_json::Map<String, Value>, k: &str| {
+        r.get(k).and_then(Value::as_str).unwrap_or("").to_string()
+    };
+    let mut depth: std::collections::BTreeMap<String, usize> = [("ground".to_string(), 0)].into();
+    let mut slots: Vec<usize> = vec![1];
+    let mut nodes = vec![json!({"name": "ground", "depth": 0, "slot": 0, "row": null})];
+    let mut edges = Vec::new();
+    for (k, r) in rows.iter().enumerate() {
+        let (name, parent) = (text(r, "name"), text(r, "parent"));
+        let d = depth.get(&parent).copied().unwrap_or(0) + 1;
+        depth.insert(name.clone(), d);
+        if slots.len() <= d {
+            slots.resize(d + 1, 0);
+        }
+        nodes.push(
+            json!({"name": name, "depth": d, "slot": slots[d], "row": k, "mass": r.get("mass")}),
+        );
+        slots[d] += 1;
+        edges.push(
+            json!({"from": parent, "to": name, "joint": text(r, "joint"), "kind": text(r, "kind")}),
+        );
+    }
+    json!({"nodes": nodes, "edges": edges})
+}
+
 #[cfg(test)]
 mod tests {
-    use super::declares;
+    use super::{bodies_graph, declares};
+
+    #[test]
+    fn a_mechanisms_bodies_are_a_tree_from_the_ground() {
+        let rows: Vec<serde_json::Map<String, serde_json::Value>> = serde_json::from_value(serde_json::json!([
+            {"name": "cart", "parent": "ground", "joint": "slider", "kind": "prismatic", "mass": 1},
+            {"name": "pole", "parent": "cart", "joint": "hinge", "kind": "revolute", "mass": 0.1},
+            {"name": "arm", "parent": "cart", "joint": "elbow", "kind": "revolute", "mass": 0.2}
+        ]))
+        .unwrap();
+        let g = bodies_graph(&rows);
+        let node = |n: &str| {
+            g["nodes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|x| x["name"] == n)
+                .unwrap()
+                .clone()
+        };
+        assert_eq!(
+            (
+                node("ground")["depth"].clone(),
+                node("cart")["depth"].clone()
+            ),
+            (0.into(), 1.into())
+        );
+        assert_eq!(
+            (node("pole")["slot"].clone(), node("arm")["slot"].clone()),
+            (0.into(), 1.into())
+        );
+        assert_eq!(node("arm")["row"], 2);
+        let e = &g["edges"][1];
+        assert_eq!(
+            (e["from"].as_str(), e["to"].as_str(), e["joint"].as_str()),
+            (Some("cart"), Some("pole"), Some("hinge"))
+        );
+    }
 
     #[test]
     fn a_lines_declaration_is_read_by_its_first_word_or_its_left_side() {

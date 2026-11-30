@@ -554,7 +554,11 @@ fn run_file(args: &[String]) -> Result<()> {
         note(None, n);
     }
     let mut out = BufWriter::new(io::stdout().lock());
-    let written = if json {
+    let written = if json && composed {
+        // A model using models gives its results by model, as without
+        // inputs; run as one, they are one table, the top level's (`.`).
+        r.write_json_by_model(&mut out).and_then(|()| writeln!(out))
+    } else if json {
         r.write_json(&mut out).and_then(|()| writeln!(out))
     } else {
         for p in r.populations.iter().filter(|p| !p.rows) {
