@@ -515,22 +515,6 @@ impl View {
                 } else {
                     painter.circle_filled(at, DOT * z, colour);
                 }
-                // Exposed to the models using this one: ringed (ADR 0074),
-                // wherever the model is drawn.
-                let kind = match c {
-                    Causality::Input => "in",
-                    Causality::Output => "out",
-                };
-                let ringed = d.exposed_as(i, kind, &p.name).is_some();
-                if ringed {
-                    painter.circle_stroke(
-                        at,
-                        (DOT + 3.5) * z,
-                        Stroke::new(1.5 * z, visuals.selection.stroke.color),
-                    );
-                }
-                // Clear of the ring.
-                let pad = if ringed { pad + 4.0 * z } else { pad };
                 let (offset, align) = match c {
                     Causality::Input => (Vec2::new(pad, 0.0), egui::Align2::LEFT_CENTER),
                     Causality::Output => (Vec2::new(-pad, 0.0), egui::Align2::RIGHT_CENTER),
