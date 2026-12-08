@@ -846,12 +846,11 @@ impl Diagram {
     }
 
     /// Whether node `i`'s ports and parameters can be exposed (ADR 0074):
-    /// a block inside a model, open or expanded in place.
+    /// a block at any level, the top level included (so the model open can
+    /// be used elsewhere), inside a model open or expanded in place.
     pub fn exposable(&self, i: usize) -> bool {
         let n = &self.nodes[i];
-        n.kind == NodeKind::Block
-            && n.type_name != simsandbox_file::STUDY
-            && (self.inside || n.name.contains('/'))
+        n.kind == NodeKind::Block && n.type_name != simsandbox_file::STUDY
     }
 
     /// The name node `i`'s port or parameter is exposed as, if it is:
@@ -4139,10 +4138,23 @@ mod tests {
         assert_eq!(f.inputs[0].unit, "m/s");
         let refused = toggle(&mut f, car, "in", "F").unwrap_err();
         assert!(refused.contains("wired inside"), "{refused}");
-        // Outside, at the top level, nothing is exposable; expanded in
-        // place, the follower's nodes are, with their exposure.
+        // At the top level a block is exposable too, so the model open
+        // can be used elsewhere: its output offered, then not.
         let mut top = Diagram::new(&platoon, &r);
-        assert!(!top.exposable(top.node("leader").unwrap()));
+        let leader = top.node("leader").unwrap();
+        assert!(top.exposable(leader));
+        let mut p = platoon.clone();
+        let port = top.nodes[leader].outputs[0].name.clone();
+        apply(&mut p, &r, &top.toggle_exposed(leader, "out", &port)).unwrap();
+        let from = format!("leader.{port}");
+        assert!(p.outputs.iter().any(|o| o.from == from));
+        let d = Diagram::new(&p, &r);
+        assert!(d.exposed_as(leader, "out", &port).is_some());
+        apply(&mut p, &r, &d.toggle_exposed(leader, "out", &port)).unwrap();
+        assert!(!p.outputs.iter().any(|o| o.from == from));
+        // Uses are not blocks: their ports are their model's interface.
+        assert!(!top.exposable(top.node("car1").unwrap()));
+        // Expanded in place, the follower's nodes are, with their exposure.
         top.expand(&platoon, &r, &["car1".into()]);
         let inner = top.node("car1/control").unwrap();
         assert!(top.exposable(inner));

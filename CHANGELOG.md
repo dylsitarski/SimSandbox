@@ -6,6 +6,7 @@ All notable user-visible changes are recorded here. The format follows [Keep a C
 
 ### Changed
 
+- A click on a block's port at the diagram's top level exposes it to models using this one, or hides it, as inside a model already did (ADR 0074, amended 2026-12-08): the model being built can offer its outputs and inputs where it is built.
 - The Definitions pane draws a mechanism's bodies and joints as a tree from the ground; pressing a body opens its row (`explain --definition` gives it as `graph`). Arrange places a used model without states by its wiring (the cart-pole's grab spring beside the law, not in the plant). `run --format json` of a model using models gives its results under `models["."]` with `--inputs` too.
 - The cart-pole example is three parts (ADR 0115): the mechanism, `control` (the LQR law) and `grab`, a damped spring toward the pointer defined once as the model `grab_spring` and used; the same results, bit for bit. `check` of a model that uses models now also lists fused groups, what each node shows, templates, pictures and parameters' roles.
 - Diagram nodes show their interface (ADR 0115): the inputs and outputs the model chooses and every wired port, with no value rows; inputs with defaults (a mechanism's forces) are input ports. **On the node…**, **Make an input…** and **Make a parameter…** in the Inspector and the Definitions pane; choosing ports does not restart the run. Values are typed in the Inspector, no longer on nodes.
