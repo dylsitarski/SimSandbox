@@ -306,16 +306,20 @@ impl Canvas {
                                 Causality::Output => &d.nodes[k].outputs[port],
                             };
                             let mut tip = port_help(&n.name, q, c);
-                            let kind = match c {
-                                Causality::Input => "in",
-                                Causality::Output => "out",
-                            };
-                            if let Some(e) = d.exposed_as(k, kind, &q.name) {
-                                tip.push_str(&format!("\nExposed as {e} to models using this one"));
-                            } else if d.exposable(k) {
-                                tip.push_str(
-                                    "\nExpose it to models using this one from the block's menu",
-                                );
+                            if d.exposable(k) {
+                                let kind = match c {
+                                    Causality::Input => "in",
+                                    Causality::Output => "out",
+                                };
+                                tip.push_str(&match d.exposed_as(k, kind, &q.name) {
+                                    Some(e) => format!(
+                                        "\nExposed as {e} to models using this one: \
+                                             click to hide it"
+                                    ),
+                                    None => "\nClick to expose it to models using this \
+                                                 one; drag to wire it"
+                                        .to_string(),
+                                });
                             }
                             tip
                         })
@@ -378,10 +382,18 @@ impl Canvas {
         })
     }
 
-    /// The exposure toggle under `p` (ADR 0074): a value's ring, on a node
-    /// inside a model. Node, kind and item. Ports are exposed from the
-    /// block's menu, not by a click.
+    /// The exposure toggle under `p` (ADR 0074): the port itself, or a
+    /// value's ring, on a node inside a model. Node, kind and item.
     fn toggle_under(&self, d: &Diagram, origin: Pos2, p: Pos2) -> Option<(usize, &str, String)> {
+        if let Some((i, k, c)) = self.port_under(d, origin, p) {
+            if !d.exposable(i) {
+                return None;
+            }
+            return Some(match c {
+                Causality::Input => (i, "in", d.nodes[i].inputs[k].name.clone()),
+                Causality::Output => (i, "out", d.nodes[i].outputs[k].name.clone()),
+            });
+        }
         let (i, k) = self.value_under(d, origin, p)?;
         let n = &d.nodes[i];
         (d.exposable(i) && self.view.toggle_at(origin, n, k).distance(p) <= 7.0 * self.view.zoom)
@@ -946,16 +958,6 @@ impl Canvas {
                             requests.push(Request::Open(name.clone()));
                             ui.close();
                         }
-                        // Inside a model: which ports the models using it
-                        // see (ADR 0074).
-                        if d.exposable(i) {
-                            ui.menu_button("Models using this one see", |ui| {
-                                if let Some(edit) = exposure_items(ui, d, i) {
-                                    edits.push(edit);
-                                    ui.close();
-                                }
-                            });
-                        }
                     }
                     NodeKind::Use => {
                         ui.weak(format!("Uses {}, {}", n.type_name, n.method));
@@ -1315,34 +1317,6 @@ fn open_request(n: &Node) -> Request {
 
 /// Hover help for a data-layer node: what it is and what it reads that
 /// has no wire.
-/// A checkbox for each port of block `i` inside a model: ticked when the
-/// models using this one see it (ADR 0074). The edit of the one changed.
-fn exposure_items(ui: &mut egui::Ui, d: &Diagram, i: usize) -> Option<Edit> {
-    let n = &d.nodes[i];
-    let mut edit = None;
-    for (kind, ports, heading) in [
-        ("in", &n.inputs, "Inputs, set or wired by them"),
-        ("out", &n.outputs, "Outputs, offered to them"),
-    ] {
-        if ports.is_empty() {
-            continue;
-        }
-        ui.weak(heading);
-        for p in ports {
-            let exposed = d.exposed_as(i, kind, &p.name);
-            let mut on = exposed.is_some();
-            let label = match exposed {
-                Some(e) if e != p.name => format!("{} as {e}", p.name),
-                _ => p.name.clone(),
-            };
-            if ui.checkbox(&mut on, label).changed() {
-                edit = Some(d.toggle_exposed(i, kind, &p.name));
-            }
-        }
-    }
-    edit
-}
-
 fn observer_help(n: &Node) -> String {
     let what = match n.kind {
         NodeKind::Filter => format!(

@@ -441,8 +441,8 @@ pub fn route(d: &Diagram, edit: &Edit) -> Result<(Option<Vec<String>>, Edit), St
                 match wire {
                     Some((from, to)) => Ok((None, Edit::Connect { from, to })),
                     None => Err(format!(
-                        "{e}; or expose the inner port (its block's menu: Models using this one see) \
-                         or value (the Inspector), then wire to it"
+                        "{e}; or expose the inner port or value (click it, or its ring), \
+                         then wire to it"
                     )),
                 }
             }
