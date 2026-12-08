@@ -1,0 +1,133 @@
+# 0116 — A mechanism is built in a sketcher, its block's own editor
+
+- **Status:** Proposed
+- **Date:** 2026-12-08
+
+## Context
+
+[Q68](../open-questions.md) asks whether bodies and joints become nodes of the diagram, joined by physical connections. [ADR 0115](0115-parameters-are-set-inputs-are-wired.md) left it out (owner, 2026-11-29), to be visited once 0115 was built.
+
+The owner's principle is that **one node does one digestible thing**, and its details are found by looking inside it: a deeper level of the diagram, or a block-specific editor.
+
+**A mechanism today** is one `mech.planar` block ([ADR 0103](0103-rigid-body-engine.md), [ADR 0105](0105-mechanism-file-form.md)):
+
+- Its bodies are rows of a `bodies` table. Each row holds the joint to the body's parent, and every number in it is a parameter.
+- Since ADR 0115, the node shows only the ports the model chooses. The Definitions pane shows:
+  - the block's picture;
+  - its bodies as a tree (ADR 0115 step 5);
+  - its table.
+- **The picture is not true to size.** It draws each body as a segment from its joint to its centre of mass, plus a disc. A pole is shown at half its length, and a cart as a dot.
+- **Bodies are built by typing rows.**
+
+**The first draft of this ADR (2026-12-08)** made bodies, joints and a ground into nodes of the diagram. They were joined by a new acausal "physical connection" between frame ports, and assembled into one solver as fusion assembles equation blocks. The owner asked whether that would be cluttered and hard to use. It would:
+
+- **It multiplies nodes without adding meaning.** The cart-pole's two bodies become five nodes and four joins, plus the controller's wires to joints. Each node does one thing, but there are too many, and no one of them is the mechanism.
+- **A graph hides what a mechanism is about.** A mechanism is about where things are: where the hinge sits on the cart, how long the pole is, which way the slider runs, the pose it starts in. A graph shows only who is attached to whom. For a tree that is the least informative part, and the geometry stays in numbers.
+- **Two kinds of line on one canvas.** Directed signal wires and undirected joins would share the diagram. People, Arrange, bundles, `explain` and connecting by intent would all have to tell them apart.
+- **Frame diagrams are known to be hard.** Tools that build mechanisms this way (Modelica's MultiBody library, Simscape Multibody) are known for diagrams that are hard to read. In practice their mechanisms are often imported from CAD.
+- **The physics does not need it.** One solver per tree is already what the block does. The problem is how a mechanism is shown and edited, so a new concept is not called for.
+
+Mechanisms are spatial, so the editor for them should be too. 2D mechanism editors work this way: you draw bodies and pin them together, and the drawing is the model. Examples are Working Model 2D, Algodoo and linkage design tools.
+
+## Options considered
+
+| Option | Pros | Cons |
+| --- | --- | --- |
+| Bodies and joints as diagram nodes joined by physical connections (the first draft) | One thing per node; the usual form in acausal tools | Many nodes per mechanism; geometry hidden in numbers; a new connection concept; two kinds of line on the diagram |
+| Keep the table, the tree and the picture as they are | Nothing to build | Bodies are built by typing rows; the picture is not true to size; the node's detail is a form, not a mechanism |
+| **A sketcher: the mechanism drawn true to size in its block's editor, built and edited by drawing; the table kept beside it** | The drawing is the model; one node on the diagram; no new concept; the file form unchanged except for an optional shape | A sizeable editor to build (hit-testing, snapping, handles at every zoom) |
+
+## Decision (proposed)
+
+**Q68 is answered no.** A mechanism stays one block and one node on the diagram. Its inside is a **sketcher**: the mechanism drawn true to size, built and edited by drawing. No physical connection is added.
+
+1. **Block types may bring an editor.**
+   - The Definitions pane ([ADR 0108](0108-interface-synchronized-projections.md)) is where a block's own editor lives. It already holds the equation sheet, the mechanism's table and the study's design.
+   - Which editor opens is said by the block type, through a new optional capability, `Editor`. It names an editor the app knows (`equations`, `mechanism`, `study`).
+   - The capability carries a name and no UI code, so the kernel stays free of the app.
+   - Editors supplied by plugins are left to the plugin interface ([Q28](../open-questions.md), [Q37](../open-questions.md)).
+   - Every editor is a front end to the file ([ADR 0111](0111-a-declarative-modelling-language.md)). It edits only what the file holds, `check` checks and headless tools reach.
+
+2. **Bodies have a shape** (ADR 0105 amended, optional columns):
+   - `shape`: one of `point` (the default, drawn as today), `rod`, `box` or `disc`.
+     - A **rod** runs from the joint to `end` (pair, m, in the body's frame) and is `width` (m) thick.
+     - A **box** is `size` (pair, m), centred at `centre`.
+     - A **disc** has `radius` (m), centred at `centre`.
+   - Every number is a parameter, as ADR 0105 point 3 says (`pole_end_x`, `cart_size_x`). Its role is geometry ([ADR 0109](0109-parameter-roles-key-parameters-port-groups.md)), and it is drawn, never simulated. Results do not change.
+   - The default picture ([ADR 0114](0114-block-types-bring-default-pictures.md)) draws the shapes, so scenes show bodies true to size and grab them by their outline.
+   - **Mass from shape** is one edit. It sets `centre`, `inertia` and, given a density, `mass` for a uniform rod, box or disc. It writes the numbers once; it does not link them, so nothing is computed behind the person's back.
+
+3. **The sketcher shows the mechanism at its start pose**, in world coordinates, with a grid and a scale bar:
+   - The ground is drawn as a hatched base.
+   - A revolute joint is drawn as a pin, a prismatic joint as a track along its axis, and a fixed joint as a weld mark.
+   - Bodies are drawn as their shapes, with their centres of mass marked.
+   - Gravity is shown as an arrow.
+   - **Selection is one selection** (as built 2026-11-26). Picking a body or joint selects its row in the table, its node in the tree and its body in scenes, and the reverse.
+
+4. **Editing by handles.** Each drag is one `SetMechanism` edit, undoable, as table edits are now.
+   - Drag a joint's pin to move `at`.
+   - Drag a rod's end to change `end`; drag a box's corner to change `size`; drag a disc's rim to change `radius`.
+   - Drag a body itself to change its joint's start coordinate: it turns about a pin or slides along a track.
+   - Drag a track's arrow to turn its axis (`turn`).
+   - Hold Ctrl to snap to the grid and to other points.
+   - The numbers stay in the table beside the sketch, for exact values and the columns that have no handle (damping, stiffness, rest).
+
+5. **Building by drawing.**
+   - **Body tool:** drag out a rod, box or disc. If the drag starts on a body or on the ground, the new body is joined there by a revolute joint. A modifier makes the joint prismatic or fixed, and its kind can be changed afterwards. The tree is thus made by where things are drawn: a person never chooses a parent or a joint's sides.
+   - **Track tool:** draw a line on a body or on the ground, then draw a body on it. That gives a prismatic joint along the line.
+   - **Reattach:** drag a joint's pin onto another body. A body cannot be attached to its own descendants.
+   - **Delete:** a body with children asks whether to delete them too.
+   - **Not drawable yet:** attaching a body by a second joint would close a loop. That is refused, saying that closed loops are not supported yet (ADR 0103 point 5).
+   - New rows go after their parent, so the table stays in tree order and results are fixed by the file. Names are made from the shape (`rod1`, `pin1`) and renamed in place.
+
+6. **The interface from the sketch.**
+   - Clicking a joint or body lists its ports: a joint's coordinate, rate and force; a body's pose and loads.
+   - Each port has a checkbox, **On the node** (ADR 0115's `show`), so the diagram node shows what was ticked.
+   - Shown ports get a small tag in the sketch.
+
+7. **Try and Repeat.**
+   - **Try** runs the mechanism alone in the editor: under gravity, its inputs at their defaults, for a few seconds, animated, then back to the start. It uses a scratch run that does not touch the model's run or history.
+   - **Repeat ×n** copies a selected body n times, each joined to the previous copy at the same point, with names numbered. A 200-link chain is one gesture. The table stays explicit, with no generator in the file.
+
+8. **Headless** ([ADR 0039](0039-ai-agent-access.md)):
+   - The `shape` columns are in the schema, `describe` and `check`, and in Python's `add_block(bodies=...)`.
+   - `simsandbox render FILE --definition BLOCK` draws the sketch as a PNG, at the start pose, with names.
+   - Mass from shape is `simsandbox` and Python's `mass_from_shape(block, body, density=None)`.
+   - Repeat is `Model.repeat_body(block, body, n)`.
+   - An agent builds a mechanism by writing rows, as today, and checks it by rendering.
+
+9. **The diagram is unchanged.** A mechanism is one node showing the ports chosen for it. Composing mechanisms is left open as [Q69](../open-questions.md): mounting one on another defined elsewhere (a pendulum model hung on a cart), perhaps by named mount frames that join whole mechanisms.
+
+## Consequences
+
+- **A mechanism is built where it can be seen.** The diagram stays one node per mechanism, the table stays for exact numbers, and the file form only gains optional columns. Older files are unchanged.
+- **No concept is added**, and the first draft's physical connection is not built.
+- **The editor capability opens a path.** Other block types can have editors shaped to them, such as a state chart or an electrical schematic. Physical networks, if they come (Q68's option (c)), would live inside such an editor rather than on the main diagram.
+- **Costs:** an interactive editor in egui, with hit-testing and snapping at every zoom, tested through the app's test harness and by `render --definition` images.
+- **The cart-pole example** gains shapes: a box for the cart and a rod for the pole. Its results stay the same bytes, and its picture becomes true to size.
+- **Documents to update when built:**
+  - the [mechanisms reference](../reference/mechanisms.md);
+  - the [block contract](../architecture/block-contract.md) (the `Editor` capability);
+  - the model file schema and the [headless guide](../guides/headless.md);
+  - the [interaction design](../design/interaction.md) (the Definitions pane as a block's editor);
+  - ADR 0105 (amended by point 2).
+
+**Order of work:**
+
+1. **Shapes.**
+   - The `shape` columns, their parameters and checks.
+   - The default picture drawn true to size.
+   - Mass from shape.
+   - `render --definition`.
+   - The cart-pole's shapes.
+   - Tests: shapes change no results (every example the same bytes), and each shape's mass properties match the formulas for a uniform rod, box and disc.
+2. **The sketcher as a view.**
+   - The `Editor` capability.
+   - The sketch in the Definitions pane at the start pose.
+   - One selection with the table, the tree and scenes.
+3. **Editing by handles** (point 4).
+4. **Building by drawing:** the body and track tools, reattach, delete, the refusal of loops (point 5).
+5. **The interface from the sketch, Try, Repeat**, and Python's helpers (points 6–8).
+6. Docs.
+
+**Concepts added or removed** ([concept list](../architecture/overview.md#concepts)): none. `Editor` is a capability of block types, not a concept a person learns: a block's editor is where its details are. Shapes are columns of a mechanism's table.

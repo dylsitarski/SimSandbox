@@ -9,7 +9,7 @@
 - First the rings and the click toggle were removed (commit "Diagram: drop port rings…"). The owner then clarified that they are wanted, and that commit was reverted.
 - `Diagram::exposable` now holds for any block that is not a study, at any level. A click on a top-level block's port exposes it or hides it, through the same edits as inside (`ExposeInput`, `DeclareOutput`, `HideOutput`, …), which apply to the open file. Uses stay unexposable: their ports are their model's interface. Tested in `ports_and_parameters_are_exposed_and_hidden_inside_a_model`.
 
-- Q68 started: [ADR 0116](../decisions/0116-bodies-and-joints-as-parts.md) drafted (proposed). Bodies, joints and a ground as parts; `joins` between frame ports; assembly into one `mech.planar` solver in tree order with names kept, as fusion keeps them; the table form kept with conversion either way; the cart-pole's mechanism as a model of parts used as one node.
+- Q68 started: [ADR 0116](../decisions/0116-mechanism-sketcher.md) drafted (proposed). A first draft made bodies, joints and a ground into diagram nodes joined by acausal `joins` and assembled into one solver. Asked whether it would be cluttered, the honest answer was yes (five nodes and four joins for the cart-pole's two bodies; geometry hidden in numbers; two kinds of line). The owner asked for it to be rewritten as a mechanism sketcher: the mechanism stays one node, its block's own editor draws it true to size and builds it by drawing; bodies gain an optional `shape`; an `Editor` capability names a type's editor. Q69 (mounting mechanisms on each other) raised.
 
 ## Decided
 
@@ -17,7 +17,7 @@
 
 ## Left open
 
-- ADR 0116's decisions A–D (the owner's).
+- ADR 0116 awaits the owner's acceptance; [Q69](../open-questions.md) is open.
 - Whether a use's ports at the top level should also be exposable (exposing a used model's output onward) is not decided. Next per [STATUS](../STATUS.md): Q68, then the plugin interface.
 
 ## Notes for the next session
