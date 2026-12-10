@@ -18,6 +18,8 @@ pub fn bodies(rows: &[Row]) -> Value {
     let mut inputs = Map::new();
     let mut frames = Map::new();
     let mut layers = Vec::new();
+    // Sliders' tracks, under every body.
+    let mut tracks = Vec::new();
     let mut input = |name: String, unit: &str, description: String| {
         inputs.insert(name, json!({"unit": unit, "description": description}));
     };
@@ -59,6 +61,10 @@ pub fn bodies(rows: &[Row]) -> Value {
             jf["in"] = json!(r.parent);
         }
         frames.insert(joint_frame.clone(), jf);
+        if kind == Kind::Prismatic {
+            tracks.push(json!({"draw": "boxes", "in": joint_frame, "bind": {
+                "x": 0, "y": 0, "width": "$track", "height": 0.012, "colour": "grey"}}));
+        }
         let body = match rows::words(kind) {
             Some((q, _, _)) => {
                 let coordinate = format!("{j}_{q}");
@@ -129,17 +135,20 @@ pub fn bodies(rows: &[Row]) -> Value {
         "the pointer a press on a body grabs with: bind an input.pointer block to grab".into(),
     );
     inputs["hand"]["kind"] = json!("pointer");
+    tracks.extend(layers);
+    let layers = tracks;
     let offers: Vec<&String> = rows.iter().map(|r| &r.name).collect();
     json!({
         "type": "plot.scene",
         "unit": "m",
-        "description": "Each body as its shape, true to size (a body without one as a stick from its joint to its centre of mass and a disc there), a dot at its joint, in its frame composed from the joints",
+        "description": "Each body as its shape, true to size (a body without one as a stick from its joint to its centre of mass and a disc there), a dot at its joint, in its frame composed from the joints; each slider's track along its axis",
         "inputs": inputs,
         "params": {
             "colour": {"value": "orange", "description": "the bodies' colour"},
             "outline": {"value": "black", "description": "the line around each body's shape, to tell them apart"},
             "width": {"value": 3.0, "description": "the sticks' width, in screen points (bodies without a shape)"},
-            "size": {"value": 0.05, "unit": "m", "description": "the centres' radius (bodies without a shape)"}
+            "size": {"value": 0.05, "unit": "m", "description": "the centres' radius (bodies without a shape)"},
+            "track": {"value": 5.0, "unit": "m", "description": "the length a slider's track is drawn, centred on its zero"}
         },
         "frames": frames,
         "offers": offers,

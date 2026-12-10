@@ -64,7 +64,7 @@
       "unit": "m"
     },
     "cartpole": {
-      "description": "A cart on a track and a pole on a hinge on it; the pole can be grabbed. It offers the frame tip, at the pole's tip.",
+      "description": "A hand-made picture of a cart on a level track and a pole on it, bound to the slider's position and the hinge's angle; the pole can be grabbed. It offers the frame tip, at the pole's tip. It does not follow the mechanism's geometry (a turned track, moved joints, shapes): this model's own scene draws the mechanism's picture cartpole/bodies, which does. Two balancing poles draws this one.",
       "frames": {
         "cart": {
           "x": "$x",
@@ -325,25 +325,12 @@
         },
         "layers": [
           {
-            "draw": "segments",
-            "bind": {
-              "colour": "grey",
-              "width": 2.0,
-              "x1": -2.5,
-              "x2": 2.5,
-              "y1": -0.1,
-              "y2": -0.1
-            }
-          },
-          {
             "draw": "template",
-            "bind": {
-              "hand": "hand",
-              "theta": "cartpole.hinge_angle",
-              "x": "cartpole.slider_position"
-            },
             "name": "rig",
-            "template": "cartpole"
+            "template": "cartpole/bodies",
+            "bind": {
+              "hand": "hand"
+            }
           },
           {
             "draw": "segments",

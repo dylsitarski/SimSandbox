@@ -335,11 +335,14 @@ fn the_cart_pole_opens_its_picture_drawn_from_a_template() {
     assert!(app.view_reads.iter().any(|r| r == "cartpole.hinge_angle"));
     // Saved as written: the template layer, not what it draws.
     let file = saved(&app);
-    assert_eq!(file.controls.views[0].scene.layers[1].draw, "template");
+    // It draws the mechanism's own picture, which follows its geometry.
+    let rig = &file.controls.views[0].scene.layers[0];
+    assert_eq!(rig.draw, "template");
+    assert_eq!(rig.other["template"], "cartpole/bodies");
     assert!(file.templates.contains_key("cartpole"));
     let id = app.views.tiles[0].id;
     let image = picture(&mut app, id);
-    // The pole is drawn (orange, its template's default).
+    // The pole is drawn (orange, the picture's default).
     assert!(image
         .rgba
         .chunks(4)
@@ -419,30 +422,29 @@ fn views_come_from_a_view_file_and_a_template_layer_is_replaced() {
     assert_eq!(app.views.tiles.len(), 4);
     assert!(app.views.tiles.iter().all(|t| t.state.problem().is_none()));
     assert!(saved(&app).templates.contains_key("stick"));
-    // The cart-pole's rig drawn as the sketch's stick instead.
-    let tile = app.views.tiles[0].id;
+    // The view file's stick drawn as the cart-pole's own template
+    // instead, which its bindings feed.
+    let tile = app.views.tiles[2].id;
     let form = app.scene_form(tile).unwrap();
     let rig = form.layers[1].clone();
     assert_eq!(rig.draw, "template");
+    assert_eq!(rig.other["template"], "stick");
     let new =
-        simsandbox_file::templates::replace_layer(&rig, "stick", &app.views.templates).unwrap();
+        simsandbox_file::templates::replace_layer(&rig, "cartpole", &app.views.templates).unwrap();
     app.edit_scene(tile, &SceneEdit::Layer(1, Box::new(new)));
     assert!(app.error.is_none(), "{:?}", app.error);
     let t = app.views.tiles.iter().find(|t| t.id == tile).unwrap();
     assert!(t.state.problem().is_none(), "{:?}", t.state.problem());
     let written = t.written.as_ref().unwrap();
-    assert_eq!(written.scene.layers[1].other["template"], "stick");
+    assert_eq!(written.scene.layers[1].other["template"], "cartpole");
     let file = saved(&app);
     assert_eq!(
-        file.controls.views[0].scene.layers[1].other["template"],
-        "stick"
+        file.controls.views[2].scene.layers[1].other["template"],
+        "cartpole"
     );
-    // Drawn: the stick is purple.
+    // Drawn: the template's pole is orange, its cart blue.
     let image = picture(&mut app, tile);
-    assert!(image
-        .rgba
-        .chunks(4)
-        .any(|p| p[0] > 120 && p[2] > 120 && p[1] < 110));
+    assert!(image.rgba.chunks(4).any(|p| p[2] > 150 && p[0] < 100));
 }
 
 #[test]
