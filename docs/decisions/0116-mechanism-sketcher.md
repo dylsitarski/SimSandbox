@@ -155,3 +155,13 @@ Mechanisms are spatial, so the editor for them should be too. 2D mechanism edito
     - Session: the edit, with its density and refusals; `render_definition` drawn to the right proportions, and its refusals.
     - App: the table's shape and Mass from shape.
     - Python: `mass_from_shape` and a refused column.
+  - **Outline (2026-12-10):** boxes, rods and discs take an optional `outline` colour, drawn as a closed line 1.5 points wide; the `bodies` picture outlines its shapes in black.
+- **Step 2 (2026-12-10): the sketcher as a view.**
+  - **Point 1, `Editor`:** a name on the type's `TypeInfo` (`.editor("mechanism")`, `.editor("equations")`), not a capability of a built block, so a draft that does not build still opens in its editor. `describe` gives it as `editor`; `definition()` gives the same name (a session keeps no registry, so the definition writes it by kind, and a test holds the two equal).
+  - **Geometry** (`simsandbox-mech/src/sketch.rs`): `Sketch::new(name, rows, value)` builds the mechanism, takes its defaults with the values given, its start state and poses, and gives each body's outline in the world, centre, origin and angle, and each joint's point, a slider's track and the ground's line under the body a slider on the ground carries. `body_at` finds the body on top under a point. `Mechanism` gains `param_names` and `start`.
+  - **JSON:** `definition()` adds `editor` and `sketch` (or `sketch_error`) for a mechanism, with the parameters' values now.
+  - **Painter** (`simsandbox-session/src/sketch_paint.rs`): `Fit` places the sketch in a rectangle true to size; `paint` draws the grid, scale bar, gravity, ground, tracks, shapes, centre-of-mass marks, pins, welds, slider blocks and names, one body marked; `show` is the headless form.
+  - **App:** the Definitions pane draws the sketch in place of the live picture (which stays on the Stage), 300 points high; a press opens the body's row (`mech_open`), shared with the tree, the table and scenes' picks; the hovered body is named. A mechanism that does not build shows why and its picture.
+  - **`render --definition`** draws a mechanism's sketch with names; other blocks keep their pictures.
+  - **Not yet:** handles and drawing (steps 3–4); a body selected in the sketch is not marked in scenes.
+  - **Tests:** `simsandbox-mech/tests/sketch.rs` (the cart-pole's outlines, track, ground and bounds; values in place of the rows; presses; a mechanism that does not build); the session's definition (editor equal to the registry's, the sketch); `render_definition` true to size by the bodies' tints; the app's presses in the sketch and the pane's drawing.

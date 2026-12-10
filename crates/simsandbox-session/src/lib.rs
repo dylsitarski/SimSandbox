@@ -37,6 +37,7 @@ pub mod render;
 pub mod run;
 pub mod runs;
 pub mod session;
+pub mod sketch_paint;
 pub mod strategies;
 pub mod study;
 pub mod undo;

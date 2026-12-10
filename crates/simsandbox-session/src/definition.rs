@@ -127,6 +127,7 @@ pub fn definition(s: &Session, block: &str) -> Result<Value, String> {
             "block": block,
             "type": entry.type_name,
             "kind": "equations",
+            "editor": "equations",
             "lines": lines,
         }));
     }
@@ -140,14 +141,28 @@ pub fn definition(s: &Session, block: &str) -> Result<Value, String> {
             })
             .cloned()
             .collect();
-        return Ok(json!({
+        let mut d = json!({
             "block": block,
             "type": entry.type_name,
             "kind": "bodies",
+            "editor": "mechanism",
             "bodies": entry.bodies,
             "pictures": pictures,
             "graph": bodies_graph(&entry.bodies),
-        }));
+        });
+        // Its sketch at the start pose with its values now (ADR 0116
+        // point 3), or why there is none.
+        let values = |name: &str| {
+            params
+                .iter()
+                .find(|r| r.owner == block && r.name == name)
+                .map(|r| r.value)
+        };
+        match sketch(block, &entry.bodies, values) {
+            Ok(sk) => d["sketch"] = serde_json::to_value(sk).unwrap_or(Value::Null),
+            Err(e) => d["sketch_error"] = json!(e),
+        }
+        return Ok(d);
     }
     if entry.type_name == simsandbox_file::STUDY {
         return Ok(json!({
@@ -169,6 +184,21 @@ pub fn definition(s: &Session, block: &str) -> Result<Value, String> {
         "kind": "parameters",
         "params": values,
     }))
+}
+
+/// A mechanism's sketch at its start (ADR 0116 point 3) from its rows as
+/// the model file writes them, its parameters' values from `value`.
+pub fn sketch(
+    block: &str,
+    rows: &[serde_json::Map<String, Value>],
+    value: impl Fn(&str) -> Option<f64>,
+) -> Result<simsandbox_mech::sketch::Sketch, String> {
+    let lines: Vec<String> = rows
+        .iter()
+        .map(|r| Value::Object(r.clone()).to_string())
+        .collect();
+    let rows = simsandbox_mech::rows::read(&lines)?;
+    simsandbox_mech::sketch::Sketch::new(block, &rows, value)
 }
 
 /// A mechanism's bodies and joints as a graph (ADR 0115 step 5): the

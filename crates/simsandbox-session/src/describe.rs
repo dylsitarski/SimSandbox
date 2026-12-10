@@ -171,6 +171,9 @@ pub fn block_type(r: &Registry, name: &str) -> Value {
         v["note"] =
             json!("Defined by its 'equations' lines: the interface below is the example's.");
     }
+    if let Some(editor) = &info.editor {
+        v["editor"] = json!(editor);
+    }
     if let Some(text) = &info.reference {
         v["reference"] = json!(text);
     }

@@ -7,10 +7,12 @@
 //! - [`tree`]: the dynamics (ABA, and CRBA with RNEA as its oracle).
 //! - [`rows`]: the `bodies` rows as a model file writes them, checked.
 //! - [`block`]: the ODE system, its ports and parameters, and the block.
+//! - [`sketch`]: the mechanism at its start, as its editor draws it.
 
 pub mod block;
 pub mod picture;
 pub mod rows;
+pub mod sketch;
 pub mod tree;
 
 pub use block::{MechBlock, Mechanism, PLANAR};
@@ -36,6 +38,7 @@ pub fn register(registry: &mut Registry) -> Result<()> {
         .method("dopri5", &["rtol", "atol"])
         .method("trbdf2", &["substeps"])
         .method("backward_euler", &["substeps"])
+        .editor("mechanism")
         .definition(&[
             r#"{"name": "cart", "parent": "ground", "joint": "slider", "kind": "prismatic", "mass": 1.0}"#,
             r#"{"name": "pole", "parent": "cart", "joint": "hinge", "kind": "revolute", "mass": 0.1, "centre": [0, 0.5], "inertia": 0.0083, "start": [0.1, 0]}"#,

@@ -695,7 +695,7 @@ fn the_stage_offers_the_selected_blocks_definition_and_takes_dropped_signals() {
 #[test]
 fn the_definitions_pane_shows_the_selected_block_where_it_is_defined() {
     // ADR 0108: typed equations as a sheet with values; a mechanism's
-    // table beside its picture.
+    // table beside its sketch.
     let mut app = SimApp::new(None, None, None, None);
     let k = EXAMPLES
         .iter()
@@ -724,26 +724,18 @@ fn the_definitions_pane_shows_the_selected_block_where_it_is_defined() {
     assert_eq!(d["kind"], "equations");
     assert_ne!(sheet, empty);
     app.inspect_signal("cartpole.hinge_angle");
-    shot(&mut app, "definitions-bodies");
-    // What the picture reads is recorded, as a tile's is; drawn again
-    // after the run moves on, it shows the bodies.
-    let ctx = egui::Context::default();
-    app.poll(&ctx);
-    let live = app.session.as_ref().unwrap();
-    live.send(None, |s, _| {
-        s.run_until(0.5).unwrap();
-    });
-    live.sync();
+    // A mechanism opens in its sketch at the start pose (ADR 0116 point
+    // 3): the cart's box drawn blue, the pole's rod orange.
     let drawn = shot(&mut app, "definitions-bodies");
-    let orange = drawn
-        .rgba
-        .chunks(4)
-        .filter(|p| p[0] > 200 && p[1] > 120 && p[1] < 190 && p[2] < 60)
-        .count();
-    assert!(orange > 100, "the bodies are drawn: {orange} orange pixels");
+    let hue = |more: usize, less: usize| {
+        drawn
+            .rgba
+            .chunks(4)
+            .filter(|p| p[more] as i32 - p[less] as i32 > 20)
+            .count()
+    };
+    assert!(hue(2, 0) > 100, "the cart is drawn: {}", hue(2, 0));
+    assert!(hue(0, 2) > 100, "the pole is drawn: {}", hue(0, 2));
     assert_eq!(app.definition.as_ref().unwrap().2["kind"], "bodies");
-    assert_eq!(
-        app.definition_picture.as_ref().map(|(t, _, _)| t.as_str()),
-        Some("cartpole/bodies")
-    );
+    assert!(app.definition_picture.is_none());
 }

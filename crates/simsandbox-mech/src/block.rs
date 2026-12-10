@@ -413,6 +413,18 @@ impl Mechanism {
         self.spec.params.iter().map(|p| p.default).collect()
     }
 
+    /// Every parameter's name, in order.
+    pub fn param_names(&self) -> impl Iterator<Item = &str> {
+        self.spec.params.iter().map(|p| p.name.as_str())
+    }
+
+    /// The start state `[q, q̇]` with the parameters `p`.
+    pub fn start(&self, p: &[f64]) -> Vec<f64> {
+        let mut x = vec![0.0; 2 * self.tree.dof()];
+        self.initial_state(p, &mut x);
+        x
+    }
+
     /// Each body's numbers from the parameters.
     fn numbers(&self, p: &[f64], out: &mut Vec<Numbers>) {
         out.clear();

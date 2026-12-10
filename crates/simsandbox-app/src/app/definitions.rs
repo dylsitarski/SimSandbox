@@ -1,13 +1,14 @@
 //! The Definitions pane (ADR 0108 point 1): the selected block where it is
 //! defined, edited there. Typed equations as an equation sheet, each line
 //! with what it declares, its unit and its value now, the text one click
-//! away; a mechanism's bodies as their table beside the picture it offers;
+//! away; a mechanism as its sketch at the start pose, its tree and table;
 //! a study's design; a used model's own level on the Overview; any other
 //! block's parameters. The JSON is `simsandbox_session::definition`, as
 //! `explain --definition` prints it.
 
 use super::*;
 use serde_json::Value;
+use simsandbox_session::sketch_paint::{Fit, Sketch};
 
 impl SimApp {
     /// The block the pane shows: the one selected at the model's level.
@@ -167,21 +168,37 @@ impl SimApp {
     /// A mechanism: its bodies as their table, beside the picture it offers.
     fn bodies_definition(&mut self, ui: &mut egui::Ui, block: &str, d: &Value) {
         ui.heading(block);
-        let picture = d["pictures"]
-            .as_array()
-            .and_then(|p| p.first())
-            .and_then(Value::as_str)
-            .map(str::to_string);
-        if let Some(p) = &picture {
-            self.definition_picture(ui, p);
-        }
-        // Its bodies and joints as a tree (ADR 0115 step 5): a body pressed
-        // opens its row of the table below.
         let open = self
             .mech_open
             .as_ref()
             .filter(|(b, _)| b == block)
             .map(|(_, k)| *k);
+        // Its sketch at the start pose (ADR 0116 point 3): a body pressed
+        // opens its row of the table below. Without one (it does not
+        // build), the picture it offers, and why.
+        match serde_json::from_value::<Sketch>(d["sketch"].clone()) {
+            Ok(sk) => {
+                self.definition_picture = None;
+                if let Some(row) = sketch(ui, &sk, open) {
+                    self.mech_open = Some((block.to_string(), row));
+                }
+            }
+            Err(_) => {
+                if let Some(e) = d["sketch_error"].as_str() {
+                    ui.colored_label(ui.visuals().warn_fg_color, e);
+                }
+                let picture = d["pictures"]
+                    .as_array()
+                    .and_then(|p| p.first())
+                    .and_then(Value::as_str)
+                    .map(str::to_string);
+                if let Some(p) = &picture {
+                    self.definition_picture(ui, p);
+                }
+            }
+        }
+        // Its bodies and joints as a tree (ADR 0115 step 5), one selection
+        // with the sketch and the table.
         if let Some(row) = bodies_graph(ui, &d["graph"], open) {
             self.mech_open = Some((block.to_string(), row));
         }
@@ -291,6 +308,38 @@ impl SimApp {
                 }
             });
     }
+}
+
+/// The height of a mechanism's sketch, in points.
+const SKETCH_HEIGHT: f32 = 300.0;
+
+/// A mechanism's sketch (ADR 0116 point 3), the body whose row is `open`
+/// marked; the row of a body pressed, if one was.
+fn sketch(ui: &mut egui::Ui, sk: &Sketch, open: Option<usize>) -> Option<usize> {
+    let size = egui::vec2(ui.available_width(), SKETCH_HEIGHT);
+    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
+    let fit = Fit::new(sk, rect);
+    // A press finds the body within a few points of it.
+    let under = |p: egui::Pos2| sk.body_at(fit.to_world(p), 5.0 / fit.scale as f64);
+    let hovered = response.hover_pos().and_then(under);
+    if let Some(row) = hovered {
+        response
+            .clone()
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .on_hover_text(&sk.bodies[row].name);
+    }
+    simsandbox_session::sketch_paint::paint(
+        &ui.painter_at(rect),
+        ui.visuals(),
+        rect,
+        sk,
+        &fit,
+        open,
+    );
+    response
+        .clicked()
+        .then(|| response.interact_pointer_pos().and_then(under))
+        .flatten()
 }
 
 /// A mechanism's bodies and joints drawn as a tree from the ground, from
@@ -438,5 +487,57 @@ mod tests {
         frame(vec![egui::Event::PointerMoved(at)], &mut origin);
         frame(vec![press(true)], &mut origin);
         assert_eq!(frame(vec![press(false)], &mut origin), Some(1));
+    }
+
+    #[test]
+    fn pressing_a_body_in_the_sketch_gives_its_row() {
+        // ADR 0116 point 3: one selection with the table and the tree.
+        let rows: Vec<serde_json::Map<String, Value>> = serde_json::from_value(serde_json::json!([
+            {"name": "cart", "parent": "ground", "joint": "slider", "kind": "prismatic",
+             "mass": 1, "shape": "box", "size": [0.4, 0.2]},
+            {"name": "pole", "parent": "cart", "joint": "hinge", "kind": "revolute",
+             "mass": 0.1, "centre": [0, 0.5], "inertia": 0.01, "shape": "rod"}
+        ]))
+        .unwrap();
+        let sk = simsandbox_session::definition::sketch("cp", &rows, |_| None).unwrap();
+        let ctx = egui::Context::default();
+        let rect = std::cell::Cell::new(egui::Rect::NOTHING);
+        let frame = |events: Vec<egui::Event>| {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(800.0, 400.0),
+                )),
+                events,
+                ..Default::default()
+            };
+            let mut pressed = None;
+            let mut out = ctx.run_ui(input, |ui| {
+                rect.set(egui::Rect::from_min_size(
+                    ui.next_widget_position(),
+                    egui::vec2(ui.available_width(), SKETCH_HEIGHT),
+                ));
+                pressed = sketch(ui, &sk, None);
+            });
+            out.textures_delta.clear();
+            pressed
+        };
+        frame(vec![]);
+        let fit = Fit::new(&sk, rect.get());
+        let press_at = |world: [f64; 2]| {
+            let at = fit.to_screen(world);
+            let press = |down: bool| egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed: down,
+                modifiers: Default::default(),
+            };
+            frame(vec![egui::Event::PointerMoved(at)]);
+            frame(vec![press(true)]);
+            frame(vec![press(false)])
+        };
+        assert_eq!(press_at(sk.bodies[1].centre), Some(1));
+        assert_eq!(press_at([0.15, -0.05]), Some(0));
+        assert_eq!(press_at([0.6, 0.9]), None);
     }
 }

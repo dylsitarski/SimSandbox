@@ -127,6 +127,11 @@ pub struct TypeInfo {
     /// reference as text, so that it is found from `describe` alone
     /// (ADR 0039).
     pub reference: Option<String>,
+    /// The block's own editor, by a name the app knows (ADR 0116 point 1):
+    /// `equations`, `mechanism`. A name, never UI code, so the kernel stays
+    /// free of the app; a type's, not a built block's, so a draft that does
+    /// not build still opens in it. `None`: its parameters.
+    pub editor: Option<String>,
 }
 
 impl TypeInfo {
@@ -140,6 +145,11 @@ impl TypeInfo {
     pub fn method(mut self, name: &str, options: &[&str]) -> Self {
         self.methods
             .push((name.into(), options.iter().map(|o| o.to_string()).collect()));
+        self
+    }
+
+    pub fn editor(mut self, name: &str) -> Self {
+        self.editor = Some(name.into());
         self
     }
 

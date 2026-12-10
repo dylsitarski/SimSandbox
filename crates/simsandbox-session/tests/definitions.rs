@@ -72,3 +72,23 @@ fn a_mechanism_a_study_a_use_and_other_blocks_are_shown_as_what_defines_them() {
     let d = definition(&session("Platoon"), "car1").unwrap();
     assert_eq!(d["kind"], "model");
 }
+
+#[test]
+fn a_mechanism_opens_in_its_sketcher_at_the_start_pose() {
+    let s = session("Cart-pole");
+    let d = definition(&s, "cartpole").unwrap();
+    // The editor its type names (ADR 0116 point 1).
+    let reg = registry();
+    let editor = |t: &str| reg.info(t).and_then(|i| i.editor.clone());
+    assert_eq!(d["editor"], editor(d["type"].as_str().unwrap()).unwrap());
+    let eq = definition(&s, "control").unwrap();
+    assert_eq!(eq["editor"], editor(eq["type"].as_str().unwrap()).unwrap());
+    // Its sketch: the cart's box and the pole's rod, the slider's track.
+    let sk = &d["sketch"];
+    assert_eq!(sk["bodies"][0]["shape"], "box");
+    assert_eq!(sk["bodies"][1]["shape"], "rod");
+    assert_eq!(sk["joints"][0]["kind"], "prismatic");
+    assert!(sk["joints"][0]["track"].is_array());
+    assert!(sk["joints"][1]["track"].is_null());
+    assert!(sk["gravity"].as_f64().unwrap() > 9.0);
+}

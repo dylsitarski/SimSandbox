@@ -1,7 +1,7 @@
-# 2026-12-10 — The mechanism sketcher, step 1: shapes
+# 2026-12-10 — The mechanism sketcher, steps 1 and 2: shapes, the sketch
 
 - **Who:** owner and an agent (Claude Code)
-- **Goal:** accept [ADR 0116](../decisions/0116-mechanism-sketcher.md) and build its step 1.
+- **Goal:** accept [ADR 0116](../decisions/0116-mechanism-sketcher.md) and build its steps 1 and 2; outline the drawn shapes.
 
 ## Done
 
@@ -12,6 +12,12 @@
   - Mass from shape (`rows::mass_from_shape`, `Edit::MassFromShape`, the bodies table, Python);
   - `render --definition BLOCK`;
   - the cart-pole's shapes, with its run the same bytes.
+- Outlines on boxes, rods and discs in scenes (owner's request); the `bodies` picture outlines in black.
+- **Step 2, as the ADR's Built section lists:**
+  - the editor named on the type's `TypeInfo`;
+  - `simsandbox-mech`'s `sketch` (start-pose geometry, presses) and `simsandbox-session`'s `sketch_paint`;
+  - the Definitions pane draws the sketch in place of the live picture, one selection with the tree and table;
+  - `explain --definition` gives `sketch` and `editor`; `render --definition` draws the sketch with names.
 
 ## Decided
 
@@ -21,11 +27,13 @@
 
 ## Left open
 
-- Names on `render --definition`: they come with the sketcher (step 2).
+- A body selected in the sketch is not marked in scenes (scenes outline the selected block, not a body).
 - Each body could have a colour of its own in the picture; today all are the picture's `colour`.
 
 ## Notes for the next session
 
 - A session records only what its views read when it loads. `render_definition` therefore loads twice: once to find the block's pictures, then with them as its only views. Changing `controls.views` after loading draws an empty scene.
 - The cart's box is drawn over the pole's foot, because the hinge is at the cart's origin (`at` [0, 0]). That is the model's real geometry.
-- Next: step 2, the sketcher as a view in the Definitions pane (the `Editor` capability, the sketch at the start pose, one selection).
+- The editor is a name on `TypeInfo`, not a block capability: a draft that does not build still opens in it. A session keeps no registry, so `definition()` writes the name by kind; a test holds it equal to `describe`'s.
+- The ground under a slider on the ground is drawn below the body it carries, not along the track through it.
+- Next: step 3, handles.

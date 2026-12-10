@@ -161,6 +161,7 @@ fn describe(r: &mut Registry) -> Result<()> {
              signature and unit under 'functions'. The method may be left out.",
         )
         .reference(REFERENCE)
+        .editor("equations")
         .method("rk4", &["substeps"])
         .method("euler", &["substeps"])
         .method("dopri5", &["rtol", "atol"])

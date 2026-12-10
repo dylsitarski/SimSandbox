@@ -167,6 +167,24 @@ pub fn render_definition(
     if !first.file.blocks.iter().any(|b| b.name == block) {
         return Err(format!("the model has no block '{block}' at its top level"));
     }
+    // A mechanism as its sketch at the start pose, with names (ADR 0116
+    // point 3).
+    let d = crate::definition::definition(&first, block)?;
+    if d["kind"] == "bodies" {
+        if let Some(e) = d["sketch_error"].as_str() {
+            return Err(format!("'{block}' has no sketch: {e}"));
+        }
+        let entry = first.file.blocks.iter().find(|b| b.name == block);
+        let rows = entry.map(|b| b.bodies.clone()).unwrap_or_default();
+        let params = first.params();
+        let sketch = crate::definition::sketch(block, &rows, |name| {
+            params
+                .iter()
+                .find(|r| r.owner == block && r.name == name)
+                .map(|r| r.value)
+        })?;
+        return Ok(paint(o, |ui| crate::sketch_paint::show(ui, &sketch)));
+    }
     let prefix = format!("{block}/");
     let own: std::collections::BTreeMap<String, serde_json::Value> = first
         .templates()
@@ -828,8 +846,7 @@ mod tests {
     /// them. A third layer draws a table's rows, one dot a row.
     #[test]
     fn a_mechanism_s_definition_is_drawn_true_to_size_at_the_start() {
-        use simsandbox_views::scene::spec::palette;
-        // The cart-pole: a 0.4 × 0.2 m cart about its joint, a 1 m pole
+        // The cart-pole's sketch: a 0.4 × 0.2 m cart about its joint, a 1 m pole
         // from it leaning 0.1 rad (ADR 0116 point 8).
         let text = include_str!("../../../examples/cartpole.ssbx.json");
         let o = RenderOptions {
@@ -838,23 +855,31 @@ mod tests {
             ..Default::default()
         };
         let img = render_definition("cartpole", text, &registry(), "cartpole", &o).unwrap();
-        let orange = palette("orange").unwrap();
-        let (mut lo, mut hi, mut n) = ([usize::MAX; 2], [0; 2], 0);
-        for y in 0..img.height {
-            for x in 0..img.width {
-                let i = 4 * (y * img.width + x);
-                if egui::Color32::from_rgb(img.rgba[i], img.rgba[i + 1], img.rgba[i + 2]) == orange
-                {
-                    lo = [lo[0].min(x), lo[1].min(y)];
-                    hi = [hi[0].max(x), hi[1].max(y)];
-                    n += 1;
+        // Each body's fill by its hue: the cart's blue, the pole's orange
+        // (drawn over the cart where they cross, so it shows from the
+        // cart's top).
+        let extent = |row: usize| {
+            let (mut lo, mut hi, mut n) = ([usize::MAX; 2], [0; 2], 0);
+            for y in 0..img.height {
+                for x in 0..img.width {
+                    let i = 4 * (y * img.width + x);
+                    let (r, b) = (img.rgba[i] as i32, img.rgba[i + 2] as i32);
+                    let hue = if row == 0 { b - r } else { r - b };
+                    if hue > 20 {
+                        lo = [lo[0].min(x), lo[1].min(y)];
+                        hi = [hi[0].max(x), hi[1].max(y)];
+                        n += 1;
+                    }
                 }
             }
-        }
-        assert!(n > 0, "nothing drawn");
-        // Its extent: the cart's 0.4 m across, from the cart's bottom
-        // (-0.1 m) to the pole's top (cos 0.1 m): 1.095 m high.
-        let ratio = (hi[1] - lo[1]) as f64 / (hi[0] - lo[0]) as f64;
+            assert!(n > 100, "body {row} not drawn");
+            (lo, hi)
+        };
+        let (cart_lo, cart_hi) = extent(0);
+        let (pole_lo, _) = extent(1);
+        // From the cart's bottom (-0.1 m) to the pole's top (cos 0.1 m),
+        // against the cart's 0.4 m across: true to size.
+        let ratio = (cart_hi[1] - pole_lo[1]) as f64 / (cart_hi[0] - cart_lo[0]) as f64;
         let exact = (0.1 + 0.1_f64.cos()) / 0.4;
         assert!(
             (ratio / exact - 1.0).abs() < 0.05,
