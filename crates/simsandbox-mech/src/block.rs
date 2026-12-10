@@ -2,7 +2,7 @@
 //! its `bodies` rows, every number a parameter, solved as an ODE in its
 //! joint coordinates by the equation domain's methods.
 
-use crate::rows::{self, Row};
+use crate::rows::{self, Row, Shape as BodyShape};
 use crate::tree::{self, At, Kind, Load, Numbers, Pose, Scratch, Tree};
 use simsandbox_core::block::{
     Block, BlockSpec, Domain, Equations, MethodSpec, ParamRole, ParamSpec, Picture, Pictures,
@@ -322,6 +322,57 @@ impl Mechanism {
                     .hidden()
                     .as_input(),
                 );
+            // Its shape's sizes (ADR 0116 point 2): drawn, never simulated,
+            // and present only for a body given a shape, so a mechanism
+            // without shapes has the parameters it had.
+            let size = |name: String, v: f64, what: &str| {
+                ParamSpec::new(&name, unit("m"), v, [0.0, (4.0 * v).max(1.0)])
+                    .described(what)
+                    .role(ParamRole::Geometry)
+            };
+            match r.shape() {
+                BodyShape::Point => {}
+                BodyShape::Rod { end, width } => {
+                    spec = spec
+                        .param(
+                            signed(
+                                &format!("{b}_end_x"),
+                                "m",
+                                end[0],
+                                1.0,
+                                "The rod's far end, x in the body's frame",
+                            )
+                            .role(ParamRole::Geometry),
+                        )
+                        .param(
+                            signed(
+                                &format!("{b}_end_y"),
+                                "m",
+                                end[1],
+                                1.0,
+                                "The rod's far end, y in the body's frame",
+                            )
+                            .role(ParamRole::Geometry),
+                        )
+                        .param(size(format!("{b}_width"), width, "The rod's thickness"));
+                }
+                BodyShape::Box { size: [w, h] } => {
+                    spec = spec
+                        .param(size(
+                            format!("{b}_size_x"),
+                            w,
+                            "The box's side along the body's x",
+                        ))
+                        .param(size(
+                            format!("{b}_size_y"),
+                            h,
+                            "The box's side along the body's y",
+                        ));
+                }
+                BodyShape::Disc { radius } => {
+                    spec = spec.param(size(format!("{b}_radius"), radius, "The disc's radius"));
+                }
+            }
             places.push(place);
         }
         // The energy and the poses read every number but the forces, so a

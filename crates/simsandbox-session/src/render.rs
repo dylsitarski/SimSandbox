@@ -148,6 +148,47 @@ pub fn render_run(
     Ok(image)
 }
 
+/// Draw a block's own pictures at the start (ADR 0116 point 8): a
+/// mechanism's bodies true to size, at their start pose. Only the block's
+/// pictures are drawn, in one scene per length unit, whatever views the
+/// model writes, at t = 0. A block without a picture is refused,
+/// pointing to its definition as text.
+pub fn render_definition(
+    title: &str,
+    text: &str,
+    registry: &Registry,
+    block: &str,
+    o: &RenderOptions,
+) -> Result<Image, String> {
+    check(o)?;
+    // Loaded once for the block's pictures, then again with them as the
+    // only views, so the session records what they read from the start.
+    let first = Session::load(title, text, registry)?;
+    if !first.file.blocks.iter().any(|b| b.name == block) {
+        return Err(format!("the model has no block '{block}' at its top level"));
+    }
+    let prefix = format!("{block}/");
+    let own: std::collections::BTreeMap<String, serde_json::Value> = first
+        .templates()
+        .into_iter()
+        .filter(|(name, _)| name.starts_with(&prefix))
+        .collect();
+    let entries = crate::views::default_pictures(&own);
+    if entries.is_empty() {
+        return Err(format!(
+            "'{block}' offers no picture; its definition is text: explain --definition {block}"
+        ));
+    }
+    let mut file = first.file.clone();
+    file.controls.views = entries;
+    file.controls.layout = None;
+    let mut s = Session::load(title, &file.to_json(), registry)?;
+    // The start, recorded.
+    s.run_until(0.0).map_err(|e| e.to_string())?;
+    let (image, _) = render(&s, crate::examples::view_registry(), o)?;
+    Ok(image)
+}
+
 /// Draw a model file's diagram, as the node canvas shows it, fitted to
 /// the image (ADR 0042). Works for files that do not load: blocks that
 /// cannot be built show their error.
@@ -785,6 +826,47 @@ mod tests {
     /// Verification): a red square up and left, a blue disc down and right,
     /// drawn with equal scales; exact colours inside each, neither between
     /// them. A third layer draws a table's rows, one dot a row.
+    #[test]
+    fn a_mechanism_s_definition_is_drawn_true_to_size_at_the_start() {
+        use simsandbox_views::scene::spec::palette;
+        // The cart-pole: a 0.4 × 0.2 m cart about its joint, a 1 m pole
+        // from it leaning 0.1 rad (ADR 0116 point 8).
+        let text = include_str!("../../../examples/cartpole.ssbx.json");
+        let o = RenderOptions {
+            width: 600.0,
+            height: 600.0,
+            ..Default::default()
+        };
+        let img = render_definition("cartpole", text, &registry(), "cartpole", &o).unwrap();
+        let orange = palette("orange").unwrap();
+        let (mut lo, mut hi, mut n) = ([usize::MAX; 2], [0; 2], 0);
+        for y in 0..img.height {
+            for x in 0..img.width {
+                let i = 4 * (y * img.width + x);
+                if egui::Color32::from_rgb(img.rgba[i], img.rgba[i + 1], img.rgba[i + 2]) == orange
+                {
+                    lo = [lo[0].min(x), lo[1].min(y)];
+                    hi = [hi[0].max(x), hi[1].max(y)];
+                    n += 1;
+                }
+            }
+        }
+        assert!(n > 0, "nothing drawn");
+        // Its extent: the cart's 0.4 m across, from the cart's bottom
+        // (-0.1 m) to the pole's top (cos 0.1 m): 1.095 m high.
+        let ratio = (hi[1] - lo[1]) as f64 / (hi[0] - lo[0]) as f64;
+        let exact = (0.1 + 0.1_f64.cos()) / 0.4;
+        assert!(
+            (ratio / exact - 1.0).abs() < 0.05,
+            "{ratio} against {exact}"
+        );
+        // Refused: a block without a picture, and no block.
+        let e = render_definition("cartpole", text, &registry(), "control", &o).unwrap_err();
+        assert!(e.contains("offers no picture"), "{e}");
+        let e = render_definition("cartpole", text, &registry(), "nope", &o).unwrap_err();
+        assert!(e.contains("no block 'nope'"), "{e}");
+    }
+
     #[test]
     fn a_scene_renders_its_known_picture() {
         use simsandbox_views::scene::spec::palette;

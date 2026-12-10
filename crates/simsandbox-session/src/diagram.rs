@@ -1721,6 +1721,15 @@ pub enum Edit {
         settings: BTreeMap<String, String>,
         renames: Vec<(String, String)>,
     },
+    /// A uniform body's mass properties from its shape (ADR 0116 point 2),
+    /// written once into its row: the centre of mass, the moment of inertia
+    /// and, given a density per area of the plane (kg/m²), the mass. Values
+    /// set beside the rows for those numbers go, so the row's are used.
+    MassFromShape {
+        block: String,
+        body: String,
+        density: Option<f64>,
+    },
     /// A person reviewed what an agent made (ADR 0107): the block's mark
     /// and those of the wires into it are cleared; an empty `block` is
     /// the model's own mark.
@@ -1753,6 +1762,7 @@ impl Edit {
             Edit::SetParam { block, .. }
             | Edit::SetEquations { block, .. }
             | Edit::SetMechanism { block, .. }
+            | Edit::MassFromShape { block, .. }
             | Edit::SetSetting { block, .. }
             | Edit::SetActivate { block, .. }
             | Edit::SetRestart { block, .. } => Some(block),
@@ -2252,6 +2262,35 @@ fn edit_level(
                 true
             });
             Ok(format!("Changed the bodies of {block}"))
+        }
+        Edit::MassFromShape {
+            block,
+            body,
+            density,
+        } => {
+            let entry = l
+                .blocks
+                .iter_mut()
+                .find(|b| b.name == *block)
+                .filter(|b| b.type_name.starts_with("mech."))
+                .ok_or_else(|| format!("no mechanism '{block}'"))?;
+            let mut bodies = entry.bodies.clone();
+            let row = bodies
+                .iter_mut()
+                .find(|r| r.get("name").and_then(Value::as_str) == Some(body.as_str()))
+                .ok_or_else(|| format!("{block} has no body '{body}'"))?;
+            let note = simsandbox_mech::rows::mass_from_shape(row, *density)?;
+            for col in ["mass", "inertia", "centre_x", "centre_y"] {
+                entry.params.remove(&format!("{body}_{col}"));
+            }
+            let set = Edit::SetMechanism {
+                block: block.clone(),
+                bodies,
+                settings: entry.settings.clone(),
+                renames: Vec::new(),
+            };
+            edit_level(l, file, registry, &set)?;
+            Ok(format!("{block}: {note}"))
         }
         Edit::SetSetting { block, key, text } => {
             let b = l
@@ -4569,6 +4608,74 @@ mod tests {
             .iter()
             .any(|c| c.to.starts_with("cartpole.arm_") || c.from.starts_with("cartpole.hinge_")));
         assert!(f.connections.iter().any(|c| c.to == "cartpole.rail_force"));
+    }
+
+    #[test]
+    fn mass_from_shape_writes_a_uniform_body_s_numbers_into_its_row() {
+        // ADR 0116 point 2: the cart-pole's rod pole, 1 m, 0.04 m wide.
+        let r = registry();
+        let mut f = file("Cart-pole");
+        let entry = |f: &ModelFile| {
+            f.blocks
+                .iter()
+                .find(|b| b.name == "cartpole")
+                .unwrap()
+                .clone()
+        };
+        // A value set beside the rows goes, so the row's is used.
+        f.blocks
+            .iter_mut()
+            .find(|b| b.name == "cartpole")
+            .unwrap()
+            .params
+            .insert("pole_inertia".into(), ParamValue::Number(9.0));
+        let note = apply(
+            &mut f,
+            &r,
+            &Edit::MassFromShape {
+                block: "cartpole".into(),
+                body: "pole".into(),
+                density: None,
+            },
+        )
+        .unwrap();
+        let pole = &entry(&f).bodies[1];
+        let i = pole["inertia"].as_f64().unwrap();
+        assert!(
+            (i - 0.1 * (1.0 + 0.04 * 0.04) / 12.0).abs() < 1e-15,
+            "{note}"
+        );
+        assert_eq!(pole["centre"], serde_json::json!([0.0, 0.5]));
+        assert!(!entry(&f).params.contains_key("pole_inertia"));
+        // With a density, the mass too: the cart's box, 0.4 × 0.2 m at
+        // 25 kg/m², is 2 kg.
+        apply(
+            &mut f,
+            &r,
+            &Edit::MassFromShape {
+                block: "cartpole".into(),
+                body: "cart".into(),
+                density: Some(25.0),
+            },
+        )
+        .unwrap();
+        let cart = &entry(&f).bodies[0];
+        assert!((cart["mass"].as_f64().unwrap() - 2.0).abs() < 1e-12);
+        // Refused: no such body, no such mechanism.
+        let no = |block: &str, body: &str| {
+            apply(
+                &mut f.clone(),
+                &r,
+                &Edit::MassFromShape {
+                    block: block.into(),
+                    body: body.into(),
+                    density: None,
+                },
+            )
+            .unwrap_err()
+        };
+        assert!(no("cartpole", "wheel").contains("no body 'wheel'"));
+        assert!(no("control", "pole").contains("no mechanism 'control'"));
     }
 
     #[test]

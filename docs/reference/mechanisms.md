@@ -21,8 +21,15 @@ A block of type `mech.planar` lists its bodies in `bodies`, one object per body,
 | `stiffness` | N·m (revolute), N/m (prismatic) | `0` | A spring in the joint toward `rest` |
 | `rest` | rad or m | `0` | The spring's rest coordinate |
 | `start` | rad, rad/s or m, m/s | `[0, 0]` | The coordinate and its rate at the start |
+| `shape` | | `point` | What the body looks like, drawn true to size and never simulated ([ADR 0116](../decisions/0116-mechanism-sketcher.md)): `point`, `rod`, `box` or `disc` |
+| `end` | m | twice `centre` | A rod's far end in the body's frame; its near end is the joint |
+| `width` | m | a twentieth of the rod's length | A rod's thickness |
+| `size` | m | required for a box | A box's sides along the body's x and y, about the centre of mass |
+| `radius` | m | required for a disc | A disc's radius about the centre of mass |
 
 A body's frame has its origin at its joint and turns with it: at angle 0 it is the joint frame, so a pole with `centre: [0, 0.5]` stands up. A fixed joint takes no `damping`, `stiffness`, `rest` or `start`. Gravity is the parameter `g` along −y.
+
+A shape's columns belong to it alone (`check` refuses a `radius` on a rod), and its sizes are more than 0. A shape changes no result: a body's dynamics are its mass, centre and inertia. **Mass from shape** writes a uniform body's numbers from its shape once, not linked: the centre where the shape is centred (a rod's middle), the inertia about it (a rod or box `m (a² + b²) / 12` with its length and width or its sides, a disc `m r² / 2`) and, given a density per area of the plane (kg/m²), the mass. Values set for those numbers beside the rows (`params`) go, so the row's are used. It is a button in the bodies table, `Model.mass_from_shape(block, body, density=None)` in Python and `Edit::MassFromShape` in the session.
 
 A body that floats freely is three joints through massless bodies: two prismatic (along x, then turned π/2 along y) and a revolute one.
 
@@ -39,6 +46,7 @@ Every number of a row is a parameter of the block, the row's value its default: 
 | `<joint>_angle0`, `<joint>_rate0` (revolute), `<joint>_position0`, `<joint>_speed0` (prismatic) | `start`; they act when the run starts again |
 | `<joint>_torque` (revolute, N·m), `<joint>_force` (prismatic, N) | each moving joint: what drives it, default 0 |
 | `<body>_fx`, `<body>_fy` (N), `<body>_torque` (N·m) | each body: a force at its centre of mass in world axes and a torque, default 0 |
+| `<body>_end_x`, `<body>_end_y`, `<body>_width` (rod), `<body>_size_x`, `<body>_size_y` (box), `<body>_radius` (disc) | a body given a shape only: its sizes, in m, role `geometry` |
 
 A number changed while the model runs acts from the next evaluation; the joints keep their coordinates.
 
@@ -65,7 +73,9 @@ A scene draws the bodies with one frame over the rows and a layer per shape in i
 
 ## Its picture, `bodies`
 
-The block offers a picture ([ADR 0114](../decisions/0114-block-types-bring-default-pictures.md)): the template `BLOCK/bodies` (`cartpole/bodies`), built from its rows. Each body is a stick from its joint to its centre of mass, a disc at the centre and a grey dot at the joint, drawn in the body's frame. The frames are composed from the joints, bound by name to the block's coordinates (`hinge_angle`) and geometry parameters (`hinge_at_x`, `pole_centre_y`), so the picture follows the run and a slider. It offers each body's frame by the body's name (`rig/pole` when drawn as `rig`), and takes the parameters `colour`, `width` and `size` (the disc's radius, 0.05 m).
+The block offers a picture ([ADR 0114](../decisions/0114-block-types-bring-default-pictures.md)): the template `BLOCK/bodies` (`cartpole/bodies`), built from its rows. Each body is drawn in its frame as its shape, true to size: a rod (the scene's `rods` primitive) from its joint to its end, a box or a disc about its centre of mass, with a grey dot at the centre of mass and a larger one at the joint. A body without a shape is a stick from its joint to its centre of mass and a disc at the centre, as before shapes. The frames are composed from the joints, bound by name to the block's coordinates (`hinge_angle`) and geometry parameters (`hinge_at_x`, `pole_centre_y`), so the picture follows the run and a slider. It offers each body's frame by the body's name (`rig/pole` when drawn as `rig`), and takes the parameters `colour`, `width` and `size` (the stick's width in screen points and the disc's radius, 0.05 m, for bodies without a shape). The shapes' sizes are bound to their parameters by name, so a slider on `pole_width` changes the drawing.
+
+`simsandbox render FILE --out IMAGE.png --definition BLOCK` draws the block's pictures alone at the start (t = 0), whatever views the file writes: the mechanism at its start pose, true to size.
 
 A model that writes no views opens with it. To draw it in a scene of your own and grab a body with an `input.pointer` block `hand`:
 
@@ -77,7 +87,7 @@ A model that writes no views opens with it. To draw it in a scene of your own an
 
 ## In the app
 
-With the block's node selected, the Inspector shows its bodies as a table: one row per body with its name, its joint's name, the joint's kind, its parent (`ground` or a body above it) and its mass, and buttons to move a row up or down or remove it (its children then hang from its parent). `…` opens a row's other columns. `+ body` adds a body on a turning joint hanging from the last one. Pressing on a body in a scene selects the block and opens that body's row, and a view drawing the selected mechanism offers **definition**, which brings this table to the front.
+With the block's node selected, the Inspector shows its bodies as a table: one row per body with its name, its joint's name, the joint's kind, its parent (`ground` or a body above it) and its mass, and buttons to move a row up or down or remove it (its children then hang from its parent). `…` opens a row's other columns, its shape (with its sizes), **Mass from shape** and an optional density for it. `+ body` adds a body on a turning joint hanging from the last one. Pressing on a body in a scene selects the block and opens that body's row, and a view drawing the selected mechanism offers **definition**, which brings this table to the front.
 
 The Definitions pane shows the same table under the mechanism's picture and its bodies as a tree from the ground (each joint labelled with its name and kind); pressing a body there opens its row (ADR 0115). `explain --definition BLOCK` gives the tree as `graph`.
 

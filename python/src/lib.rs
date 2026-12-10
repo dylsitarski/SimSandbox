@@ -625,6 +625,34 @@ fn study(text: &str, block: String) -> PyResult<(String, String)> {
     Ok((file.to_json(), note))
 }
 
+/// A uniform body's mass properties from its shape (ADR 0116 point 2),
+/// written once into its row: centre, inertia and, given a density per
+/// area (kg/m²), mass. Returns the changed model file and a note.
+#[pyfunction]
+#[pyo3(signature = (text, block, body, density=None))]
+fn mass_from_shape(
+    text: &str,
+    block: String,
+    body: String,
+    density: Option<f64>,
+) -> PyResult<(String, String)> {
+    use simsandbox_session::diagram::{apply_in, Edit, Scope};
+    let (mut file, _) = simsandbox_session::ModelFile::from_json(text)
+        .map_err(|e| ModelError::new_err(e.to_string()))?;
+    let note = apply_in(
+        &mut file,
+        &Scope::Model,
+        &registry(),
+        &Edit::MassFromShape {
+            block,
+            body,
+            density,
+        },
+    )
+    .map_err(ModelError::new_err)?;
+    Ok((file.to_json(), note))
+}
+
 /// Write a strategy model (ADR 0078 point 7): `spec` is the strategy as
 /// JSON (`{"kind": "minimize", …}`), `target` a study, a used model or
 /// none (the whole model). Returns the changed model file and a note.
@@ -985,6 +1013,7 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(sources, m)?)?;
     m.add_function(wrap_pyfunction!(definition, m)?)?;
     m.add_function(wrap_pyfunction!(study, m)?)?;
+    m.add_function(wrap_pyfunction!(mass_from_shape, m)?)?;
     m.add_function(wrap_pyfunction!(study_model, m)?)?;
     m.add_function(wrap_pyfunction!(strategy, m)?)?;
     m.add_function(wrap_pyfunction!(upgrade, m)?)?;

@@ -6,7 +6,7 @@
 //! prismatic one). The template computes nothing: the coordinates are the
 //! block's ports and the geometry its parameters, bound by name.
 
-use crate::rows::{self, Row};
+use crate::rows::{self, Row, Shape};
 use crate::tree::Kind;
 use serde_json::{json, Map, Value};
 
@@ -73,15 +73,53 @@ pub fn bodies(rows: &[Row]) -> Value {
             None => json!({"in": joint_frame}),
         };
         frames.insert(b.clone(), body);
-        // From the joint to the centre of mass, the centre, the joint.
-        layers.push(
-            json!({"draw": "segments", "in": b, "grab": "$hand", "bind": {
-            "x1": 0, "y1": 0, "x2": format!("${b}_centre_x"), "y2": format!("${b}_centre_y"),
-            "width": "$width", "colour": "$colour"}}),
-        );
-        layers.push(json!({"draw": "discs", "in": b, "grab": "$hand", "bind": {
-            "x": format!("${b}_centre_x"), "y": format!("${b}_centre_y"),
-            "radius": "$size", "colour": "$colour"}}));
+        let (cx, cy) = (format!("${b}_centre_x"), format!("${b}_centre_y"));
+        // Its shape true to size (ADR 0116 point 2); a body without one as
+        // a stick from the joint to its centre of mass and a disc there.
+        let mut size = |col: &str, what: &str| {
+            let n = format!("{b}_{col}");
+            input(n.clone(), "m", format!("{b}'s {what}"));
+            format!("${n}")
+        };
+        let shaped = match r.shape() {
+            Shape::Point => {
+                layers.push(
+                    json!({"draw": "segments", "in": b, "grab": "$hand", "bind": {
+                    "x1": 0, "y1": 0, "x2": cx, "y2": cy, "width": "$width", "colour": "$colour"}}),
+                );
+                layers.push(json!({"draw": "discs", "in": b, "grab": "$hand", "bind": {
+                    "x": cx, "y": cy, "radius": "$size", "colour": "$colour"}}));
+                false
+            }
+            Shape::Rod { .. } => {
+                let (ex, ey) = (size("end_x", "far end, x"), size("end_y", "far end, y"));
+                let w = size("width", "thickness");
+                layers.push(json!({"draw": "rods", "in": b, "grab": "$hand", "bind": {
+                    "x1": 0, "y1": 0, "x2": ex, "y2": ey, "width": w, "colour": "$colour"}}));
+                true
+            }
+            Shape::Box { .. } => {
+                let (w, h) = (
+                    size("size_x", "side along x"),
+                    size("size_y", "side along y"),
+                );
+                layers.push(json!({"draw": "boxes", "in": b, "grab": "$hand", "bind": {
+                    "x": cx, "y": cy, "width": w, "height": h, "colour": "$colour"}}));
+                true
+            }
+            Shape::Disc { .. } => {
+                let radius = size("radius", "radius");
+                layers.push(json!({"draw": "discs", "in": b, "grab": "$hand", "bind": {
+                    "x": cx, "y": cy, "radius": radius, "angle": 0, "colour": "$colour"}}));
+                true
+            }
+        };
+        if shaped {
+            // Where its mass is centred.
+            layers.push(json!({"draw": "points", "in": b, "bind": {
+                "x": cx, "y": cy, "size": 5.0, "colour": "grey"}}));
+        }
+        // The joint.
         layers.push(json!({"draw": "points", "in": b, "bind": {
             "x": 0, "y": 0, "size": 7.0, "colour": "grey"}}));
     }
@@ -95,12 +133,12 @@ pub fn bodies(rows: &[Row]) -> Value {
     json!({
         "type": "plot.scene",
         "unit": "m",
-        "description": "Each body as a stick from its joint to its centre of mass, a disc at the centre and a dot at the joint, in its frame composed from the joints",
+        "description": "Each body as its shape, true to size (a body without one as a stick from its joint to its centre of mass and a disc there), a dot at its joint, in its frame composed from the joints",
         "inputs": inputs,
         "params": {
             "colour": {"value": "orange", "description": "the bodies' colour"},
-            "width": {"value": 3.0, "description": "the sticks' width, in screen points"},
-            "size": {"value": 0.05, "unit": "m", "description": "the centres' radius"}
+            "width": {"value": 3.0, "description": "the sticks' width, in screen points (bodies without a shape)"},
+            "size": {"value": 0.05, "unit": "m", "description": "the centres' radius (bodies without a shape)"}
         },
         "frames": frames,
         "offers": offers,

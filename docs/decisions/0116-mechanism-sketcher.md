@@ -1,6 +1,6 @@
 # 0116 — A mechanism is built in a sketcher, its block's own editor
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-08
 
 ## Context
@@ -37,7 +37,7 @@ Mechanisms are spatial, so the editor for them should be too. 2D mechanism edito
 | Keep the table, the tree and the picture as they are | Nothing to build | Bodies are built by typing rows; the picture is not true to size; the node's detail is a form, not a mechanism |
 | **A sketcher: the mechanism drawn true to size in its block's editor, built and edited by drawing; the table kept beside it** | The drawing is the model; one node on the diagram; no new concept; the file form unchanged except for an optional shape | A sizeable editor to build (hit-testing, snapping, handles at every zoom) |
 
-## Decision (proposed)
+## Decision
 
 **Q68 is answered no.** A mechanism stays one block and one node on the diagram. Its inside is a **sketcher**: the mechanism drawn true to size, built and edited by drawing. No physical connection is added.
 
@@ -131,3 +131,27 @@ Mechanisms are spatial, so the editor for them should be too. 2D mechanism edito
 6. Docs.
 
 **Concepts added or removed** ([concept list](../architecture/overview.md#concepts)): none. `Editor` is a capability of block types, not a concept a person learns: a block's editor is where its details are. Shapes are columns of a mechanism's table.
+
+## Built
+
+- **Accepted by the owner on 2026-12-10.**
+- **Step 1 (2026-12-10): shapes.**
+  - **Shape columns** (`simsandbox-mech/src/rows.rs`):
+    - `Row` gains `shape` (`point`, `rod`, `box`, `disc`), `end`, `width`, `size` and `radius`.
+    - `Row::shape()` fills in the defaults: a rod's end is twice its centre of mass, and its width a twentieth of its length.
+    - `check_shape` refuses a column of another shape, a box without `size`, a disc without `radius`, a rod with no length, and sizes not above 0.
+  - **Parameters:** a body given a shape adds `<body>_end_x`, `_end_y` and `_width`, or `_size_x` and `_size_y`, or `_radius`, with role geometry (`block.rs`). A body without one adds nothing, so older files keep their parameters.
+  - **Scene primitive `rods`:** two ends and a width in the scene's length unit, placed as a box along its ends (`scene/spec.rs`, `scene/eval.rs`). The schema lists it.
+  - **Default picture:** `bodies` draws a rod with `rods`, a box with `boxes` and a disc with `discs`, each about the body's centre of mass. It also marks the centre of mass and the joint. Sizes are bound to their parameters by name. A body without a shape is drawn as before.
+  - **Mass from shape:**
+    - `rows::mass_from_shape` holds the formulas. A rod is a thin box, `m (L² + w²) / 12`; a box `m (w² + h²) / 12`; a disc `m r² / 2`. With a density per area, mass is density × area.
+    - It is wired up as `Edit::MassFromShape`, which drops `params` set beside the rows for those numbers and applies the result as a `SetMechanism`; as Python's `Model.mass_from_shape`; and in the Inspector's bodies table, which also gives a row a shape and its sizes (`RowsEdit::Shape`).
+    - The CLI has no editing commands, so point 8's `simsandbox` form is Python's.
+  - **`render --definition BLOCK`** (`render::render_definition`): the block's own pictures alone, at t = 0. The model is loaded once to find them, then again with them as its only views, so their reads are recorded. A block without a picture, or no such block, is refused. Names are not drawn yet; they come with the sketcher (step 2).
+  - **Cart-pole example:** the cart is a 0.4 × 0.2 m box and the pole a 1 m rod 0.04 m wide. Its run output is the same bytes as before, compared over the whole CSV. Its scene's own layers are unchanged.
+  - **Tests:**
+    - `simsandbox-mech/tests/shapes.rs`: shapes change no result, bit for bit over 2000 steps; parameters appear only with a shape; every refusal; the picture's layers and inputs; the formulas.
+    - Scene: a rod is a box along its ends, grabbed only inside its width.
+    - Session: the edit, with its density and refusals; `render_definition` drawn to the right proportions, and its refusals.
+    - App: the table's shape and Mass from shape.
+    - Python: `mass_from_shape` and a refused column.

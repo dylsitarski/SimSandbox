@@ -157,7 +157,12 @@
           "kind": "prismatic",
           "mass": 1.0,
           "name": "cart",
-          "parent": "ground"
+          "parent": "ground",
+          "shape": "box",
+          "size": [
+            0.4,
+            0.2
+          ]
         },
         {
           "centre": [
@@ -170,10 +175,12 @@
           "mass": 0.1,
           "name": "pole",
           "parent": "cart",
+          "shape": "rod",
           "start": [
             0.1,
             0.0
-          ]
+          ],
+          "width": 0.04
         }
       ],
       "canvas": [

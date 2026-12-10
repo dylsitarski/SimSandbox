@@ -127,9 +127,12 @@ Print the model file's JSON Schema, or with `run` the run file's.",
                          [--views VIEWS.ssbv.json] [--width POINTS] [--height POINTS] [--scale S] [--light]
        simsandbox render FILE --out IMAGE.png --diagram [--inside PATH] [--expand PATHS]
                          [--no-data] [--values] [--components] [--arrange] [--wired] [--width POINTS] [--height POINTS] [--scale S] [--light]
+       simsandbox render FILE --out IMAGE.png --definition BLOCK [--width POINTS] [--height POINTS] [--scale S] [--light]
 
 Run a model file to a time and draw its views to a PNG, placed as the file's layout
-arranges them; or with --diagram draw its block diagram (also for a file that cannot run).
+arranges them; or with --diagram draw its block diagram (also for a file that cannot run);
+or with --definition BLOCK draw that block's own pictures at the start (a mechanism's bodies
+true to size, ADR 0116).
 
   --out IMAGE.png   the image to write (required)
   --t-end SECONDS   run to this time before drawing
@@ -148,7 +151,8 @@ arranges them; or with --diagram draw its block diagram (also for a file that ca
   --arrange         with --diagram, the nodes placed by role (interaction left, the plant in
                     the middle, controllers below it, readers right); the file is unchanged
   --wired           with --diagram, each block's wired ports only, with how many more it has
-  --values          with --diagram, every node's values",
+  --values          with --diagram, every node's values
+  --definition BLOCK  instead, the block's own pictures at the start, nothing run",
     ),
     (
         "start-from",
@@ -887,6 +891,7 @@ fn render_file(args: &[String]) -> Result<()> {
             "--wired",
             "--inputs",
             "--views",
+            "--definition",
         ],
     )?;
     let out = flags
@@ -922,6 +927,26 @@ fn render_file(args: &[String]) -> Result<()> {
         return Err(Failure::usage(
             "--values shows values on the diagram: add --diagram",
         ));
+    }
+    if let Some(block) = flags.get("--definition") {
+        // A block's own pictures at the start (ADR 0116 point 8).
+        if flags.has("--diagram") || flags.has("--t-end") || flags.has("--view") {
+            return Err(Failure::usage(
+                "--definition draws a block at the start: not with --diagram, --t-end or --view",
+            ));
+        }
+        let text = read(path)?;
+        let o = RenderOptions {
+            width: size("--width", defaults.width)?,
+            height: size("--height", defaults.height)?,
+            scale: size("--scale", defaults.scale)?,
+            light: flags.has("--light"),
+            ..RenderOptions::default()
+        };
+        let image =
+            simsandbox_session::render::render_definition(path, &text, &registry(), block, &o)
+                .map_err(|e| Failure::model(format!("{path}: --definition {block}: {e}"), path))?;
+        return write_file(out, png(&image).map_err(|e| Failure::run(e, path))?);
     }
     if flags.has("--diagram") && (flags.has("--t-end") || flags.has("--view")) {
         return Err(Failure::usage(

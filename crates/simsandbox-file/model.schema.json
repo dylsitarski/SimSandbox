@@ -525,6 +525,43 @@
                 "minItems": 2,
                 "maxItems": 2,
                 "description": "The coordinate and its rate at the start (rad, rad/s or m, m/s); default [0, 0]."
+              },
+              "shape": {
+                "enum": [
+                  "point",
+                  "rod",
+                  "box",
+                  "disc"
+                ],
+                "description": "What the body looks like, drawn true to size and never simulated (ADR 0116): 'point' (the default) a stick to the centre of mass, 'rod' from the joint to 'end', 'box' of 'size' and 'disc' of 'radius' about the centre of mass."
+              },
+              "end": {
+                "type": "array",
+                "items": {
+                  "type": "number"
+                },
+                "minItems": 2,
+                "maxItems": 2,
+                "description": "A rod's far end in the body's frame (m), its near end the joint; default twice the centre of mass."
+              },
+              "width": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "description": "A rod's thickness (m); default a twentieth of its length."
+              },
+              "size": {
+                "type": "array",
+                "items": {
+                  "type": "number"
+                },
+                "minItems": 2,
+                "maxItems": 2,
+                "description": "A box's sides along the body's x and y (m), about the centre of mass."
+              },
+              "radius": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "description": "A disc's radius about the centre of mass (m)."
               }
             }
           },
@@ -1000,6 +1037,7 @@
                         "points",
                         "segments",
                         "boxes",
+                        "rods",
                         "discs",
                         "template"
                       ],

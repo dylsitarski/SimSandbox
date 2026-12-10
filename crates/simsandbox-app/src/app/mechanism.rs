@@ -25,7 +25,28 @@ pub(super) enum RowsEdit {
     Remove(usize),
     /// Move a row up (or down) one place.
     Move { row: usize, up: bool },
+    /// Give a row a shape (`point`, `rod`, `box`, `disc`, ADR 0116): the
+    /// columns of its other shapes go, the ones it needs get a size.
+    Shape { row: usize, shape: String },
+    /// A uniform body's mass properties from its shape (ADR 0116).
+    MassFromShape { row: usize, density: Option<f64> },
 }
+
+/// The shapes a body may have, and the columns of each with their labels
+/// and whether each is a pair (ADR 0116 point 2).
+type Columns = &'static [(&'static str, &'static str, bool)];
+const SHAPES: [(&str, Columns); 4] = [
+    ("point", &[]),
+    (
+        "rod",
+        &[
+            ("end", "far end (x, y), m", true),
+            ("width", "width, m", false),
+        ],
+    ),
+    ("box", &[("size", "sides (x, y), m", true)]),
+    ("disc", &[("radius", "radius, m", false)]),
+];
 
 /// The columns opened below the table for a row: each with its label and
 /// whether it is a pair; units by the joint's kind.
@@ -121,6 +142,40 @@ pub(super) fn mechanism_edit(entry: &simsandbox_file::BlockEntry, e: &RowsEdit) 
                     r.insert("parent".into(), parent.clone().into());
                 }
             }
+        }
+        RowsEdit::Shape { row, shape } => {
+            let r = rows.get_mut(*row)?;
+            for key in ["shape", "end", "width", "size", "radius"] {
+                r.remove(key);
+            }
+            // A size to start from, about the centre of mass's distance.
+            let c = r.get("centre").and_then(Value::as_array).map_or(0.0, |c| {
+                let v: Vec<f64> = c.iter().filter_map(Value::as_f64).collect();
+                v.first().unwrap_or(&0.0).hypot(*v.get(1).unwrap_or(&0.0))
+            });
+            let s = if c > 0.0 { c } else { 0.1 };
+            match shape.as_str() {
+                "rod" if c == 0.0 => {
+                    r.insert("end".into(), serde_json::json!([0.0, -2.0 * s]));
+                }
+                "box" => {
+                    r.insert("size".into(), serde_json::json!([2.0 * s, s]));
+                }
+                "disc" => {
+                    r.insert("radius".into(), s.into());
+                }
+                _ => {}
+            }
+            if shape != "point" {
+                r.insert("shape".into(), shape.clone().into());
+            }
+        }
+        RowsEdit::MassFromShape { row, density } => {
+            return Some(Edit::MassFromShape {
+                block: entry.name.clone(),
+                body: text(rows.get(*row)?, "name"),
+                density: *density,
+            });
         }
         RowsEdit::Move { row, up } => {
             let other = if *up { row.checked_sub(1)? } else { row + 1 };
@@ -329,6 +384,81 @@ impl SimApp {
                         });
                         ui.end_row();
                     }
+                    // Its shape (ADR 0116 point 2): drawn, never simulated.
+                    let shape = r.get("shape").and_then(Value::as_str).unwrap_or("point").to_string();
+                    ui.label("shape");
+                    ui.horizontal(|ui| {
+                        egui::ComboBox::from_id_salt(("body shape", block, k))
+                            .selected_text(&shape)
+                            .show_ui(ui, |ui| {
+                                for (s, _) in SHAPES {
+                                    if ui.selectable_label(s == shape, s).clicked() && s != shape {
+                                        out.push(RowsEdit::Shape {
+                                            row: k,
+                                            shape: s.into(),
+                                        });
+                                    }
+                                }
+                            });
+                        if shape != "point"
+                            && ui
+                                .small_button("Mass from shape")
+                                .on_hover_text(
+                                    "Set the centre of mass and the inertia of a uniform body of this \
+                                     shape and mass, once; with a density (kg/m², below), the mass too",
+                                )
+                                .clicked()
+                        {
+                            let id = format!("mech:{block}:{k}:density");
+                            let density = self
+                                .param_edits
+                                .get(&id)
+                                .and_then(|t| t.trim().parse::<f64>().ok())
+                                .filter(|d| d.is_finite() && *d > 0.0);
+                            out.push(RowsEdit::MassFromShape { row: k, density });
+                        }
+                    });
+                    ui.end_row();
+                    let columns = SHAPES.iter().find(|(s, _)| *s == shape).map_or(&[][..], |(_, c)| c);
+                    for &(key, label, pair) in columns {
+                        ui.label(label);
+                        ui.horizontal(|ui| {
+                            let at = |i: usize| match r.get(key) {
+                                Some(Value::Array(a)) => a.get(i).and_then(Value::as_f64).unwrap_or(0.0),
+                                Some(v) if !pair => v.as_f64().unwrap_or(0.0),
+                                _ => 0.0,
+                            };
+                            for i in 0..if pair { 2 } else { 1 } {
+                                let id = format!("mech:{block}:{k}:{key}:{i}");
+                                if let Some(v) = self.mech_number(ui, &id, at(i)) {
+                                    let value = if pair {
+                                        let mut both = [at(0), at(1)];
+                                        both[i] = v;
+                                        serde_json::json!(both)
+                                    } else {
+                                        v.into()
+                                    };
+                                    out.push(RowsEdit::Set {
+                                        row: k,
+                                        key: key.into(),
+                                        value,
+                                    });
+                                }
+                            }
+                        });
+                        ui.end_row();
+                    }
+                    if shape != "point" {
+                        ui.label("density, kg/m²").on_hover_text(
+                            "Optional: Mass from shape then sets the mass as density × area",
+                        );
+                        let id = format!("mech:{block}:{k}:density");
+                        let mut t = self.param_edits.get(&id).cloned().unwrap_or_default();
+                        if ui.add(egui::TextEdit::singleline(&mut t).desired_width(52.0)).changed() {
+                            self.param_edits.insert(id, t);
+                        }
+                        ui.end_row();
+                    }
                 });
         });
         out
@@ -399,6 +529,51 @@ mod tests {
     fn params(app: &SimApp) -> Vec<String> {
         let m = app.session.as_ref().unwrap().model();
         m.params.iter().map(|r| r.key.clone()).collect()
+    }
+
+    #[test]
+    fn the_bodies_table_gives_a_body_a_shape_and_its_mass_from_it() {
+        // ADR 0116 point 2: the cart-pole's pole is a rod; as a disc its
+        // rod columns go and it gets a radius.
+        let mut app = cartpole();
+        assert!(params(&app).contains(&"cartpole.pole_width".to_string()));
+        edit(
+            &mut app,
+            RowsEdit::Shape {
+                row: 1,
+                shape: "disc".into(),
+            },
+        );
+        assert!(app.error.is_none(), "{:?}", app.error);
+        let pole = &entry(&app).bodies[1];
+        assert_eq!(pole["shape"], "disc");
+        assert!(!pole.contains_key("width"));
+        assert_eq!(pole["radius"], 0.5);
+        assert!(params(&app).contains(&"cartpole.pole_radius".to_string()));
+        assert!(!params(&app).contains(&"cartpole.pole_width".to_string()));
+        // Mass from shape, at 2 kg/m²: π · 0.25 · 2 kg, I = m r² / 2.
+        edit(
+            &mut app,
+            RowsEdit::MassFromShape {
+                row: 1,
+                density: Some(2.0),
+            },
+        );
+        assert!(app.error.is_none(), "{:?}", app.error);
+        let pole = &entry(&app).bodies[1];
+        let m = std::f64::consts::PI * 0.25 * 2.0;
+        assert!((pole["mass"].as_f64().unwrap() - m).abs() < 1e-12);
+        assert!((pole["inertia"].as_f64().unwrap() - m * 0.25 / 2.0).abs() < 1e-12);
+        // Back to a point: no shape columns.
+        edit(
+            &mut app,
+            RowsEdit::Shape {
+                row: 1,
+                shape: "point".into(),
+            },
+        );
+        let pole = &entry(&app).bodies[1];
+        assert!(!pole.contains_key("shape") && !pole.contains_key("radius"));
     }
 
     #[test]

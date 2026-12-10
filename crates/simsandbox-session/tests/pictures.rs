@@ -234,22 +234,23 @@ fn a_model_writing_no_views_opens_with_its_blocks_pictures() {
     let mut s = Session::load("cartpole", &text, &r).unwrap();
     assert!(s.file.controls.views.is_empty());
     // What it binds is recorded without a window (render, run, Python):
-    // the pole's disc is drawn at its centre, above the cart.
+    // the pole, a rod (ADR 0116), is drawn about its middle, above the
+    // cart.
     s.run_until(0.1).unwrap();
     let h = s.signals();
     let pictures = simsandbox_session::views::default_pictures(&s.templates());
     let shown = simsandbox_file::templates::expand(&pictures[0], &s.templates()).unwrap();
     let scene =
         simsandbox_views::scene::Scene::check(&shown.scene.to_map(), &s.available(&h)).unwrap();
-    let discs: Vec<[f64; 2]> = scene
+    let boxes: Vec<[f64; 2]> = scene
         .place(&simsandbox_views::Recorded::single(&h))
         .iter()
         .filter_map(|p| match p.shape {
-            simsandbox_views::scene::geometry::Instance::Disc { centre, .. } => Some(centre),
+            simsandbox_views::scene::geometry::Instance::Box { centre, .. } => Some(centre),
             _ => None,
         })
         .collect();
-    assert!(discs.iter().any(|c| c[1] > 0.1), "{discs:?}");
+    assert!(boxes.iter().any(|c| c[1] > 0.4), "{boxes:?}");
     let mut views = Views::new(view_registry());
     views.templates = s.templates();
     let w = views.open(&s.available(&s.signals()), &s.file.controls.views);

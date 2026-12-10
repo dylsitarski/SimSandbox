@@ -109,6 +109,17 @@ fn instance(primitive: &str, v: &[f64], colour: Color32) -> Instance {
             height: v[4],
             colour,
         },
+        // A rod is a box along its two ends (ADR 0116 point 2).
+        "rods" => {
+            let (dx, dy) = (v[2] - v[0], v[3] - v[1]);
+            Instance::Box {
+                centre: [(v[0] + v[2]) / 2.0, (v[1] + v[3]) / 2.0],
+                angle: dy.atan2(dx),
+                width: dx.hypot(dy),
+                height: v[4],
+                colour,
+            }
+        }
         "discs" => Instance::Disc {
             centre: [v[0], v[1]],
             radius: v[2],

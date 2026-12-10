@@ -161,6 +161,23 @@ pub const PRIMITIVES: &[Primitive] = &[
         ],
     },
     Primitive {
+        name: "rods",
+        description: "A bar between two ends, of a width in the scene's units (true to size)",
+        attributes: &[
+            attr("x1", Kind::Length, Unbound::Required, "First end, across"),
+            attr("y1", Kind::Length, Unbound::Required, "First end, up"),
+            attr("x2", Kind::Length, Unbound::Required, "Second end, across"),
+            attr("y2", Kind::Length, Unbound::Required, "Second end, up"),
+            attr(
+                "width",
+                Kind::Length,
+                Unbound::Required,
+                "Thickness, across the bar",
+            ),
+            COLOUR,
+        ],
+    },
+    Primitive {
         name: "discs",
         description: "A filled circle; bound, its angle draws a mark showing rotation",
         attributes: &[

@@ -71,6 +71,8 @@ The first option of each table.
 
    For 2D only these three kinds. Free-floating bodies are two prismatic joints and a revolute one through massless bodies, as the spike measured; a `free` kind as shorthand comes when a model needs it. Shapes for contact are not columns here: the contact engine's ADR adds them, keeping these columns, so a mechanism moves to it without being rewritten (ADR 0103 point 3).
 
+
+   *(Amended 2026-12-10 by [ADR 0116](0116-mechanism-sketcher.md) point 2: optional columns `shape`, `end`, `width`, `size` and `radius` say what a body looks like, drawn true to size and never simulated; their sizes are parameters of role geometry.)*
 3. **Every number is a parameter.** Each numeric column of a row is a parameter of the block named `<owner>_<column>`, with `_x` and `_y` for pairs: body columns under the body's name (`pole_mass`, `pole_centre_y`, `pole_inertia`), joint columns under the joint's name (`hinge_at_x`, `hinge_damping`, `hinge_rest`); the start is `<joint>_<coordinate>0` and `<joint>_<rate>0` (`hinge_angle0`, `hinge_rate0`), as typed equations name their starting values. The row's value is the default; `params` on the block overrides it, as for any block (a used model, a study). The parameters are sliders, swept, set per use and wired as ADR 0075 allows; a geometry or mass changed during a run acts from the next evaluation, the joint coordinates staying as they are.
 
 4. **Ports**, with names from the rows (`check` refuses a name that two ports would share):

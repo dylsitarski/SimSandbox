@@ -964,6 +964,17 @@ class Model:
         self.data = json.loads(text)
         return note
 
+    def mass_from_shape(self, block: str, body: str, density: float | None = None) -> str:
+        """Write a uniform body's mass properties from its shape into its row
+        (ADR 0116): the centre of mass where the shape is centred (a rod's
+        middle), the moment of inertia about it and, given ``density`` per
+        area of the plane (kg/m²), the mass. The numbers are written once,
+        not linked; values set beside the rows for them go. The body needs
+        a ``shape`` (``rod``, ``box`` or ``disc``). Returns a note."""
+        text, note = _native.mass_from_shape(self.to_json(), block, body, density)
+        self.data = json.loads(text)
+        return note
+
     def as_study(self, *params: tuple[str, float, float, int], design: str = "grid", sample: dict[str, Any] | None = None) -> str:
         """Study the whole model (ADR 0071), as "Study this model" does on
         the canvas background: its blocks move into a model defined in the

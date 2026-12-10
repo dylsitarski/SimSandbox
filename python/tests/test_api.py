@@ -917,6 +917,33 @@ def test_a_mechanism_is_built_from_rows_checked_at_the_call():
         ss.Model().add_block("l", "eq.lorenz", bodies=[])
 
 
+def test_bodies_have_shapes_and_mass_from_them():
+    # ADR 0116: a shape is drawn, never simulated; its sizes are geometry
+    # parameters; mass from shape writes a uniform body's numbers once.
+    m = ss.Model()
+    m.add_block(
+        "arm",
+        "mech.planar",
+        bodies=[{"name": "rod", "parent": "ground", "joint": "pin", "kind": "revolute",
+                 "mass": 1.0, "centre": [0, -0.5], "inertia": 0.08, "shape": "rod", "end": [0, -1],
+                 "width": 0.05}],
+    )
+    note = m.mass_from_shape("arm", "rod")
+    assert "inertia" in note
+    row = m.block("arm")["bodies"][0]
+    assert row["centre"] == [0.0, -0.5]
+    assert abs(row["inertia"] - (1 + 0.0025) / 12) < 1e-15
+    note = m.mass_from_shape("arm", "rod", density=20.0)
+    assert abs(m.block("arm")["bodies"][0]["mass"] - 1.0) < 1e-12, note
+    assert "arm.rod_width" in ss.check(m)["params"] or ss.check(m)["ok"]
+    with pytest.raises(ss.ModelError, match="only a disc"):
+        ss.Model().add_block(
+            "m", "mech.planar",
+            bodies=[{"name": "a", "parent": "ground", "joint": "ja", "kind": "revolute",
+                     "mass": 1, "centre": [0, -1], "radius": 0.1}],
+        )
+
+
 def test_a_model_explains_itself():
     # ADR 0107: the card, generated from the file, as Markdown and as a dict.
     m = ss.Model.example("Cart-pole")

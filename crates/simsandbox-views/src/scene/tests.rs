@@ -513,8 +513,8 @@ fn the_scene_type_is_registered_without_slots_and_described() {
         .iter()
         .map(|p| p["name"].as_str().unwrap())
         .collect();
-    assert_eq!(names, ["points", "segments", "boxes", "discs"]);
-    let radius = &d["primitives"][3]["attributes"][2];
+    assert_eq!(names, ["points", "segments", "boxes", "rods", "discs"]);
+    let radius = &d["primitives"][4]["attributes"][2];
     assert_eq!(radius["name"], "radius");
     assert_eq!(radius["kind"], "length");
     assert_eq!(radius["required"], true);
@@ -942,4 +942,33 @@ fn a_parameter_binds_where_no_signal_has_its_name() {
             _ => panic!(),
         }
     }
+}
+
+#[test]
+fn a_rod_is_a_box_along_its_two_ends_true_to_size() {
+    let h = history();
+    let o = offer();
+    let s = Scene::check(
+        &settings(json!({"layers": [
+            {"draw": "rods", "bind": {"x1": 0, "y1": 0, "x2": 0, "y2": 1, "width": 0.1}, "grab": "hand"}
+        ]})),
+        &available(&o, &h),
+    )
+    .unwrap();
+    let placed = s.place(&Recorded::single(&h));
+    let Instance::Box {
+        centre,
+        angle,
+        width,
+        height,
+        ..
+    } = placed[0].shape
+    else {
+        panic!("a rod is placed as a box: {:?}", placed[0].shape);
+    };
+    assert_eq!((centre, width, height), ([0.0, 0.5], 1.0, 0.1));
+    assert!((angle - FRAC_PI_2).abs() < 1e-15);
+    // Grabbed inside its width, not beside it.
+    assert!(eval::picked(&s, &placed, [0.04, 0.5], 100.0).is_some());
+    assert!(eval::picked(&s, &placed, [0.08, 0.5], 100.0).is_none());
 }
