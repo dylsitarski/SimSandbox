@@ -56,8 +56,8 @@ pub struct Joint {
     pub at: [f64; 2],
     /// A slider's track in the world, through its zero; none otherwise.
     pub track: Option<[[f64; 2]; 2]>,
-    /// For a joint on the ground, the ground's line: under a slider's body
-    /// along its track, or under a pin or weld.
+    /// For a joint on the ground, the ground's line, marking it fixed to
+    /// the world: beside a slider's track, or under a pin or weld.
     pub ground: Option<[[f64; 2]; 2]>,
 }
 
@@ -178,23 +178,17 @@ impl Sketch {
                 let q = cs * o[0] + sn * o[1];
                 [along(q.min(0.0) - reach), along(q.max(0.0) + reach)]
             });
-            let gap = 0.03 * reach;
+            // The ground marks a joint fixed to the world: just beside a
+            // slider's track (on its right, under it when it runs along x),
+            // or under a pin or weld.
+            let gap = 0.015 * reach;
             let ground = (parent.is_none()).then(|| match track {
-                // Below the body it carries, on the track's right.
                 Some([a, b]) => {
-                    let n = [sn, -cs];
-                    let below = bodies[k]
-                        .outline
-                        .iter()
-                        .chain([&bodies[k].centre])
-                        .map(|q| (q[0] - zero[0]) * n[0] + (q[1] - zero[1]) * n[1])
-                        .fold(0.0, f64::max)
-                        + gap;
-                    let off = |q: [f64; 2]| [q[0] + n[0] * below, q[1] + n[1] * below];
-                    [off(a), off(b)]
+                    let n = [sn * gap, -cs * gap];
+                    [[a[0] + n[0], a[1] + n[1]], [b[0] + n[0], b[1] + n[1]]]
                 }
                 None => {
-                    let at = [poses[k].x, poses[k].y - gap];
+                    let at = [poses[k].x, poses[k].y - 2.0 * gap];
                     let w = 0.06 * reach;
                     [[at[0] - w, at[1]], [at[0] + w, at[1]]]
                 }

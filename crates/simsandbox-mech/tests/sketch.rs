@@ -97,11 +97,13 @@ fn a_mechanism_that_does_not_build_has_no_sketch() {
 }
 
 #[test]
-fn the_ground_is_under_the_body_a_slider_carries_and_under_a_pin() {
+fn the_ground_is_beside_a_slider_s_track_and_under_a_pin() {
     let s = Sketch::new("cp", &rows_of(&[CART, POLE]), |_| None).unwrap();
-    // The cart's bottom is 0.1 m under its track: the ground is lower.
+    // Just under the track, along all of it: the track is fixed.
     let [a, b] = s.joints[0].ground.unwrap();
-    assert!(a[1] == b[1] && a[1] < -0.1 && a[0] < -0.2 && b[0] > 0.2);
+    let [ta, tb] = s.joints[0].track.unwrap();
+    assert!(a[1] == b[1] && a[1] < 0.0 && a[1] > -0.05);
+    assert!(a[0] == ta[0] && b[0] == tb[0]);
     assert!(s.joints[1].ground.is_none());
     assert!(s.bounds[1] < a[1]);
     let pin = r#"{"name": "arm", "parent": "ground", "joint": "pivot", "kind": "revolute", "mass": 1.0, "centre": [0.5, 0], "inertia": 0.1}"#;

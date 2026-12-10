@@ -35,5 +35,5 @@
 - A session records only what its views read when it loads. `render_definition` therefore loads twice: once to find the block's pictures, then with them as its only views. Changing `controls.views` after loading draws an empty scene.
 - The cart's box is drawn over the pole's foot, because the hinge is at the cart's origin (`at` [0, 0]). That is the model's real geometry.
 - The editor is a name on `TypeInfo`, not a block capability: a draft that does not build still opens in it. A session keeps no registry, so `definition()` writes the name by kind; a test holds it equal to `describe`'s.
-- The ground under a slider on the ground is drawn below the body it carries, not along the track through it.
+- The hatched ground marks a joint fixed to the world, not a floor: it is drawn just beside a slider's track, through the cart (owner's choice, after a try that drew it below the cart).
 - Next: step 3, handles.
