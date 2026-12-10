@@ -3,11 +3,15 @@
 //! joint; each joint's place, kind and, for a slider, its track. Pure
 //! geometry, in metres with y up; the app's sketcher and `render
 //! --definition` paint it, and `explain --definition` gives it as JSON.
+//!
+//! Its handles (ADR 0116 point 4): what can be dragged, where, and what a
+//! drag writes into the rows ([`Sketch::drag`]).
 
 use crate::block::Mechanism;
 use crate::rows::{self, Row, Shape, GROUND};
 use crate::tree::Pose;
 use serde::{Deserialize, Serialize};
+use serde_json::{json, Map, Value};
 
 /// Points on a disc's rim.
 const RIM: usize = 48;
@@ -21,6 +25,58 @@ pub struct Sketch {
     pub gravity: f64,
     /// What the sketch covers: `[x0, y0, x1, y1]`.
     pub bounds: [f64; 4],
+    /// What can be dragged, and where (ADR 0116 point 4).
+    pub handles: Vec<HandleAt>,
+}
+
+/// Something in the sketch that a drag changes (ADR 0116 point 4), by the
+/// row of the body or joint it belongs to.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "handle", rename_all = "lowercase")]
+pub enum Handle {
+    /// A joint's point in its parent: `at`.
+    Pin { row: usize },
+    /// A slider's track by its arrow: its axis, `turn`.
+    Track { row: usize },
+    /// A rod's far end: `end`.
+    End { row: usize },
+    /// A box's corner (0–3): `size`, about its centre.
+    Corner { row: usize, corner: usize },
+    /// A disc's rim: `radius`.
+    Rim { row: usize },
+    /// The body itself, pressed at `from`: its joint's start coordinate,
+    /// turning about a pin or sliding along a track.
+    Body { row: usize, from: [f64; 2] },
+}
+
+impl Handle {
+    /// The row of the body or joint it belongs to.
+    pub fn row(&self) -> usize {
+        match *self {
+            Handle::Pin { row }
+            | Handle::Track { row }
+            | Handle::End { row }
+            | Handle::Corner { row, .. }
+            | Handle::Rim { row }
+            | Handle::Body { row, .. } => row,
+        }
+    }
+}
+
+/// A handle and where it is drawn in the world.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct HandleAt {
+    #[serde(flatten)]
+    pub handle: Handle,
+    pub at: [f64; 2],
+}
+
+/// What a drag wrote: the parameters it makes take their rows' values
+/// (those set beside the rows go), and a note of it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Dragged {
+    pub params: Vec<String>,
+    pub note: String,
 }
 
 /// A body at its start.
@@ -39,6 +95,8 @@ pub struct Body {
     /// Its frame's origin (its joint) in the world, and its angle.
     pub origin: [f64; 2],
     pub angle: f64,
+    /// Its centre of mass in its own frame.
+    pub centre_local: [f64; 2],
 }
 
 /// A joint at the start.
@@ -59,6 +117,16 @@ pub struct Joint {
     /// For a joint on the ground, the ground's line, marking it fixed to
     /// the world: beside a slider's track, or under a pin or weld.
     pub ground: Option<[[f64; 2]; 2]>,
+    /// Its point in the world at coordinate 0 (`at` in its parent).
+    pub zero: [f64; 2],
+    /// Its parent's frame in the world: origin and angle (the ground's is
+    /// the world's).
+    pub parent_origin: [f64; 2],
+    pub parent_angle: f64,
+    /// The joint frame's turn from its parent's (rad).
+    pub turn: f64,
+    /// Its coordinate at the start; none for a weld.
+    pub start: Option<f64>,
 }
 
 impl Sketch {
@@ -142,6 +210,7 @@ impl Sketch {
                 centre: world(pose, centre),
                 origin: [pose.x, pose.y],
                 angle: pose.angle,
+                centre_local: centre,
             });
         }
         // The bodies' extent sets a track's length.
@@ -205,6 +274,11 @@ impl Sketch {
                 at: [poses[k].x, poses[k].y],
                 track,
                 ground,
+                zero,
+                parent_origin: [pp.x, pp.y],
+                parent_angle: pp.angle,
+                turn,
+                start: mech.tree().links()[k].coord.map(|c| x[c]),
             });
         }
         for j in &joints {
@@ -214,12 +288,201 @@ impl Sketch {
                 bounds.add(*b);
             }
         }
+        // The handles: each joint's pin, a track's arrow, then each
+        // shape's own.
+        let mut handles = Vec::new();
+        for (k, j) in joints.iter().enumerate() {
+            handles.push(HandleAt {
+                handle: Handle::Pin { row: k },
+                at: j.zero,
+            });
+            if let Some([_, b]) = j.track {
+                handles.push(HandleAt {
+                    handle: Handle::Track { row: k },
+                    at: b,
+                });
+            }
+        }
+        for (k, (r, b)) in rows.iter().zip(&bodies).enumerate() {
+            let pose = &poses[k];
+            match (r.shape(), b.outline.as_slice()) {
+                (Shape::Rod { .. }, [_, e, f, _]) => handles.push(HandleAt {
+                    handle: Handle::End { row: k },
+                    at: [(e[0] + f[0]) / 2.0, (e[1] + f[1]) / 2.0],
+                }),
+                (Shape::Box { .. }, corners) => {
+                    for (c, q) in corners.iter().enumerate() {
+                        handles.push(HandleAt {
+                            handle: Handle::Corner { row: k, corner: c },
+                            at: *q,
+                        });
+                    }
+                }
+                (Shape::Disc { .. }, [first, ..]) => {
+                    // On the rim along the body's x axis, turning with it.
+                    let rad = dist(*first, b.centre);
+                    let (s, c) = pose.angle.sin_cos();
+                    handles.push(HandleAt {
+                        handle: Handle::Rim { row: k },
+                        at: [b.centre[0] + c * rad, b.centre[1] + s * rad],
+                    });
+                }
+                _ => {}
+            }
+        }
         Ok(Sketch {
             bodies,
             joints,
             gravity: p[0],
             bounds: bounds.padded(0.1 * reach),
+            handles,
         })
+    }
+
+    /// What a press at the world point `q` grabs: the nearest handle of
+    /// the `selected` body (its own and its joint's) within `tolerance`,
+    /// else the body on top there if its joint moves.
+    pub fn grab(&self, q: [f64; 2], tolerance: f64, selected: Option<usize>) -> Option<Handle> {
+        // The last of equals: a shape's handle over a pin, a child's pin
+        // over its parent's at the same point.
+        let near = self
+            .handles
+            .iter()
+            .rev()
+            .filter(|h| Some(h.handle.row()) == selected)
+            .map(|h| (dist(h.at, q), h.handle))
+            .filter(|(d, _)| *d <= tolerance)
+            .min_by(|a, b| a.0.total_cmp(&b.0));
+        if let Some((_, h)) = near {
+            return Some(h);
+        }
+        let row = self.body_at(q, tolerance)?;
+        self.joints[row]
+            .start
+            .is_some()
+            .then_some(Handle::Body { row, from: q })
+    }
+
+    /// Where a handle being dragged to `q` goes when snapped (Ctrl, ADR
+    /// 0116 point 4): onto another handle, a centre of mass or a joint
+    /// within `tolerance`, else onto the grid of step `grid`.
+    pub fn snap(&self, q: [f64; 2], dragged: Handle, grid: f64, tolerance: f64) -> [f64; 2] {
+        let others = self
+            .handles
+            .iter()
+            .filter(|h| h.handle != dragged)
+            .map(|h| h.at)
+            .chain(self.bodies.iter().flat_map(|b| [b.centre, b.origin]))
+            .chain(self.joints.iter().map(|j| j.at));
+        let near = others
+            .map(|p| (dist(p, q), p))
+            .filter(|(d, _)| *d <= tolerance && *d > 0.0)
+            .min_by(|a, b| a.0.total_cmp(&b.0));
+        match near {
+            Some((_, p)) => p,
+            None if grid > 0.0 => q.map(|v| (v / grid).round() * grid),
+            None => q,
+        }
+    }
+
+    /// Drag `handle` to the world point `to`: the columns it changes,
+    /// written into `rows` (the model file's `bodies`, from which this
+    /// sketch was made). Lengths are kept to 0.1 mm and angles to 0.1 mrad.
+    pub fn drag(
+        &self,
+        rows: &mut [Map<String, Value>],
+        handle: Handle,
+        to: [f64; 2],
+    ) -> Result<Dragged, String> {
+        let row = handle.row();
+        let (Some(b), Some(j), Some(r)) = (
+            self.bodies.get(row),
+            self.joints.get(row),
+            rows.get_mut(row),
+        ) else {
+            return Err(format!("no body in row {row}"));
+        };
+        let round = |v: f64| (v * 1e4).round() / 1e4;
+        let pair = |v: [f64; 2]| json!([round(v[0]), round(v[1])]);
+        let (body, joint) = (b.name.clone(), j.name.clone());
+        let (params, note) = match handle {
+            Handle::Pin { .. } => {
+                let at = local(j.parent_origin, j.parent_angle, to);
+                r.insert("at".into(), pair(at));
+                (
+                    vec![format!("{joint}_at_x"), format!("{joint}_at_y")],
+                    format!("moved joint {joint}"),
+                )
+            }
+            Handle::Track { .. } => {
+                let d = [to[0] - j.zero[0], to[1] - j.zero[1]];
+                if d[0].hypot(d[1]) == 0.0 {
+                    return Err(format!("the track of {joint} needs a direction"));
+                }
+                let turn = wrap(d[1].atan2(d[0]) - j.parent_angle);
+                r.insert("turn".into(), json!(round(turn)));
+                (
+                    vec![format!("{joint}_turn")],
+                    format!("turned the track of {joint}"),
+                )
+            }
+            Handle::End { .. } => {
+                let end = local(b.origin, b.angle, to);
+                if end[0].hypot(end[1]) < 1e-4 {
+                    return Err(format!("the rod {body} needs a length"));
+                }
+                r.insert("end".into(), pair(end));
+                (
+                    vec![format!("{body}_end_x"), format!("{body}_end_y")],
+                    format!("moved the end of {body}"),
+                )
+            }
+            Handle::Corner { .. } => {
+                let q = local(b.origin, b.angle, to);
+                let size = [0, 1].map(|k| (2.0 * (q[k] - b.centre_local[k]).abs()).max(1e-3));
+                r.insert("size".into(), pair(size));
+                (
+                    vec![format!("{body}_size_x"), format!("{body}_size_y")],
+                    format!("resized {body}"),
+                )
+            }
+            Handle::Rim { .. } => {
+                let radius = dist(to, b.centre).max(1e-3);
+                r.insert("radius".into(), json!(round(radius)));
+                (vec![format!("{body}_radius")], format!("resized {body}"))
+            }
+            Handle::Body { from, .. } => {
+                let q0 = j
+                    .start
+                    .ok_or_else(|| format!("{body} is welded: it does not move"))?;
+                let q = match j.kind.as_str() {
+                    "revolute" => {
+                        let angle = |p: [f64; 2]| (p[1] - j.at[1]).atan2(p[0] - j.at[0]);
+                        wrap(q0 + angle(to) - angle(from))
+                    }
+                    _ => {
+                        let (s, c) = (j.parent_angle + j.turn).sin_cos();
+                        q0 + c * (to[0] - from[0]) + s * (to[1] - from[1])
+                    }
+                };
+                let rate = r
+                    .get("start")
+                    .and_then(|v| v.get(1))
+                    .and_then(Value::as_f64)
+                    .unwrap_or(0.0);
+                r.insert("start".into(), json!([round(q), rate]));
+                let word = if j.kind == "revolute" {
+                    "angle"
+                } else {
+                    "position"
+                };
+                (
+                    vec![format!("{joint}_{word}0")],
+                    format!("moved {body} to its start"),
+                )
+            }
+        };
+        Ok(Dragged { params, note })
     }
 
     /// The body at the world point `q`, within `tolerance` of its outline
@@ -248,6 +511,24 @@ impl Bounds {
     fn padded(&self, m: f64) -> [f64; 4] {
         let b = self.0.unwrap_or([0.0; 4]);
         [b[0] - m, b[1] - m, b[2] + m, b[3] + m]
+    }
+}
+
+/// The world point `q` in the frame at `origin` turned by `angle`.
+fn local(origin: [f64; 2], angle: f64, q: [f64; 2]) -> [f64; 2] {
+    let (s, c) = angle.sin_cos();
+    let d = [q[0] - origin[0], q[1] - origin[1]];
+    [c * d[0] + s * d[1], -s * d[0] + c * d[1]]
+}
+
+/// An angle in (−π, π].
+fn wrap(a: f64) -> f64 {
+    let t = std::f64::consts::TAU;
+    let w = a - t * (a / t).round();
+    if w <= -std::f64::consts::PI {
+        w + t
+    } else {
+        w
     }
 }
 

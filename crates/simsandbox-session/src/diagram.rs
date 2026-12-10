@@ -1730,6 +1730,16 @@ pub enum Edit {
         body: String,
         density: Option<f64>,
     },
+    /// A handle of a mechanism's sketch dragged to a point in the world
+    /// (ADR 0116 point 4): the column it changes written into its row, as
+    /// one [`Edit::SetMechanism`]. Values set beside the rows for that
+    /// column go, so the row's are used. The sketch is made from the file:
+    /// its rows and the numbers its `params` set.
+    SketchDrag {
+        block: String,
+        handle: simsandbox_mech::sketch::Handle,
+        to: [f64; 2],
+    },
     /// A person reviewed what an agent made (ADR 0107): the block's mark
     /// and those of the wires into it are cleared; an empty `block` is
     /// the model's own mark.
@@ -1763,6 +1773,7 @@ impl Edit {
             | Edit::SetEquations { block, .. }
             | Edit::SetMechanism { block, .. }
             | Edit::MassFromShape { block, .. }
+            | Edit::SketchDrag { block, .. }
             | Edit::SetSetting { block, .. }
             | Edit::SetActivate { block, .. }
             | Edit::SetRestart { block, .. } => Some(block),
@@ -2291,6 +2302,31 @@ fn edit_level(
             };
             edit_level(l, file, registry, &set)?;
             Ok(format!("{block}: {note}"))
+        }
+        Edit::SketchDrag { block, handle, to } => {
+            let entry = l
+                .blocks
+                .iter_mut()
+                .find(|b| b.name == *block)
+                .filter(|b| b.type_name.starts_with("mech."))
+                .ok_or_else(|| format!("no mechanism '{block}'"))?;
+            let numbers = entry.params.clone();
+            let sketch = crate::definition::sketch(block, &entry.bodies, |name| {
+                numbers.get(name).and_then(|v| v.number())
+            })?;
+            let mut bodies = entry.bodies.clone();
+            let dragged = sketch.drag(&mut bodies, *handle, *to)?;
+            for p in &dragged.params {
+                entry.params.remove(p);
+            }
+            let set = Edit::SetMechanism {
+                block: block.clone(),
+                bodies,
+                settings: entry.settings.clone(),
+                renames: Vec::new(),
+            };
+            edit_level(l, file, registry, &set)?;
+            Ok(format!("{block}: {}", dragged.note))
         }
         Edit::SetSetting { block, key, text } => {
             let b = l
@@ -4676,6 +4712,72 @@ mod tests {
         };
         assert!(no("cartpole", "wheel").contains("no body 'wheel'"));
         assert!(no("control", "pole").contains("no mechanism 'control'"));
+    }
+
+    #[test]
+    fn a_sketch_drag_writes_its_column_as_one_edit() {
+        // ADR 0116 point 4: the cart-pole's hinge dragged on the cart, a
+        // value set beside the rows for it going.
+        use simsandbox_mech::sketch::Handle;
+        let r = registry();
+        let mut f = file("Cart-pole");
+        let mech = |f: &mut ModelFile| {
+            f.blocks
+                .iter_mut()
+                .find(|b| b.name == "cartpole")
+                .unwrap()
+                .clone()
+        };
+        f.blocks
+            .iter_mut()
+            .find(|b| b.name == "cartpole")
+            .unwrap()
+            .params
+            .insert("hinge_at_y".into(), ParamValue::Number(0.3));
+        let drag = |f: &mut ModelFile, handle: Handle, to: [f64; 2]| {
+            apply(
+                f,
+                &r,
+                &Edit::SketchDrag {
+                    block: "cartpole".into(),
+                    handle,
+                    to,
+                },
+            )
+        };
+        let note = drag(&mut f, Handle::Pin { row: 1 }, [0.1, 0.05]).unwrap();
+        assert!(note.contains("moved joint hinge"), "{note}");
+        let e = mech(&mut f);
+        assert_eq!(e.bodies[1]["at"], serde_json::json!([0.1, 0.05]));
+        assert!(!e.params.contains_key("hinge_at_y"));
+        // The cart slid to 0.25 at the start.
+        drag(
+            &mut f,
+            Handle::Body {
+                row: 0,
+                from: [0.1, -0.05],
+            },
+            [0.35, -0.05],
+        )
+        .unwrap();
+        assert_eq!(
+            mech(&mut f).bodies[0]["start"],
+            serde_json::json!([0.25, 0.0])
+        );
+        // Refused: no mechanism, no row.
+        let e = drag(&mut f.clone(), Handle::Pin { row: 7 }, [0.0, 0.0]).unwrap_err();
+        assert!(e.contains("no body in row 7"), "{e}");
+        let e = apply(
+            &mut f,
+            &r,
+            &Edit::SketchDrag {
+                block: "control".into(),
+                handle: Handle::Pin { row: 0 },
+                to: [0.0, 0.0],
+            },
+        )
+        .unwrap_err();
+        assert!(e.contains("no mechanism"), "{e}");
     }
 
     #[test]

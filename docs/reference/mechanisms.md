@@ -79,7 +79,22 @@ The block offers a picture ([ADR 0114](../decisions/0114-block-types-bring-defau
 
 A mechanism's type names an editor, `mechanism` (`describe mech.planar` gives `"editor": "mechanism"`; typed equations name `equations`), and the Definitions pane opens it there ([ADR 0116](../decisions/0116-mechanism-sketcher.md)). The sketch is the mechanism at its start pose with its parameters' values now, true to size, y up: a grid with a scale bar; each body's shape tinted, outlined and named, or a line from its joint to a dot at its centre of mass when it has no shape; a centre-of-mass mark on each body; a pin for a turning joint, a square for a weld, a small block on a slider's dashed track; the ground hatched beside a slider's track or under a pin or weld on it, marking that joint fixed to the world; gravity's arrow and size at the top right.
 
-`explain --definition BLOCK` gives it as `sketch` (`sketch_error` when the rows do not build): `bodies`, each with its `name`, `row`, `shape`, its `outline` in the world (a closed polygon, empty for a point), `centre`, `origin` and `angle`; `joints`, each with its `name`, `kind`, `row`, `parent`, its point `at`, a slider's `track` and, on the ground, the `ground` line; `gravity`; and `bounds`. `simsandbox render FILE --out IMAGE.png --definition BLOCK` draws it with the names, whatever views the file writes. A block that is not a mechanism draws its own pictures at t = 0, if it offers any.
+`explain --definition BLOCK` gives it as `sketch` (`sketch_error` when the rows do not build): `bodies`, each with its `name`, `row`, `shape`, its `outline` in the world (a closed polygon, empty for a point), `centre`, `origin`, `angle` and `centre_local`; `joints`, each with its `name`, `kind`, `row`, `parent`, its point `at`, a slider's `track`, on the ground the `ground` line, its `zero` (where `at` puts it), its parent's `parent_origin` and `parent_angle`, its `turn` and its `start` coordinate; `gravity`; `bounds`; and `handles`, each `{"handle": "pin", "row": 1, "at": [x, y]}`.
+
+### Editing by handles
+
+Selecting a body (pressing it in the sketch, the tree, the table or a scene) shows its handles, and dragging one writes the column it stands for into the body's row, as one edit, undone like any other ([ADR 0116](../decisions/0116-mechanism-sketcher.md) point 4):
+
+| Handle | Drawn as | Writes |
+| --- | --- | --- |
+| `pin` | a ring on the joint | `at`, where it joins its parent, in the parent's frame |
+| `track` | an arrow at a slider's track's end | `turn`, the track's direction |
+| `end` | a square at a rod's tip | `end`, in the body's frame |
+| `corner` | a square on each corner of a box | `size`, about the centre of mass |
+| `rim` | a square on a disc's rim | `radius` |
+| (the body) | the body itself | the joint's `start` coordinate: turned about its pin or slid along its track (a welded body does not move); the rate is kept |
+
+Dragging any body selects it and moves its start. Hold Ctrl (⌘ on a Mac) to snap onto another body's handle, centre of mass or joint within a few points, else onto the grid. The drag is drawn as it goes; letting go writes it. Lengths are written to 0.1 mm and angles to 0.1 mrad. Values set beside the rows for that column (`pole_end_x` in the block's `params`) go, so the row's is used. Damping, stiffness, rest and the masses have no handle: they are typed in the table. Headless, the same edit is `Edit::SketchDrag` in the session; an agent writes the rows instead. `simsandbox render FILE --out IMAGE.png --definition BLOCK` draws it with the names, whatever views the file writes. A block that is not a mechanism draws its own pictures at t = 0, if it offers any.
 
 A model that writes no views opens with it. To draw it in a scene of your own and grab a body with an `input.pointer` block `hand`:
 

@@ -7,6 +7,7 @@
 
 use egui::{Align2, Color32, FontId, Painter, Pos2, Rect, Sense, Shape, Stroke, Vec2, Visuals};
 pub use simsandbox_mech::sketch::Sketch;
+pub use simsandbox_mech::sketch::{Handle, HandleAt};
 
 /// The margin around the sketch, in points.
 const MARGIN: f32 = 28.0;
@@ -42,6 +43,18 @@ impl Fit {
             self.origin.x + x as f32 * self.scale,
             self.origin.y - y as f32 * self.scale,
         )
+    }
+
+    /// The grid's step (m): 1, 2 or 5 times a power of ten that puts
+    /// lines 40 points apart or more. Snapping uses it too.
+    pub fn grid_step(&self) -> f64 {
+        let want = 40.0 / self.scale as f64;
+        let step = 10f64.powf(want.log10().floor());
+        [1.0, 2.0, 5.0, 10.0]
+            .into_iter()
+            .map(|m| step * m)
+            .find(|s| *s >= want * (1.0 - 1e-9))
+            .unwrap_or(step * 10.0)
     }
 
     pub fn to_world(&self, p: Pos2) -> [f64; 2] {
@@ -166,14 +179,7 @@ pub fn paint(
 /// A 1–2–5 step that puts grid lines 40 points apart or more; drawn, and
 /// returned.
 fn grid(painter: &Painter, rect: Rect, fit: &Fit, colour: Color32) -> f64 {
-    let want = 40.0 / fit.scale as f64;
-    let mut step = 10f64.powf(want.log10().floor());
-    for m in [1.0, 2.0, 5.0, 10.0] {
-        if step * m >= want {
-            step *= m;
-            break;
-        }
-    }
+    let step = fit.grid_step();
     let [x0, y1] = fit.to_world(rect.left_top());
     let [x1, y0] = fit.to_world(rect.right_bottom());
     let stroke = Stroke::new(1.0, colour);
@@ -266,4 +272,60 @@ fn centre_mark(painter: &Painter, c: Pos2, ink: Color32) {
         painter.add(Shape::convex_polygon(pts, ink, Stroke::NONE));
     }
     painter.circle_stroke(c, r, Stroke::new(1.0, ink));
+}
+
+/// The handles of the body in `row` and its joint (ADR 0116 point 4): a
+/// ring on its pin, an arrow at its track's end, a square on each of its
+/// shape's; `hot` (under the pointer or dragged) filled.
+pub fn paint_handles(
+    painter: &Painter,
+    visuals: &Visuals,
+    sk: &Sketch,
+    fit: &Fit,
+    row: usize,
+    hot: Option<Handle>,
+) {
+    let accent = visuals.selection.stroke.color;
+    let bg = visuals.extreme_bg_color;
+    for h in sk.handles.iter().filter(|h| h.handle.row() == row) {
+        let p = fit.to_screen(h.at);
+        let fill = if Some(h.handle) == hot { accent } else { bg };
+        let stroke = Stroke::new(1.5, accent);
+        match h.handle {
+            Handle::Pin { .. } => {
+                painter.circle_stroke(p, 8.0, stroke);
+                if Some(h.handle) == hot {
+                    painter.circle_stroke(p, 9.5, stroke);
+                }
+            }
+            Handle::Track { .. } => {
+                let j = &sk.joints[row];
+                let d = p - fit.to_screen(j.zero);
+                let dir = if d.length() > 0.0 {
+                    d.normalized()
+                } else {
+                    Vec2::X
+                };
+                let side = Vec2::new(-dir.y, dir.x);
+                painter.add(Shape::convex_polygon(
+                    vec![
+                        p + dir * 8.0,
+                        p - dir * 4.0 + side * 6.0,
+                        p - dir * 4.0 - side * 6.0,
+                    ],
+                    fill,
+                    stroke,
+                ));
+            }
+            _ => {
+                painter.rect(
+                    Rect::from_center_size(p, Vec2::splat(8.0)),
+                    1.0,
+                    fill,
+                    stroke,
+                    egui::StrokeKind::Middle,
+                );
+            }
+        }
+    }
 }

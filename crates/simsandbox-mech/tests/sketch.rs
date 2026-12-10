@@ -111,3 +111,183 @@ fn the_ground_is_beside_a_slider_s_track_and_under_a_pin() {
     let [a, b] = s.joints[0].ground.unwrap();
     assert!(a[1] < 0.0 && a[0] < 0.0 && b[0] > 0.0);
 }
+
+mod handles {
+    use super::*;
+    use simsandbox_mech::sketch::Handle;
+
+    fn maps(lines: &[&str]) -> Vec<Map<String, Value>> {
+        lines
+            .iter()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect()
+    }
+
+    fn cart_pole() -> (Sketch, Vec<Map<String, Value>>) {
+        let s = Sketch::new("cp", &rows_of(&[CART, POLE]), |_| None).unwrap();
+        (s, maps(&[CART, POLE]))
+    }
+
+    fn pair(v: &Value) -> [f64; 2] {
+        [v[0].as_f64().unwrap(), v[1].as_f64().unwrap()]
+    }
+
+    #[test]
+    fn each_shape_and_joint_offers_its_handles() {
+        let (s, _) = cart_pole();
+        let kinds: Vec<Handle> = s.handles.iter().map(|h| h.handle).collect();
+        assert!(kinds.contains(&Handle::Pin { row: 0 }));
+        assert!(kinds.contains(&Handle::Pin { row: 1 }));
+        assert!(kinds.contains(&Handle::Track { row: 0 }));
+        assert!(kinds.contains(&Handle::End { row: 1 }));
+        for c in 0..4 {
+            assert!(kinds.contains(&Handle::Corner { row: 0, corner: c }));
+        }
+        // The rod's end handle at its tip.
+        let end = s
+            .handles
+            .iter()
+            .find(|h| h.handle == Handle::End { row: 1 })
+            .unwrap();
+        let (s1, c1) = 0.1f64.sin_cos();
+        assert!(close(end.at, [-s1, c1]));
+        // A press grabs the nearest handle of the selected body, else the
+        // body under it.
+        assert_eq!(
+            s.grab([-s1, c1 + 0.01], 0.02, Some(1)),
+            Some(Handle::End { row: 1 })
+        );
+        assert_eq!(
+            s.grab([0.0, 0.0], 0.02, Some(1)),
+            Some(Handle::Pin { row: 1 })
+        );
+        assert_eq!(
+            s.grab([0.0, 0.0], 0.02, Some(0)),
+            Some(Handle::Pin { row: 0 })
+        );
+        assert_eq!(
+            s.grab([-s1, c1 - 0.01], 0.02, Some(0)),
+            Some(Handle::Body {
+                row: 1,
+                from: [-s1, c1 - 0.01]
+            })
+        );
+        assert_eq!(
+            s.grab([0.1, -0.05], 0.02, None),
+            Some(Handle::Body {
+                row: 0,
+                from: [0.1, -0.05]
+            })
+        );
+        assert_eq!(s.grab([0.9, 0.9], 0.02, Some(1)), None);
+        // As JSON, each handle names itself.
+        let v = serde_json::to_value(s.handles[0]).unwrap();
+        assert_eq!(v["handle"], "pin");
+        assert!(v["at"].is_array());
+    }
+
+    #[test]
+    fn a_drag_writes_the_column_it_changes() {
+        let (s, rows) = cart_pole();
+        let (s1, c1) = 0.1f64.sin_cos();
+        let drag = |h: Handle, to: [f64; 2]| {
+            let mut r = rows.clone();
+            let d = s.drag(&mut r, h, to).unwrap();
+            (r, d)
+        };
+        // The hinge moved on the cart (the cart's frame is the world's).
+        let (r, d) = drag(Handle::Pin { row: 1 }, [0.1, 0.05]);
+        assert_eq!(pair(&r[1]["at"]), [0.1, 0.05]);
+        assert_eq!(d.params, ["hinge_at_x", "hinge_at_y"]);
+        // The rod's end, in the pole's frame (turned by 0.1).
+        let (r, d) = drag(Handle::End { row: 1 }, [-1.2 * s1, 1.2 * c1]);
+        assert_eq!(pair(&r[1]["end"]), [0.0, 1.2]);
+        assert_eq!(d.params, ["pole_end_x", "pole_end_y"]);
+        // The box's corner: its size about its centre.
+        let (r, _) = drag(Handle::Corner { row: 0, corner: 2 }, [0.3, 0.2]);
+        assert_eq!(pair(&r[0]["size"]), [0.6, 0.4]);
+        // The track turned to 40°.
+        let a = 40f64.to_radians();
+        let (r, d) = drag(Handle::Track { row: 0 }, [a.cos(), a.sin()]);
+        assert_eq!(r[0]["turn"].as_f64().unwrap(), 0.6981);
+        assert_eq!(d.params, ["slider_turn"]);
+        // The pole turned 0.2 further about its pin; its rate kept.
+        let c = s.bodies[1].centre;
+        let (sn, cs) = 0.2f64.sin_cos();
+        let to = [cs * c[0] - sn * c[1], sn * c[0] + cs * c[1]];
+        let (r, d) = drag(Handle::Body { row: 1, from: c }, to);
+        assert_eq!(pair(&r[1]["start"]), [0.3, 0.0]);
+        assert_eq!(d.params, ["hinge_angle0"]);
+        // The cart slid 0.3 along its track (the drag across it ignored).
+        let (r, d) = drag(
+            Handle::Body {
+                row: 0,
+                from: [0.1, 0.0],
+            },
+            [0.4, 0.1],
+        );
+        assert_eq!(pair(&r[0]["start"]), [0.3, 0.0]);
+        assert_eq!(d.params, ["slider_position0"]);
+        // What was dragged draws where it was dragged to.
+        let moved = Sketch::new(
+            "cp",
+            &rows::read(
+                &r.iter()
+                    .map(|m| Value::Object(m.clone()).to_string())
+                    .collect::<Vec<_>>(),
+            )
+            .unwrap(),
+            |_| None,
+        )
+        .unwrap();
+        assert!(close(moved.bodies[0].origin, [0.3, 0.0]));
+    }
+
+    #[test]
+    fn a_disc_s_rim_sets_its_radius_and_a_weld_does_not_move() {
+        let wheel = r#"{"name": "wheel", "parent": "ground", "joint": "axle", "kind": "revolute", "mass": 1.0, "inertia": 0.1, "shape": "disc", "radius": 0.2}"#;
+        let tag = r#"{"name": "tag", "parent": "wheel", "joint": "weld", "kind": "fixed", "mass": 0.1, "at": [0.2, 0], "shape": "box", "size": [0.05, 0.05]}"#;
+        let s = Sketch::new("w", &rows_of(&[wheel, tag]), |_| None).unwrap();
+        let rim = s
+            .handles
+            .iter()
+            .find(|h| h.handle == Handle::Rim { row: 0 })
+            .unwrap();
+        assert!(close(rim.at, [0.2, 0.0]));
+        let mut r = maps(&[wheel, tag]);
+        let d = s.drag(&mut r, Handle::Rim { row: 0 }, [0.0, 0.35]).unwrap();
+        assert_eq!(r[0]["radius"].as_f64(), Some(0.35));
+        assert_eq!(d.params, ["wheel_radius"]);
+        // The welded tag is grabbed by its corners, never as a body.
+        assert!(s
+            .grab([0.2, 0.0], 0.001, Some(1))
+            .is_some_and(|h| !matches!(h, Handle::Body { .. })));
+        assert_eq!(s.grab([0.21, 0.01], 0.001, None), None);
+        let e = s
+            .drag(
+                &mut r,
+                Handle::Body {
+                    row: 1,
+                    from: [0.2, 0.0],
+                },
+                [0.3, 0.0],
+            )
+            .unwrap_err();
+        assert!(e.contains("welded"), "{e}");
+    }
+
+    #[test]
+    fn a_snap_lands_on_a_point_near_or_on_the_grid() {
+        let (s, _) = cart_pole();
+        let end = Handle::End { row: 1 };
+        // Near the cart's corner: onto it.
+        assert_eq!(s.snap([0.205, 0.103], end, 0.1, 0.02), [0.2, 0.1]);
+        // Elsewhere: onto the grid.
+        let g = s.snap([0.43, 0.77], end, 0.1, 0.02);
+        assert!(close(g, [0.4, 0.8]), "{g:?}");
+        // Never onto itself.
+        let own = s.handles.iter().find(|h| h.handle == end).unwrap().at;
+        let q = [own[0] + 0.004, own[1]];
+        assert_ne!(s.snap(q, end, 0.0, 0.02), own);
+    }
+}

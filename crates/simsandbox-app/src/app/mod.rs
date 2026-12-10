@@ -158,6 +158,9 @@ pub struct SimApp {
     /// The mechanism row opened in the Inspector's table: its block and
     /// row (ADR 0105).
     mech_open: Option<(String, usize)>,
+    /// A handle of a mechanism's sketch being dragged: its block, the
+    /// handle and where to (ADR 0116 point 4).
+    sketch_drag: Option<(String, definitions::SketchDrag)>,
     /// The model's card (ADR 0107), the file it was built from and the
     /// level it shows.
     overview: Option<(simsandbox_file::ModelFile, String, serde_json::Value)>,
@@ -283,6 +286,7 @@ impl SimApp {
             example_folder: None,
             param_edits: HashMap::new(),
             mech_open: None,
+            sketch_drag: None,
             overview: None,
             overview_part: String::new(),
             top_card: None,

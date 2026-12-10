@@ -1,7 +1,7 @@
-# 2026-12-10 — The mechanism sketcher, steps 1 and 2: shapes, the sketch
+# 2026-12-10 — The mechanism sketcher, steps 1–3: shapes, the sketch, handles
 
 - **Who:** owner and an agent (Claude Code)
-- **Goal:** accept [ADR 0116](../decisions/0116-mechanism-sketcher.md) and build its steps 1 and 2; outline the drawn shapes.
+- **Goal:** accept [ADR 0116](../decisions/0116-mechanism-sketcher.md) and build its steps 1 to 3; outline the drawn shapes.
 
 ## Done
 
@@ -18,6 +18,7 @@
   - `simsandbox-mech`'s `sketch` (start-pose geometry, presses) and `simsandbox-session`'s `sketch_paint`;
   - the Definitions pane draws the sketch in place of the live picture, one selection with the tree and table;
   - `explain --definition` gives `sketch` and `editor`; `render --definition` draws the sketch with names.
+- **Step 3, as the ADR's Built section lists:** handles (`pin`, `track`, `end`, `corner`, `rim`, the body), `Edit::SketchDrag`, the app's drag with a preview and Ctrl snapping.
 
 ## Decided
 
@@ -36,4 +37,6 @@
 - The cart's box is drawn over the pole's foot, because the hinge is at the cart's origin (`at` [0, 0]). That is the model's real geometry.
 - The editor is a name on `TypeInfo`, not a block capability: a draft that does not build still opens in it. A session keeps no registry, so `definition()` writes the name by kind; a test holds it equal to `describe`'s.
 - The hatched ground marks a joint fixed to the world, not a floor: it is drawn just beside a slider's track, through the cart (owner's choice, after a try that drew it below the cart).
-- Next: step 3, handles.
+- Handles show and grab only on the selected body; a press elsewhere selects and drags that body.
+- `Edit::SketchDrag` remakes the sketch from the file's numbers, the app's preview from the values now; they differ only when a value is set by a formula or a model's declared parameter.
+- Next: step 4, building by drawing.

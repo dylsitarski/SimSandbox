@@ -8,7 +8,8 @@
 
 use super::*;
 use serde_json::Value;
-use simsandbox_session::sketch_paint::{Fit, Sketch};
+use simsandbox_session::sketch_paint::{Fit, Handle, Sketch};
+use std::collections::HashMap;
 
 impl SimApp {
     /// The block the pane shows: the one selected at the model's level.
@@ -179,8 +180,56 @@ impl SimApp {
         match serde_json::from_value::<Sketch>(d["sketch"].clone()) {
             Ok(sk) => {
                 self.definition_picture = None;
-                if let Some(row) = sketch(ui, &sk, open) {
-                    self.mech_open = Some((block.to_string(), row));
+                // A drag shown as it goes: the rows with it, drawn with the
+                // values now but those the drag writes.
+                let rows: Vec<serde_json::Map<String, Value>> =
+                    serde_json::from_value(d["bodies"].clone()).unwrap_or_default();
+                let values: HashMap<String, f64> = self
+                    .session
+                    .as_ref()
+                    .map(|l| {
+                        l.model()
+                            .params
+                            .iter()
+                            .filter(|r| r.owner == block)
+                            .map(|r| (r.name.clone(), r.value))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let preview = |h: Handle, to: [f64; 2]| {
+                    let mut r = rows.clone();
+                    let dragged = sk.drag(&mut r, h, to).ok()?;
+                    simsandbox_session::definition::sketch(block, &r, |n| {
+                        if dragged.params.iter().any(|p| p == n) {
+                            None
+                        } else {
+                            values.get(n).copied()
+                        }
+                    })
+                    .ok()
+                };
+                let mut drag = self
+                    .sketch_drag
+                    .take()
+                    .filter(|(b, _)| b == block)
+                    .map(|(_, d)| d);
+                let act = sketch(ui, &sk, open, &mut drag, preview);
+                self.sketch_drag = drag.map(|d| (block.to_string(), d));
+                match act {
+                    Some(SketchAct::Open(row)) => {
+                        self.mech_open = Some((block.to_string(), row));
+                    }
+                    Some(SketchAct::Drop(handle, to)) => {
+                        self.edit_at(
+                            Scope::Model,
+                            Edit::SketchDrag {
+                                block: block.to_string(),
+                                handle,
+                                to,
+                            },
+                        );
+                    }
+                    None => {}
                 }
             }
             Err(_) => {
@@ -313,33 +362,135 @@ impl SimApp {
 /// The height of a mechanism's sketch, in points.
 const SKETCH_HEIGHT: f32 = 300.0;
 
-/// A mechanism's sketch (ADR 0116 point 3), the body whose row is `open`
-/// marked; the row of a body pressed, if one was.
-fn sketch(ui: &mut egui::Ui, sk: &Sketch, open: Option<usize>) -> Option<usize> {
+/// A handle of a mechanism's sketch being dragged, and where to.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct SketchDrag {
+    pub handle: Handle,
+    pub to: [f64; 2],
+}
+
+/// What a person did in a sketch.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum SketchAct {
+    /// Pressed a body, or started dragging one: open its row.
+    Open(usize),
+    /// Let go of a handle dragged to a point in the world.
+    Drop(Handle, [f64; 2]),
+}
+
+/// How near a handle a press must be, in points.
+const GRAB: f64 = 7.0;
+
+/// A mechanism's sketch (ADR 0116 points 3 and 4), the body whose row is
+/// `open` marked with its handles. A press opens a body's row; a drag
+/// moves the selected body's handle, or a body itself, shown as
+/// `preview` draws it, and Ctrl snaps it to points and the grid.
+fn sketch(
+    ui: &mut egui::Ui,
+    sk: &Sketch,
+    open: Option<usize>,
+    drag: &mut Option<SketchDrag>,
+    preview: impl Fn(Handle, [f64; 2]) -> Option<Sketch>,
+) -> Option<SketchAct> {
     let size = egui::vec2(ui.available_width(), SKETCH_HEIGHT);
-    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
+    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click_and_drag());
     let fit = Fit::new(sk, rect);
-    // A press finds the body within a few points of it.
-    let under = |p: egui::Pos2| sk.body_at(fit.to_world(p), 5.0 / fit.scale as f64);
-    let hovered = response.hover_pos().and_then(under);
-    if let Some(row) = hovered {
-        response
-            .clone()
-            .on_hover_cursor(egui::CursorIcon::PointingHand)
-            .on_hover_text(&sk.bodies[row].name);
+    let tolerance = GRAB / fit.scale as f64;
+    let world = |p: egui::Pos2| fit.to_world(p);
+    let mut act = None;
+    if response.drag_started() {
+        // Where the press began: a drag starts once the pointer has moved.
+        let press = ui
+            .input(|i| i.pointer.press_origin())
+            .or(response.interact_pointer_pos())
+            .map(world);
+        *drag = press.and_then(|q| {
+            let handle = sk.grab(q, tolerance, open)?;
+            Some(SketchDrag { handle, to: q })
+        });
+        if let Some(d) = drag.filter(|d| Some(d.handle.row()) != open) {
+            act = Some(SketchAct::Open(d.handle.row()));
+        }
     }
-    simsandbox_session::sketch_paint::paint(
-        &ui.painter_at(rect),
-        ui.visuals(),
-        rect,
-        sk,
-        &fit,
-        open,
-    );
-    response
-        .clicked()
-        .then(|| response.interact_pointer_pos().and_then(under))
-        .flatten()
+    if let Some(d) = drag.as_mut() {
+        if let Some(p) = response.interact_pointer_pos() {
+            let mut to = world(p);
+            if ui.input(|i| i.modifiers.command || i.modifiers.ctrl) {
+                to = sk.snap(to, d.handle, fit.grid_step(), tolerance);
+            }
+            d.to = to;
+        }
+    }
+    if response.drag_stopped() {
+        if let Some(d) = drag.take() {
+            act = Some(SketchAct::Drop(d.handle, d.to));
+        }
+    }
+    // What a hover would grab.
+    let hovered = response
+        .hover_pos()
+        .filter(|_| drag.is_none())
+        .and_then(|p| sk.grab(world(p), tolerance, open));
+    match (drag.as_ref(), hovered) {
+        (Some(_), _) => {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+        }
+        (None, Some(Handle::Body { row, .. })) => {
+            response
+                .clone()
+                .on_hover_cursor(egui::CursorIcon::Grab)
+                .on_hover_text(format!(
+                    "{}: press to open, drag to move its start",
+                    sk.bodies[row].name
+                ));
+        }
+        (None, Some(h)) => {
+            response
+                .clone()
+                .on_hover_cursor(egui::CursorIcon::Grab)
+                .on_hover_text(handle_tip(sk, h));
+        }
+        (None, None) => {}
+    }
+    let shown = drag.and_then(|d| preview(d.handle, d.to));
+    let shown = shown.as_ref().unwrap_or(sk);
+    let selected = drag.map(|d| d.handle.row()).or(open);
+    let painter = ui.painter_at(rect);
+    simsandbox_session::sketch_paint::paint(&painter, ui.visuals(), rect, shown, &fit, selected);
+    if let Some(row) = selected {
+        let hot = drag.map(|d| d.handle).or(hovered);
+        simsandbox_session::sketch_paint::paint_handles(
+            &painter,
+            ui.visuals(),
+            shown,
+            &fit,
+            row,
+            hot,
+        );
+    }
+    if response.clicked() {
+        let row = response
+            .interact_pointer_pos()
+            .and_then(|p| sk.body_at(world(p), tolerance));
+        if let Some(row) = row {
+            act = Some(SketchAct::Open(row));
+        }
+    }
+    act
+}
+
+/// What dragging a handle changes, for its tip.
+fn handle_tip(sk: &Sketch, h: Handle) -> String {
+    let body = &sk.bodies[h.row()].name;
+    let joint = &sk.joints[h.row()].name;
+    match h {
+        Handle::Pin { .. } => format!("{joint}: drag to move where it joins its parent (at)"),
+        Handle::Track { .. } => format!("{joint}: drag to turn its track (turn)"),
+        Handle::End { .. } => format!("{body}: drag to move its end (end)"),
+        Handle::Corner { .. } => format!("{body}: drag to resize it (size)"),
+        Handle::Rim { .. } => format!("{body}: drag to resize it (radius)"),
+        Handle::Body { .. } => format!("{body}: drag to move its start"),
+    }
 }
 
 /// A mechanism's bodies and joints drawn as a tree from the ground, from
@@ -489,20 +640,44 @@ mod tests {
         assert_eq!(frame(vec![press(false)], &mut origin), Some(1));
     }
 
-    #[test]
-    fn pressing_a_body_in_the_sketch_gives_its_row() {
-        // ADR 0116 point 3: one selection with the table and the tree.
-        let rows: Vec<serde_json::Map<String, Value>> = serde_json::from_value(serde_json::json!([
-            {"name": "cart", "parent": "ground", "joint": "slider", "kind": "prismatic",
-             "mass": 1, "shape": "box", "size": [0.4, 0.2]},
-            {"name": "pole", "parent": "cart", "joint": "hinge", "kind": "revolute",
-             "mass": 0.1, "centre": [0, 0.5], "inertia": 0.01, "shape": "rod"}
-        ]))
-        .unwrap();
-        let sk = simsandbox_session::definition::sketch("cp", &rows, |_| None).unwrap();
-        let ctx = egui::Context::default();
-        let rect = std::cell::Cell::new(egui::Rect::NOTHING);
-        let frame = |events: Vec<egui::Event>| {
+    /// The cart-pole's sketch in a window, driven by pointer events: each
+    /// frame's act, with the open row and the drag kept between frames.
+    struct Harness {
+        sk: Sketch,
+        ctx: egui::Context,
+        rect: egui::Rect,
+        open: Option<usize>,
+        drag: Option<SketchDrag>,
+    }
+
+    impl Harness {
+        fn new() -> Self {
+            let rows: Vec<serde_json::Map<String, Value>> =
+                serde_json::from_value(serde_json::json!([
+                    {"name": "cart", "parent": "ground", "joint": "slider", "kind": "prismatic",
+                     "mass": 1, "shape": "box", "size": [0.4, 0.2]},
+                    {"name": "pole", "parent": "cart", "joint": "hinge", "kind": "revolute",
+                     "mass": 0.1, "centre": [0, 0.5], "inertia": 0.01, "shape": "rod"}
+                ]))
+                .unwrap();
+            let sk = simsandbox_session::definition::sketch("cp", &rows, |_| None).unwrap();
+            let mut h = Harness {
+                sk,
+                ctx: egui::Context::default(),
+                rect: egui::Rect::NOTHING,
+                open: None,
+                drag: None,
+            };
+            h.frame(vec![], Default::default());
+            h
+        }
+
+        fn frame(
+            &mut self,
+            mut events: Vec<egui::Event>,
+            modifiers: egui::Modifiers,
+        ) -> Option<SketchAct> {
+            events.insert(0, egui::Event::ModifiersChanged(modifiers));
             let input = egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(
                     egui::Pos2::ZERO,
@@ -511,33 +686,119 @@ mod tests {
                 events,
                 ..Default::default()
             };
-            let mut pressed = None;
-            let mut out = ctx.run_ui(input, |ui| {
-                rect.set(egui::Rect::from_min_size(
+            let mut act = None;
+            let (sk, open, drag, rect) = (&self.sk, self.open, &mut self.drag, &mut self.rect);
+            let mut out = self.ctx.run_ui(input, |ui| {
+                *rect = egui::Rect::from_min_size(
                     ui.next_widget_position(),
                     egui::vec2(ui.available_width(), SKETCH_HEIGHT),
-                ));
-                pressed = sketch(ui, &sk, None);
+                );
+                act = sketch(ui, sk, open, drag, |_, _| None);
             });
             out.textures_delta.clear();
-            pressed
-        };
-        frame(vec![]);
-        let fit = Fit::new(&sk, rect.get());
-        let press_at = |world: [f64; 2]| {
-            let at = fit.to_screen(world);
-            let press = |down: bool| egui::Event::PointerButton {
+            if let Some(SketchAct::Open(row)) = act {
+                self.open = Some(row);
+            }
+            act
+        }
+
+        fn at(&self, world: [f64; 2]) -> egui::Pos2 {
+            Fit::new(&self.sk, self.rect).to_screen(world)
+        }
+
+        fn button(at: egui::Pos2, down: bool) -> egui::Event {
+            egui::Event::PointerButton {
                 pos: at,
                 button: egui::PointerButton::Primary,
                 pressed: down,
                 modifiers: Default::default(),
-            };
-            frame(vec![egui::Event::PointerMoved(at)]);
-            frame(vec![press(true)]);
-            frame(vec![press(false)])
+            }
+        }
+
+        fn press(&mut self, world: [f64; 2]) -> Option<SketchAct> {
+            let at = self.at(world);
+            let none = Default::default();
+            self.frame(vec![egui::Event::PointerMoved(at)], none);
+            self.frame(vec![Self::button(at, true)], none);
+            self.frame(vec![Self::button(at, false)], none)
+        }
+
+        /// A drag from one world point to another; every act on the way.
+        fn drag(
+            &mut self,
+            from: [f64; 2],
+            to: [f64; 2],
+            modifiers: egui::Modifiers,
+        ) -> Vec<SketchAct> {
+            let (a, b) = (self.at(from), self.at(to));
+            let mut acts = Vec::new();
+            let mut step = |h: &mut Self, e: Vec<egui::Event>| acts.extend(h.frame(e, modifiers));
+            step(self, vec![egui::Event::PointerMoved(a)]);
+            step(self, vec![Self::button(a, true)]);
+            for k in 1..=10 {
+                let p = a + (b - a) * (k as f32 / 10.0);
+                step(self, vec![egui::Event::PointerMoved(p)]);
+            }
+            step(self, vec![Self::button(b, false)]);
+            step(self, vec![]);
+            acts
+        }
+    }
+
+    #[test]
+    fn pressing_a_body_in_the_sketch_gives_its_row() {
+        // ADR 0116 point 3: one selection with the table and the tree.
+        let mut h = Harness::new();
+        let pole = h.sk.bodies[1].centre;
+        assert_eq!(h.press(pole), Some(SketchAct::Open(1)));
+        assert_eq!(h.press([0.15, -0.05]), Some(SketchAct::Open(0)));
+        assert_eq!(h.press([0.6, 0.9]), None);
+    }
+
+    #[test]
+    fn dragging_a_handle_of_the_selected_body_drops_it_where_let_go() {
+        // ADR 0116 point 4: the pole selected, its end dragged up.
+        let mut h = Harness::new();
+        h.open = Some(1);
+        let end =
+            h.sk.handles
+                .iter()
+                .find(|x| x.handle == Handle::End { row: 1 })
+                .unwrap()
+                .at;
+        let to = [end[0], end[1] + 0.2];
+        let acts = h.drag(end, to, Default::default());
+        let Some(SketchAct::Drop(Handle::End { row: 1 }, at)) = acts.last().copied() else {
+            panic!("{acts:?}");
         };
-        assert_eq!(press_at(sk.bodies[1].centre), Some(1));
-        assert_eq!(press_at([0.15, -0.05]), Some(0));
-        assert_eq!(press_at([0.6, 0.9]), None);
+        assert!(
+            (at[0] - to[0]).abs() < 0.01 && (at[1] - to[1]).abs() < 0.01,
+            "{at:?}"
+        );
+        assert!(h.drag.is_none());
+        // With Ctrl, onto the grid.
+        let acts = h.drag(end, [0.031, 1.212], egui::Modifiers::CTRL);
+        let Some(SketchAct::Drop(_, at)) = acts.last().copied() else {
+            panic!("{acts:?}");
+        };
+        let step = Fit::new(&h.sk, h.rect).grid_step();
+        for v in at {
+            assert!(
+                ((v / step).round() * step - v).abs() < 1e-9,
+                "{at:?} on {step}"
+            );
+        }
+    }
+
+    #[test]
+    fn dragging_a_body_selects_it_and_moves_its_start() {
+        let mut h = Harness::new();
+        let acts = h.drag([0.15, -0.05], [0.45, -0.05], Default::default());
+        assert_eq!(acts.first(), Some(&SketchAct::Open(0)));
+        let Some(SketchAct::Drop(Handle::Body { row: 0, from }, to)) = acts.last().copied() else {
+            panic!("{acts:?}");
+        };
+        assert!((to[0] - from[0] - 0.3).abs() < 0.01, "{from:?} {to:?}");
+        assert_eq!(h.open, Some(0));
     }
 }
