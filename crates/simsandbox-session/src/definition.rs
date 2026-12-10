@@ -193,6 +193,11 @@ pub fn sketch(
     rows: &[serde_json::Map<String, Value>],
     value: impl Fn(&str) -> Option<f64>,
 ) -> Result<simsandbox_mech::sketch::Sketch, String> {
+    if rows.is_empty() {
+        // Nothing drawn yet: the ground to draw the first body on.
+        let g = value("g").unwrap_or(9.81);
+        return Ok(simsandbox_mech::sketch::Sketch::empty(g));
+    }
     let lines: Vec<String> = rows
         .iter()
         .map(|r| Value::Object(r.clone()).to_string())

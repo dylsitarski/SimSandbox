@@ -8,6 +8,7 @@
 
 use super::*;
 use serde_json::Value;
+use simsandbox_session::sketch_paint::drawing::{self, Draw, Join};
 use simsandbox_session::sketch_paint::{Fit, Handle, Sketch};
 use std::collections::HashMap;
 
@@ -196,11 +197,17 @@ impl SimApp {
                             .collect()
                     })
                     .unwrap_or_default();
-                let preview = |h: Handle, to: [f64; 2]| {
+                let preview = |p: Pending| {
                     let mut r = rows.clone();
-                    let dragged = sk.drag(&mut r, h, to).ok()?;
+                    let written = match p {
+                        Pending::Drag(h, to) => sk.drag(&mut r, h, to).ok()?.params,
+                        Pending::Draw(d) => {
+                            sk.draw(&mut r, &d).ok()?;
+                            Vec::new()
+                        }
+                    };
                     simsandbox_session::definition::sketch(block, &r, |n| {
-                        if dragged.params.iter().any(|p| p == n) {
+                        if written.iter().any(|p| p == n) {
                             None
                         } else {
                             values.get(n).copied()
@@ -213,11 +220,50 @@ impl SimApp {
                     .take()
                     .filter(|(b, _)| b == block)
                     .map(|(_, d)| d);
-                let act = sketch(ui, &sk, open, &mut drag, preview);
+                if self.sketcher.block != block {
+                    self.sketcher = Sketcher {
+                        block: block.to_string(),
+                        ..Default::default()
+                    };
+                }
+                let removing = sketch_tools(ui, &mut self.sketcher, &sk, &rows, open);
+                let act = sketch(ui, &sk, open, &mut drag, &mut self.sketcher, preview);
                 self.sketch_drag = drag.map(|d| (block.to_string(), d));
+                let act = match removing.or(act) {
+                    Some(SketchAct::Delete(row)) => remove_or_ask(&mut self.sketcher, &rows, row),
+                    a => a,
+                };
                 match act {
                     Some(SketchAct::Open(row)) => {
                         self.mech_open = Some((block.to_string(), row));
+                    }
+                    Some(SketchAct::Drew(draw)) => {
+                        // The new body selected, at the row it goes to.
+                        let mut r = rows.clone();
+                        let row = sk.draw(&mut r, &draw).ok().map(|d| d.row);
+                        self.sketcher.track = None;
+                        self.edit_at(
+                            Scope::Model,
+                            Edit::SketchDraw {
+                                block: block.to_string(),
+                                draw,
+                            },
+                        );
+                        self.mech_open = row.map(|k| (block.to_string(), k));
+                    }
+                    Some(SketchAct::Remove(row, children)) => {
+                        self.sketcher.removing = None;
+                        if let Some(body) = sk.bodies.get(row).map(|b| b.name.clone()) {
+                            self.edit_at(
+                                Scope::Model,
+                                Edit::RemoveBody {
+                                    block: block.to_string(),
+                                    body,
+                                    children,
+                                },
+                            );
+                            self.mech_open = None;
+                        }
                     }
                     Some(SketchAct::Drop(handle, to)) => {
                         self.edit_at(
@@ -229,7 +275,7 @@ impl SimApp {
                             },
                         );
                     }
-                    None => {}
+                    Some(SketchAct::Delete(_)) | None => {}
                 }
             }
             Err(_) => {
@@ -362,6 +408,146 @@ impl SimApp {
 /// The height of a mechanism's sketch, in points.
 const SKETCH_HEIGHT: f32 = 300.0;
 
+/// A tool of the sketcher (ADR 0116 point 5).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub(super) enum Tool {
+    /// Press to select, drag handles and bodies.
+    #[default]
+    Select,
+    /// Draw a body of this shape.
+    Shape(drawing::Tool),
+    /// Draw a track, then a body on it.
+    Track,
+}
+
+/// The tools, their names and what they do.
+const TOOLS: [(Tool, &str, &str); 5] = [
+    (Tool::Select, "Select", "Press a body to select it; drag its handles, or the body to move its start"),
+    (
+        Tool::Shape(drawing::Tool::Rod),
+        "Rod",
+        "Drag from a body or the ground to its far end: it turns where the drag starts (Shift slides, Alt welds)",
+    ),
+    (
+        Tool::Shape(drawing::Tool::Box),
+        "Box",
+        "Drag from its centre, on a body or the ground, to a corner: it turns there (Shift slides, Alt welds)",
+    ),
+    (
+        Tool::Shape(drawing::Tool::Disc),
+        "Disc",
+        "Drag from its centre, on a body or the ground, to its rim: it turns there (Shift slides, Alt welds)",
+    ),
+    (
+        Tool::Track,
+        "Track",
+        "Draw a track on a body or the ground, then a body on it: it slides along the track, stopping at its ends",
+    ),
+];
+
+/// The sketcher's state between frames, for one block.
+#[derive(Clone, Debug, Default)]
+pub(super) struct Sketcher {
+    pub block: String,
+    pub tool: Tool,
+    /// The shape last drawn, the tool a drawn track hands on to.
+    pub last: Option<drawing::Tool>,
+    /// A track drawn, waiting for the body drawn on it.
+    pub track: Option<[[f64; 2]; 2]>,
+    /// A drawing under way: from, to (world).
+    pub drawing: Option<([f64; 2], [f64; 2])>,
+    /// A body with children asked to be removed: its row.
+    pub removing: Option<usize>,
+}
+
+/// What a sketch shows while a gesture goes on.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Pending {
+    Drag(Handle, [f64; 2]),
+    Draw(Draw),
+}
+
+/// The tools above a mechanism's sketch, a line saying what to do, and
+/// removing the selected body (asking first when bodies hang from it).
+fn sketch_tools(
+    ui: &mut egui::Ui,
+    st: &mut Sketcher,
+    sk: &Sketch,
+    rows: &[serde_json::Map<String, Value>],
+    open: Option<usize>,
+) -> Option<SketchAct> {
+    let mut act = None;
+    ui.horizontal(|ui| {
+        for (tool, name, tip) in TOOLS {
+            if ui
+                .selectable_label(st.tool == tool, name)
+                .on_hover_text(tip)
+                .clicked()
+            {
+                st.tool = tool;
+                st.track = None;
+            }
+        }
+        if let Some(row) = open.filter(|r| *r < sk.bodies.len()) {
+            ui.separator();
+            if ui
+                .button("Remove")
+                .on_hover_text(format!("Remove {} (Delete)", sk.bodies[row].name))
+                .clicked()
+            {
+                act = remove_or_ask(st, rows, row);
+            }
+        }
+    });
+    let hint = match (st.tool, st.track) {
+        (_, Some(_)) => "Now draw a body on the track (Esc to drop it)",
+        (Tool::Track, None) => "Drag along where the track goes, on a body or the ground",
+        (Tool::Shape(_), None) => {
+            "Drag from a body or the ground; Shift: it slides, Alt: welded; Ctrl snaps"
+        }
+        (Tool::Select, None) if sk.bodies.is_empty() => {
+            "No bodies yet: pick Rod, Box, Disc or Track and draw one"
+        }
+        (Tool::Select, None) => "",
+    };
+    if !hint.is_empty() {
+        ui.weak(hint);
+    }
+    if let Some(row) = st.removing.filter(|r| *r < sk.bodies.len()) {
+        ui.horizontal(|ui| {
+            ui.label(format!("Bodies hang from {}:", sk.bodies[row].name));
+            if ui.button("Remove them too").clicked() {
+                act = Some(SketchAct::Remove(row, true));
+            }
+            if ui
+                .button("Keep them")
+                .on_hover_text("They hang from its parent instead")
+                .clicked()
+            {
+                act = Some(SketchAct::Remove(row, false));
+            }
+            if ui.button("Cancel").clicked() {
+                st.removing = None;
+            }
+        });
+    }
+    act
+}
+
+/// Remove the body in `row`, or ask first when bodies hang from it.
+fn remove_or_ask(
+    st: &mut Sketcher,
+    rows: &[serde_json::Map<String, Value>],
+    row: usize,
+) -> Option<SketchAct> {
+    if drawing::has_children(rows, row) {
+        st.removing = Some(row);
+        None
+    } else {
+        Some(SketchAct::Remove(row, false))
+    }
+}
+
 /// A handle of a mechanism's sketch being dragged, and where to.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct SketchDrag {
@@ -376,6 +562,12 @@ enum SketchAct {
     Open(usize),
     /// Let go of a handle dragged to a point in the world.
     Drop(Handle, [f64; 2]),
+    /// Drew a body (ADR 0116 point 5).
+    Drew(Draw),
+    /// Remove the body in a row, with its children or not.
+    Remove(usize, bool),
+    /// Delete pressed on the selected body: remove it, or ask.
+    Delete(usize),
 }
 
 /// How near a handle a press must be, in points.
@@ -390,15 +582,83 @@ fn sketch(
     sk: &Sketch,
     open: Option<usize>,
     drag: &mut Option<SketchDrag>,
-    preview: impl Fn(Handle, [f64; 2]) -> Option<Sketch>,
+    st: &mut Sketcher,
+    preview: impl Fn(Pending) -> Option<Sketch>,
 ) -> Option<SketchAct> {
     let size = egui::vec2(ui.available_width(), SKETCH_HEIGHT);
     let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click_and_drag());
     let fit = Fit::new(sk, rect);
     let tolerance = GRAB / fit.scale as f64;
     let world = |p: egui::Pos2| fit.to_world(p);
+    let mods = ui.input(|i| i.modifiers);
+    let snap = |q: [f64; 2]| {
+        if mods.command || mods.ctrl {
+            sk.snap(
+                q,
+                Handle::Pin { row: usize::MAX },
+                fit.grid_step(),
+                tolerance,
+            )
+        } else {
+            q
+        }
+    };
     let mut act = None;
-    if response.drag_started() {
+    if response.hovered() {
+        if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+            st.track = None;
+            st.drawing = None;
+            st.tool = Tool::Select;
+        }
+        if let Some(row) = open.filter(|_| ui.input(|i| i.key_pressed(egui::Key::Delete))) {
+            act = Some(SketchAct::Delete(row));
+        }
+    }
+    // Drawing (ADR 0116 point 5): a drag with a shape or the track tool.
+    if st.tool != Tool::Select {
+        if response.drag_started() {
+            let press = ui
+                .input(|i| i.pointer.press_origin())
+                .or(response.interact_pointer_pos())
+                .map(|p| snap(world(p)));
+            st.drawing = press.map(|q| (q, q));
+        }
+        if let (Some((_, to)), Some(p)) = (st.drawing.as_mut(), response.interact_pointer_pos()) {
+            *to = snap(world(p));
+        }
+    }
+    let join = match st.track {
+        Some(t) => Join::Slide { track: Some(t) },
+        None if mods.shift => Join::Slide { track: None },
+        None if mods.alt => Join::Weld,
+        None => Join::Pin,
+    };
+    let drawn = match (st.tool, st.drawing) {
+        (Tool::Shape(tool), Some((from, to))) => Some(Draw {
+            tool,
+            from,
+            to,
+            join,
+            tolerance,
+        }),
+        _ => None,
+    };
+    if st.tool != Tool::Select && response.drag_stopped() {
+        if let Some((from, to)) = st.drawing.take() {
+            match (st.tool, drawn) {
+                (Tool::Track, _) if from != to => {
+                    st.track = Some([from, to]);
+                    st.tool = Tool::Shape(st.last.unwrap_or(drawing::Tool::Box));
+                }
+                (Tool::Shape(tool), Some(d)) => {
+                    st.last = Some(tool);
+                    act = Some(SketchAct::Drew(d));
+                }
+                _ => {}
+            }
+        }
+    }
+    if st.tool == Tool::Select && response.drag_started() {
         // Where the press began: a drag starts once the pointer has moved.
         let press = ui
             .input(|i| i.pointer.press_origin())
@@ -429,7 +689,7 @@ fn sketch(
     // What a hover would grab.
     let hovered = response
         .hover_pos()
-        .filter(|_| drag.is_none())
+        .filter(|_| drag.is_none() && st.tool == Tool::Select)
         .and_then(|p| sk.grab(world(p), tolerance, open));
     match (drag.as_ref(), hovered) {
         (Some(_), _) => {
@@ -452,12 +712,36 @@ fn sketch(
         }
         (None, None) => {}
     }
-    let shown = drag.and_then(|d| preview(d.handle, d.to));
+    let shown = match (drag.as_ref(), drawn.filter(|_| st.drawing.is_some())) {
+        (Some(d), _) => preview(Pending::Drag(d.handle, d.to)),
+        (None, Some(d)) => preview(Pending::Draw(d)),
+        _ => None,
+    };
     let shown = shown.as_ref().unwrap_or(sk);
     let selected = drag.map(|d| d.handle.row()).or(open);
     let painter = ui.painter_at(rect);
     simsandbox_session::sketch_paint::paint(&painter, ui.visuals(), rect, shown, &fit, selected);
-    if let Some(row) = selected {
+    // A track waiting for its body, a track or a refused body being
+    // drawn: a line where it goes.
+    let accent = ui.visuals().selection.stroke.color;
+    let line = |[a, b]: [[f64; 2]; 2]| {
+        painter.add(egui::Shape::dashed_line(
+            &[fit.to_screen(a), fit.to_screen(b)],
+            egui::Stroke::new(2.0, accent),
+            6.0,
+            4.0,
+        ));
+    };
+    if let Some(t) = st.track {
+        line(t);
+    }
+    if let Some((from, to)) = st.drawing {
+        let refused = drawn.is_some_and(|d| preview(Pending::Draw(d)).is_none());
+        if st.tool == Tool::Track || refused {
+            line([from, to]);
+        }
+    }
+    if let Some(row) = selected.filter(|_| st.drawing.is_none()) {
         let hot = drag.map(|d| d.handle).or(hovered);
         simsandbox_session::sketch_paint::paint_handles(
             &painter,
@@ -468,7 +752,7 @@ fn sketch(
             hot,
         );
     }
-    if response.clicked() {
+    if response.clicked() && st.tool == Tool::Select {
         let row = response
             .interact_pointer_pos()
             .and_then(|p| sk.body_at(world(p), tolerance));
@@ -650,6 +934,7 @@ mod tests {
         rect: egui::Rect,
         open: Option<usize>,
         drag: Option<SketchDrag>,
+        st: Sketcher,
     }
 
     impl Harness {
@@ -669,6 +954,7 @@ mod tests {
                 rect: egui::Rect::NOTHING,
                 open: None,
                 drag: None,
+                st: Sketcher::default(),
             };
             h.frame(vec![], Default::default());
             h
@@ -689,13 +975,19 @@ mod tests {
                 ..Default::default()
             };
             let mut act = None;
-            let (sk, open, drag, rect) = (&self.sk, self.open, &mut self.drag, &mut self.rect);
+            let (sk, open, drag, rect, st) = (
+                &self.sk,
+                self.open,
+                &mut self.drag,
+                &mut self.rect,
+                &mut self.st,
+            );
             let mut out = self.ctx.run_ui(input, |ui| {
                 *rect = egui::Rect::from_min_size(
                     ui.next_widget_position(),
                     egui::vec2(ui.available_width(), SKETCH_HEIGHT),
                 );
-                act = sketch(ui, sk, open, drag, |_, _| None);
+                act = sketch(ui, sk, open, drag, st, |_| None);
             });
             out.textures_delta.clear();
             if let Some(SketchAct::Open(row)) = act {
@@ -745,6 +1037,112 @@ mod tests {
             step(self, vec![]);
             acts
         }
+    }
+
+    #[test]
+    fn drawing_a_rod_from_the_cart_draws_it_turning_there() {
+        // ADR 0116 point 5: the rod tool, a drag from the cart's corner.
+        let mut h = Harness::new();
+        h.st.tool = Tool::Shape(drawing::Tool::Rod);
+        let acts = h.drag([0.15, 0.05], [0.5, -0.3], Default::default());
+        let Some(SketchAct::Drew(d)) = acts.last().copied() else {
+            panic!("{acts:?}");
+        };
+        assert_eq!((d.tool, d.join), (drawing::Tool::Rod, Join::Pin));
+        for (a, b) in [(d.from, [0.15, 0.05]), (d.to, [0.5, -0.3])] {
+            assert!(
+                (a[0] - b[0]).abs() < 0.01 && (a[1] - b[1]).abs() < 0.01,
+                "{a:?}"
+            );
+        }
+        // No row was opened on the way.
+        assert!(!acts.iter().any(|a| matches!(a, SketchAct::Open(_))));
+        // Shift slides, Alt welds.
+        let acts = h.drag([0.15, 0.05], [0.5, -0.3], egui::Modifiers::SHIFT);
+        assert!(matches!(
+            acts.last(),
+            Some(SketchAct::Drew(Draw {
+                join: Join::Slide { track: None },
+                ..
+            }))
+        ));
+        let acts = h.drag([0.15, 0.05], [0.5, -0.3], egui::Modifiers::ALT);
+        assert!(matches!(
+            acts.last(),
+            Some(SketchAct::Drew(Draw {
+                join: Join::Weld,
+                ..
+            }))
+        ));
+    }
+
+    #[test]
+    fn a_track_then_a_body_draws_a_slider_on_the_track() {
+        let mut h = Harness::new();
+        h.st.tool = Tool::Track;
+        let acts = h.drag([-1.0, 0.8], [1.0, 0.8], Default::default());
+        assert!(acts.is_empty(), "{acts:?}");
+        // The track waits; the tool turns to a shape (a box, none drawn
+        // yet).
+        let [a, b] = h.st.track.unwrap();
+        assert!((a[0] + 1.0).abs() < 0.01 && (b[1] - 0.8).abs() < 0.01);
+        assert_eq!(h.st.tool, Tool::Shape(drawing::Tool::Box));
+        let acts = h.drag([0.3, 0.8], [0.4, 0.85], Default::default());
+        let Some(SketchAct::Drew(d)) = acts.last().copied() else {
+            panic!("{acts:?}");
+        };
+        assert_eq!(
+            d.join,
+            Join::Slide {
+                track: Some([a, b])
+            }
+        );
+        // Escape over the sketch drops a waiting track and the tool.
+        h.st.track = Some([a, b]);
+        let at = h.at([0.0, 0.0]);
+        h.frame(vec![egui::Event::PointerMoved(at)], Default::default());
+        h.frame(
+            vec![egui::Event::Key {
+                key: egui::Key::Escape,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Default::default(),
+            }],
+            Default::default(),
+        );
+        assert_eq!((h.st.track, h.st.tool), (None, Tool::Select));
+    }
+
+    #[test]
+    fn delete_on_the_sketch_removes_the_selected_body_or_asks() {
+        let mut h = Harness::new();
+        h.open = Some(0);
+        let at = h.at([0.0, -0.05]);
+        h.frame(vec![egui::Event::PointerMoved(at)], Default::default());
+        let act = h.frame(
+            vec![egui::Event::Key {
+                key: egui::Key::Delete,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Default::default(),
+            }],
+            Default::default(),
+        );
+        assert_eq!(act, Some(SketchAct::Delete(0)));
+        // The cart has the pole hanging from it: asked; the pole is not.
+        let rows: Vec<serde_json::Map<String, Value>> = serde_json::from_value(serde_json::json!([
+            {"name": "cart", "parent": "ground"}, {"name": "pole", "parent": "cart"}
+        ]))
+        .unwrap();
+        let mut st = Sketcher::default();
+        assert_eq!(remove_or_ask(&mut st, &rows, 0), None);
+        assert_eq!(st.removing, Some(0));
+        assert_eq!(
+            remove_or_ask(&mut st, &rows, 1),
+            Some(SketchAct::Remove(1, false))
+        );
     }
 
     #[test]

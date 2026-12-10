@@ -168,6 +168,18 @@ pub struct Stop {
 }
 
 impl Sketch {
+    /// A mechanism with no bodies yet, to draw the first in: the ground
+    /// and gravity, about a metre around the origin.
+    pub fn empty(gravity: f64) -> Self {
+        Sketch {
+            bodies: Vec::new(),
+            joints: Vec::new(),
+            gravity,
+            bounds: [-1.0, -1.0, 1.0, 1.0],
+            handles: Vec::new(),
+        }
+    }
+
     /// The mechanism `name` of `rows` at its start, its parameters at
     /// their defaults except those `value` gives.
     pub fn new(
@@ -488,6 +500,11 @@ impl Sketch {
         let (body, joint) = (b.name.clone(), j.name.clone());
         let (params, note) = match handle {
             Handle::Pin { .. } => {
+                // Dropped on another body: hung from it there.
+                if let Some(d) = self.reattach(rows, row, to) {
+                    return Ok(d);
+                }
+                let r = &mut rows[row];
                 let at = local(j.parent_origin, j.parent_angle, to);
                 r.insert("at".into(), pair(at));
                 (
@@ -642,14 +659,14 @@ impl Bounds {
 }
 
 /// The world point `q` in the frame at `origin` turned by `angle`.
-fn local(origin: [f64; 2], angle: f64, q: [f64; 2]) -> [f64; 2] {
+pub(crate) fn local(origin: [f64; 2], angle: f64, q: [f64; 2]) -> [f64; 2] {
     let (s, c) = angle.sin_cos();
     let d = [q[0] - origin[0], q[1] - origin[1]];
     [c * d[0] + s * d[1], -s * d[0] + c * d[1]]
 }
 
 /// An angle in (−π, π].
-fn wrap(a: f64) -> f64 {
+pub(crate) fn wrap(a: f64) -> f64 {
     let t = std::f64::consts::TAU;
     let w = a - t * (a / t).round();
     if w <= -std::f64::consts::PI {
@@ -659,7 +676,7 @@ fn wrap(a: f64) -> f64 {
     }
 }
 
-fn dist(a: [f64; 2], b: [f64; 2]) -> f64 {
+pub(crate) fn dist(a: [f64; 2], b: [f64; 2]) -> f64 {
     (a[0] - b[0]).hypot(a[1] - b[1])
 }
 

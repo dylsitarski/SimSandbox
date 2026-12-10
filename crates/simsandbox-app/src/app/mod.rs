@@ -161,6 +161,10 @@ pub struct SimApp {
     /// A handle of a mechanism's sketch being dragged: its block, the
     /// handle and where to (ADR 0116 point 4).
     sketch_drag: Option<(String, definitions::SketchDrag)>,
+    /// The sketcher's tool, a track waiting for its body, a drawing under
+    /// way and a removal waiting to be confirmed, for the block named in
+    /// it (ADR 0116 point 5).
+    sketcher: definitions::Sketcher,
     /// The model's card (ADR 0107), the file it was built from and the
     /// level it shows.
     overview: Option<(simsandbox_file::ModelFile, String, serde_json::Value)>,
@@ -287,6 +291,7 @@ impl SimApp {
             param_edits: HashMap::new(),
             mech_open: None,
             sketch_drag: None,
+            sketcher: Default::default(),
             overview: None,
             overview_part: String::new(),
             top_card: None,
@@ -326,6 +331,10 @@ impl SimApp {
         // A --view flag overrides the view saved in the file.
         if view == Some("diagram") {
             app.dock.focus(|p| *p == Pane::Diagram);
+        } else if view == Some("definitions") {
+            // The selected block's definition (with --select): a
+            // mechanism's sketcher (ADR 0116).
+            app.dock.focus(|p| *p == Pane::Definitions);
         } else if view == Some("overview") {
             app.dock.focus(|p| *p == Pane::Overview);
         } else if view == Some("stage") {

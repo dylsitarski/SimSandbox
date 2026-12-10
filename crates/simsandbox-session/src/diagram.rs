@@ -1740,6 +1740,20 @@ pub enum Edit {
         handle: simsandbox_mech::sketch::Handle,
         to: [f64; 2],
     },
+    /// A body drawn in a mechanism's sketch (ADR 0116 point 5): a new row
+    /// joined where the drag started, as one [`Edit::SetMechanism`]. The
+    /// sketch is made from the file, as for [`Edit::SketchDrag`].
+    SketchDraw {
+        block: String,
+        draw: simsandbox_mech::drawing::Draw,
+    },
+    /// A mechanism's body removed (ADR 0116 point 5): with the bodies
+    /// hanging from it (`children`), or with them hung from its parent.
+    RemoveBody {
+        block: String,
+        body: String,
+        children: bool,
+    },
     /// A person reviewed what an agent made (ADR 0107): the block's mark
     /// and those of the wires into it are cleared; an empty `block` is
     /// the model's own mark.
@@ -1774,6 +1788,8 @@ impl Edit {
             | Edit::SetMechanism { block, .. }
             | Edit::MassFromShape { block, .. }
             | Edit::SketchDrag { block, .. }
+            | Edit::SketchDraw { block, .. }
+            | Edit::RemoveBody { block, .. }
             | Edit::SetSetting { block, .. }
             | Edit::SetActivate { block, .. }
             | Edit::SetRestart { block, .. } => Some(block),
@@ -2327,6 +2343,54 @@ fn edit_level(
             };
             edit_level(l, file, registry, &set)?;
             Ok(format!("{block}: {}", dragged.note))
+        }
+        Edit::SketchDraw { block, draw } => {
+            let entry = l
+                .blocks
+                .iter()
+                .find(|b| b.name == *block)
+                .filter(|b| b.type_name.starts_with("mech."))
+                .ok_or_else(|| format!("no mechanism '{block}'"))?;
+            let numbers = entry.params.clone();
+            let sketch = crate::definition::sketch(block, &entry.bodies, |name| {
+                numbers.get(name).and_then(|v| v.number())
+            })?;
+            let mut bodies = entry.bodies.clone();
+            let drawn = sketch.draw(&mut bodies, draw)?;
+            let set = Edit::SetMechanism {
+                block: block.clone(),
+                bodies,
+                settings: entry.settings.clone(),
+                renames: Vec::new(),
+            };
+            edit_level(l, file, registry, &set)?;
+            Ok(format!("{block}: {}", drawn.note))
+        }
+        Edit::RemoveBody {
+            block,
+            body,
+            children,
+        } => {
+            let entry = l
+                .blocks
+                .iter()
+                .find(|b| b.name == *block)
+                .filter(|b| b.type_name.starts_with("mech."))
+                .ok_or_else(|| format!("no mechanism '{block}'"))?;
+            let mut bodies = entry.bodies.clone();
+            let row = bodies
+                .iter()
+                .position(|r| r.get("name").and_then(Value::as_str) == Some(body.as_str()))
+                .ok_or_else(|| format!("{block} has no body '{body}'"))?;
+            let note = simsandbox_mech::drawing::remove(&mut bodies, row, *children)?;
+            let set = Edit::SetMechanism {
+                block: block.clone(),
+                bodies,
+                settings: entry.settings.clone(),
+                renames: Vec::new(),
+            };
+            edit_level(l, file, registry, &set)?;
+            Ok(format!("{block}: {note}"))
         }
         Edit::SetSetting { block, key, text } => {
             let b = l
@@ -4709,6 +4773,92 @@ mod tests {
         };
         assert!(no("cartpole", "wheel").contains("no body 'wheel'"));
         assert!(no("control", "pole").contains("no mechanism 'control'"));
+    }
+
+    #[test]
+    fn a_body_drawn_or_removed_in_the_sketch_is_one_edit() {
+        // ADR 0116 point 5: a disc pinned on the cart's corner; the model
+        // still checks, and the new body's ports and parameters exist.
+        use simsandbox_mech::drawing::{Draw, Join, Tool};
+        let r = registry();
+        let mut f = file("Cart-pole");
+        let note = apply(
+            &mut f,
+            &r,
+            &Edit::SketchDraw {
+                block: "cartpole".into(),
+                draw: Draw {
+                    tool: Tool::Disc,
+                    from: [0.2, -0.1],
+                    to: [0.25, -0.1],
+                    join: Join::Pin,
+                    tolerance: 0.01,
+                },
+            },
+        )
+        .unwrap();
+        assert!(
+            note.contains("drew disc1 on cart, turning on pin1"),
+            "{note}"
+        );
+        let rows = |f: &ModelFile| {
+            f.blocks
+                .iter()
+                .find(|b| b.name == "cartpole")
+                .unwrap()
+                .bodies
+                .clone()
+        };
+        let names = |f: &ModelFile| -> Vec<String> {
+            rows(f)
+                .iter()
+                .map(|b| b["name"].as_str().unwrap().to_string())
+                .collect()
+        };
+        assert_eq!(names(&f), ["cart", "pole", "disc1"]);
+        let s = crate::Session::load("t", &f.to_json(), &r).unwrap();
+        assert!(s.params().iter().any(|p| p.key == "cartpole.disc1_radius"));
+        // Removed again; then the pole with what hangs from it (nothing).
+        let note = apply(
+            &mut f,
+            &r,
+            &Edit::RemoveBody {
+                block: "cartpole".into(),
+                body: "disc1".into(),
+                children: true,
+            },
+        )
+        .unwrap();
+        assert!(note.contains("removed disc1"), "{note}");
+        assert_eq!(names(&f), ["cart", "pole"]);
+        // Refused: a body that is not there, a drawing that is no body.
+        let e = apply(
+            &mut f.clone(),
+            &r,
+            &Edit::RemoveBody {
+                block: "cartpole".into(),
+                body: "nope".into(),
+                children: false,
+            },
+        )
+        .unwrap_err();
+        assert!(e.contains("no body 'nope'"), "{e}");
+        let e = apply(
+            &mut f,
+            &r,
+            &Edit::SketchDraw {
+                block: "cartpole".into(),
+                draw: Draw {
+                    tool: Tool::Rod,
+                    from: [1.0, 1.0],
+                    to: [1.0, 1.0],
+                    join: Join::Pin,
+                    tolerance: 0.01,
+                },
+            },
+        )
+        .unwrap_err();
+        assert!(e.contains("far end"), "{e}");
     }
 
     #[test]

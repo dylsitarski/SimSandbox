@@ -6,6 +6,7 @@
 //! calls [`show`].
 
 use egui::{Align2, Color32, FontId, Painter, Pos2, Rect, Sense, Shape, Stroke, Vec2, Visuals};
+pub use simsandbox_mech::drawing;
 pub use simsandbox_mech::sketch::Sketch;
 pub use simsandbox_mech::sketch::{Handle, HandleAt};
 

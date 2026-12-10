@@ -101,7 +101,26 @@ Selecting a body (pressing it in the sketch, the tree, the table or a scene) sho
 | `lower`, `upper` | a square at the end of a stop's bar or ray | that side of `limits`; a stop stays beyond the start and its other stop |
 | (the body) | the body itself | the joint's `start` coordinate: turned about its pin or slid along its track (a welded body does not move), kept within its stops; the rate is kept |
 
-Dragging any body selects it and moves its start. Hold Ctrl (⌘ on a Mac) to snap onto another body's handle, centre of mass or joint within a few points, else onto the grid. The drag is drawn as it goes; letting go writes it. Lengths are written to 0.1 mm and angles to 0.1 mrad. Values set beside the rows for that column (`pole_end_x` in the block's `params`) go, so the row's is used. Damping, stiffness, rest and the masses have no handle: they are typed in the table. Headless, the same edit is `Edit::SketchDrag` in the session; an agent writes the rows instead. `simsandbox render FILE --out IMAGE.png --definition BLOCK` draws it with the names, whatever views the file writes. A block that is not a mechanism draws its own pictures at t = 0, if it offers any.
+Dragging any body selects it and moves its start. Hold Ctrl (⌘ on a Mac) to snap onto another body's handle, centre of mass or joint within a few points, else onto the grid. The drag is drawn as it goes; letting go writes it. Lengths are written to 0.1 mm and angles to 0.1 mrad. Values set beside the rows for that column (`pole_end_x` in the block's `params`) go, so the row's is used. A pin dropped on another body reattaches it (below). Damping, stiffness, rest and the masses have no handle: they are typed in the table. Headless, the same edit is `Edit::SketchDrag` in the session; an agent writes the rows instead. `simsandbox render FILE --out IMAGE.png --definition BLOCK` draws it with the names, whatever views the file writes. A block that is not a mechanism draws its own pictures at t = 0, if it offers any.
+
+### Building by drawing
+
+The tools above the sketch build the mechanism by drawing it ([ADR 0116](../decisions/0116-mechanism-sketcher.md) point 5). Each drawing is one edit, undone like any other, and adds one row:
+
+| Tool | Drag | The new body |
+| --- | --- | --- |
+| **Rod** | from its joint to its far end | `shape: rod` with `end` |
+| **Box** | from its centre (its joint) to a corner | `shape: box` with `size` |
+| **Disc** | from its centre (its joint) to its rim | `shape: disc` with `radius` |
+| **Track**, then a shape | along the track, then the body on it | sliding along the track: its zero at the track's middle, `limits` at its ends, its `start` where the body was pressed |
+
+A body is joined to the body under the press (for a track, under the track's start), else to the ground. It turns there (`revolute`, named `pin1`, `pin2`, …). Hold Shift to make it slide along x (`prismatic`, `slide1`) or Alt to weld it (`fixed`, `weld1`). Its joint's `turn` keeps it as drawn on a parent that is turned at the start. Its name comes from its shape (`rod1`, `box1`, `disc1`). Its mass is 1 kg, and its centre and inertia are a uniform body's of its shape (Mass from shape). Its row goes after its parent and the bodies hanging from it, so the table stays in tree order. Rename and retype it in the table. Ctrl snaps the drag's ends to points and the grid. Esc drops a track waiting for its body and returns to Select.
+
+- **Reattach:** with Select, drop a joint's pin on another body: the body hangs from that one there, keeping its angle at the start (`parent`, `at` and `turn`). Dropped on its own body or on a body hanging from it, the pin only moves, as a body cannot hang from itself. To hang a body from the ground again, set its parent in the table.
+- **Remove** (the button, or Delete over the sketch) removes the selected body. When bodies hang from it, it asks whether to remove them too or hang them from its parent.
+- **Closed loops are refused:** a rod whose far end lands on a joint would join two bodies at once. Closed loops are not supported yet ([ADR 0103](../decisions/0103-rigid-body-engine.md) point 5).
+
+A mechanism with no bodies opens on the ground, ready for the first body. Headless, the edits are `Edit::SketchDraw` and `Edit::RemoveBody` in the session, and the geometry is `simsandbox_mech::drawing`. An agent writes the rows instead. `simsandbox-app FILE --view definitions --select BLOCK` opens on the sketcher.
 
 A model that writes no views opens with it. To draw it in a scene of your own and grab a body with an `input.pointer` block `hand`:
 

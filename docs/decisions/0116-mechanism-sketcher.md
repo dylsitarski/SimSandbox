@@ -173,3 +173,17 @@ Mechanisms are spatial, so the editor for them should be too. 2D mechanism edito
   - **Deviation:** handles show and grab only on the selected body, so a press on an unselected body selects and drags it rather than catching a handle not drawn.
   - **Not yet:** a headless drag (the CLI has no edit commands; Python can write rows); snapping a body's drag to angles.
   - **Tests:** `sketch.rs`'s handles (each shape's and joint's, the grab order, the JSON form), every drag's column and parameters, a disc's rim and a weld, snapping; the session's edit (its column, a parameter set beside it dropped, refusals); the app's drags through egui events (a handle dropped where let go, Ctrl onto the grid, a body selected and slid).
+- **Step 4 (2026-12-10): building by drawing.**
+  - **Geometry** (`simsandbox-mech/src/drawing.rs`): `Sketch::draw(rows, Draw)` adds a row for a rod (joint to far end), box (centre to corner) or disc (centre to rim), joined to the body under the press, else the ground. It is `Join::Pin`, `Weld` or `Slide`. A slide along a drawn track has its zero at the track's middle, stops at its ends (ADR 0117) and its start where pressed. Without a track it slides along x through the press. The joint's `turn` keeps the body as drawn on a parent turned at the start. Names come from the shape (`rod1`) and joint kind (`pin1`). The mass is 1 kg, with a uniform body's centre and inertia (`mass_from_shape`). The row goes after its parent's subtree.
+  - **Reattach:** a `pin` handle dropped on another body re-parents the body there, keeping its start angle, and the rows are put back in tree order. `drawing::remove(rows, row, children)` removes a body with its subtree, or hangs its children from its parent.
+  - **Session:** `Edit::SketchDraw { block, draw }` and `Edit::RemoveBody { block, body, children }`, each one `SetMechanism`. A mechanism with no rows has `Sketch::empty`, so the first body can be drawn.
+  - **App:** tools Select, Rod, Box, Disc and Track above the sketch, with a hint line. A drawing shows the mechanism it will make as it goes, or a dashed line where it is refused. The track tool leaves a track waiting (dashed) and hands on to the last shape. Shift slides, Alt welds, Ctrl snaps, and Esc drops a waiting track. **Remove** and the Delete key ask before removing a body with children. `--view definitions` opens the pane.
+  - **Deviations:**
+    - A pin dropped on its own body or a descendant only moves (no refusal), since a cart's pin under its pole's foot is common.
+    - Reattaching to the ground is done in the table: a pin dropped on empty space moves `at`, as in step 3.
+    - The loop refused is a rod's far end landing on a joint, the one drawing that would join a body twice.
+    - A drawn track becomes stops: the owner had just chosen hard stops, and a drawn track has ends.
+  - **Tests:**
+    - `simsandbox-mech/tests/drawing.rs`: the first body on the ground; a rod hanging from the cart, after its subtree; a box on a turned pole; a track and a box on it; refusals; reattach and its tree order; remove both ways.
+    - The session's draw and remove.
+    - The app's harness: rod with Shift and Alt, track then box, Esc, Delete and asking.

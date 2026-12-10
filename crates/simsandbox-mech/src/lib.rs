@@ -10,6 +10,7 @@
 //! - [`sketch`]: the mechanism at its start, as its editor draws it.
 
 pub mod block;
+pub mod drawing;
 pub mod picture;
 pub mod rows;
 pub mod sketch;

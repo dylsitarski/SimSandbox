@@ -1,4 +1,4 @@
-# 2026-12-10 — The mechanism sketcher, steps 1–3: shapes, the sketch, handles
+# 2026-12-10 — The mechanism sketcher, steps 1–4: shapes, the sketch, handles, drawing
 
 - **Who:** owner and an agent (Claude Code)
 - **Goal:** accept [ADR 0116](../decisions/0116-mechanism-sketcher.md) and build its steps 1 to 3; outline the drawn shapes.
@@ -19,12 +19,24 @@
   - the Definitions pane draws the sketch in place of the live picture, one selection with the tree and table;
   - `explain --definition` gives `sketch` and `editor`; `render --definition` draws the sketch with names.
 - **Step 3, as the ADR's Built section lists:** handles (`pin`, `track`, `end`, `corner`, `rim`, the body), `Edit::SketchDrag`, the app's drag with a preview and Ctrl snapping.
+- **Step 4, as the ADR's Built section lists** (after the joint limits, [session note](2026-12-10-joint-limits.md)):
+  - `simsandbox-mech`'s `drawing` (draw, reattach, remove);
+  - `Edit::SketchDraw` and `Edit::RemoveBody`;
+  - the app's tools, preview and Remove;
+  - `Sketch::empty`;
+  - `--view definitions`.
 
 ## Decided
 
 - The CLI stays without editing commands: point 8's "Mass from shape in `simsandbox`" is Python's `Model.mass_from_shape`.
 - A shape's mass properties are written once, not linked. The edit also drops values set beside the rows for mass, inertia and centre, so the written numbers take effect.
 - Density is per area of the plane (kg/m²), as a 2D body has no depth.
+- Drawing (step 4), decided by the agent and recorded in ADR 0116's Built section, for the owner to review:
+  - a box or disc is drawn from its centre, which is its joint;
+  - a drawn body weighs 1 kg;
+  - a drawn track becomes stops at its ends;
+  - a pin dropped on its own descendant only moves;
+  - reattaching to the ground is done in the table.
 
 ## Left open
 
@@ -39,4 +51,6 @@
 - The hatched ground marks a joint fixed to the world, not a floor: it is drawn just beside a slider's track, through the cart (owner's choice, after a try that drew it below the cart).
 - Handles show and grab only on the selected body; a press elsewhere selects and drags that body.
 - `Edit::SketchDrag` remakes the sketch from the file's numbers, the app's preview from the values now; they differ only when a value is set by a formula or a model's declared parameter.
-- Next: step 4, building by drawing.
+- A drawing's preview is the real result: the app applies the same `Sketch::draw` to a copy of the rows and draws the sketch of them, so what is shown while dragging is what the edit writes.
+- A drawn track has stops at its ends (ADR 0117); a slide drawn without a track has none.
+- Next: step 5, the interface from the sketch, Try, Repeat and Python's helpers.
