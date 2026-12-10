@@ -4603,16 +4603,13 @@ mod tests {
         assert!(wired(&f, "cartpole.rail_position", "control.x"));
         assert!(wired(&f, "grab/fx", "cartpole.arm_fx"));
         assert!(f.controls.params.contains_key("cartpole.arm_mass"));
-        // The scene's template layer binds the cart-pole's picture
-        // (ADR 0113) to the renamed joint.
+        // The scene draws the mechanism's own picture, which binds its
+        // joints by name inside the block: nothing in the view to rename.
         let scene = &f.controls.views[0].scene;
-        assert_eq!(
-            scene.layers[1].bind["x"],
-            SceneValue::Name("cartpole.rail_position".into())
-        );
+        assert_eq!(scene.layers[0].other["template"], "cartpole/bodies");
         // The pose rows keep their names: they belong to no body.
         assert_eq!(
-            scene.layers[3].bind["x"],
+            scene.layers[2].bind["x"],
             SceneValue::Name("cartpole.x".into())
         );
         crate::Session::load("t", &f.to_json(), &r).unwrap();

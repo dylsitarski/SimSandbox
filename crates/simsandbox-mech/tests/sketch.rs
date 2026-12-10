@@ -291,3 +291,108 @@ mod handles {
         assert_ne!(s.snap(q, end, 0.0, 0.02), own);
     }
 }
+
+/// A joint's stops (ADR 0117): drawn where they hold, and dragged.
+mod stops {
+    use super::*;
+    use simsandbox_mech::sketch::Handle;
+
+    const STOPPED: &str = r#"{"name": "cart", "parent": "ground", "joint": "slider", "kind": "prismatic", "mass": 1.0, "shape": "box", "size": [0.4, 0.2], "turn": 0.3, "limits": [-2.0, 1.5]}"#;
+    const HINGED: &str = r#"{"name": "pole", "parent": "cart", "joint": "hinge", "kind": "revolute", "mass": 0.1, "centre": [0, 0.5], "inertia": 0.0083, "start": [0.1, 0], "shape": "rod", "width": 0.04, "limits": [null, 0.5]}"#;
+
+    fn sketch() -> (Sketch, Vec<Map<String, Value>>) {
+        let s = Sketch::new("cp", &rows_of(&[STOPPED, HINGED]), |_| None).unwrap();
+        let maps = [STOPPED, HINGED]
+            .iter()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+        (s, maps)
+    }
+
+    #[test]
+    fn a_slider_s_track_runs_between_its_stops() {
+        let (s, _) = sketch();
+        let j = &s.joints[0];
+        let (sn, cs) = 0.3f64.sin_cos();
+        let along = |d: f64| [cs * d, sn * d];
+        assert_eq!(j.stops.len(), 2);
+        let (lo, hi) = (&j.stops[0], &j.stops[1]);
+        assert!(!lo.upper && lo.value == -2.0 && hi.upper && hi.value == 1.5);
+        // Each bar's foot on the track where the cart's origin stops.
+        assert!(close(lo.mark[0], along(-2.0)) && close(hi.mark[0], along(1.5)));
+        let [a, b] = j.track.unwrap();
+        assert!(close(a, along(-2.0)) && close(b, along(1.5)));
+        // The bar runs across the track.
+        let d = [hi.mark[1][0] - hi.mark[0][0], hi.mark[1][1] - hi.mark[0][1]];
+        assert!((d[0] * cs + d[1] * sn).abs() < 1e-12 && d[0].hypot(d[1]) > 0.0);
+        // A value for a stop's parameter moves it.
+        let s = Sketch::new("cp", &rows_of(&[STOPPED, HINGED]), |n| {
+            (n == "slider_upper").then_some(1.0)
+        })
+        .unwrap();
+        assert_eq!(s.joints[0].stops[1].value, 1.0);
+    }
+
+    #[test]
+    fn a_hinge_s_stop_is_a_ray_along_the_angle_it_holds() {
+        let (s, _) = sketch();
+        let j = &s.joints[1];
+        assert_eq!(j.stops.len(), 1);
+        let st = &j.stops[0];
+        assert!(st.upper && st.value == 0.5);
+        // The cart is turned 0.3 with its track; the pole's angle at the
+        // stop is 0.3 + 0.5 in the world.
+        let d = [st.mark[1][0] - st.mark[0][0], st.mark[1][1] - st.mark[0][1]];
+        assert!(close(st.mark[0], j.at));
+        assert!((d[1].atan2(d[0]) - 0.8).abs() < 1e-12);
+    }
+
+    #[test]
+    fn dragging_a_stop_writes_its_limit() {
+        let (s, mut rows) = sketch();
+        let kinds: Vec<Handle> = s.handles.iter().map(|h| h.handle).collect();
+        for h in [
+            Handle::Lower { row: 0 },
+            Handle::Upper { row: 0 },
+            Handle::Upper { row: 1 },
+        ] {
+            assert!(kinds.contains(&h), "{h:?}");
+        }
+        assert!(!kinds.contains(&Handle::Lower { row: 1 }));
+        // The slider's upper stop, dragged along its track (and off it).
+        let (sn, cs) = 0.3f64.sin_cos();
+        let to = [cs * 1.0 - sn * 0.2, sn * 1.0 + cs * 0.2];
+        let d = s.drag(&mut rows, Handle::Upper { row: 0 }, to).unwrap();
+        assert_eq!(d.params, ["slider_upper"]);
+        assert_eq!(rows[0]["limits"], serde_json::json!([-2.0, 1.0]));
+        // The hinge's, to 0.3 rad from the cart's axis; its lower stays
+        // unset.
+        let a = 0.3f64 + 0.3;
+        let at = s.joints[1].at;
+        let to = [at[0] + a.cos(), at[1] + a.sin()];
+        s.drag(&mut rows, Handle::Upper { row: 1 }, to).unwrap();
+        assert_eq!(rows[1]["limits"], serde_json::json!([null, 0.3]));
+        // A stop may not pass the start (0.1) or its other stop.
+        let to = [at[0] + 0.3f64.cos(), at[1] + 0.3f64.sin()];
+        assert!(s.drag(&mut rows, Handle::Upper { row: 1 }, to).is_err());
+        assert!(s
+            .drag(&mut rows, Handle::Lower { row: 0 }, [cs * 2.0, sn * 2.0])
+            .is_err());
+    }
+
+    #[test]
+    fn a_body_dragged_past_a_stop_starts_on_it() {
+        let (s, mut rows) = sketch();
+        let (sn, cs) = 0.3f64.sin_cos();
+        s.drag(
+            &mut rows,
+            Handle::Body {
+                row: 0,
+                from: [0.0, 0.0],
+            },
+            [cs * 3.0, sn * 3.0],
+        )
+        .unwrap();
+        assert_eq!(rows[0]["start"], serde_json::json!([1.5, 0.0]));
+    }
+}

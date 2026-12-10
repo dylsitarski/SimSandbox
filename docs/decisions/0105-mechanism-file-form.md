@@ -73,6 +73,7 @@ The first option of each table.
 
 
    *(Amended 2026-12-10 by [ADR 0116](0116-mechanism-sketcher.md) point 2: optional columns `shape`, `end`, `width`, `size` and `radius` say what a body looks like, drawn true to size and never simulated; their sizes are parameters of role geometry.)*
+   *(Amended 2026-12-10 by [ADR 0117](0117-joint-limits-and-located-events.md) point 1: a revolute or prismatic row may have `limits` (hard stops, either side `null`) and `restitution`; given bounds are parameters `<joint>_lower` and `<joint>_upper`.)*
 3. **Every number is a parameter.** Each numeric column of a row is a parameter of the block named `<owner>_<column>`, with `_x` and `_y` for pairs: body columns under the body's name (`pole_mass`, `pole_centre_y`, `pole_inertia`), joint columns under the joint's name (`hinge_at_x`, `hinge_damping`, `hinge_rest`); the start is `<joint>_<coordinate>0` and `<joint>_<rate>0` (`hinge_angle0`, `hinge_rate0`), as typed equations name their starting values. The row's value is the default; `params` on the block overrides it, as for any block (a used model, a study). The parameters are sliders, swept, set per use and wired as ADR 0075 allows; a geometry or mass changed during a run acts from the next evaluation, the joint coordinates staying as they are.
 
 4. **Ports**, with names from the rows (`check` refuses a name that two ports would share):

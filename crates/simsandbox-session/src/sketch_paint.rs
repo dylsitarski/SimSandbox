@@ -119,6 +119,22 @@ pub fn paint(
             );
         }
     }
+    // The stops (ADR 0117): a bar across a slider's track, a dashed ray
+    // from a hinge's pin capped by a bar.
+    for j in &sk.joints {
+        for st in &j.stops {
+            let (foot, end) = (to(st.mark[0]), to(st.mark[1]));
+            let d = end - foot;
+            let stroke = Stroke::new(3.0, ink);
+            if j.kind == "prismatic" {
+                painter.line_segment([foot - d * 0.5, end], stroke);
+            } else {
+                dashed(painter, foot, end, Stroke::new(1.5, ink));
+                let n = Vec2::new(-d.y, d.x).normalized() * 6.0;
+                painter.line_segment([end - n, end + n], stroke);
+            }
+        }
+    }
     // The bodies, in order: each a shape, or a line to a point.
     for b in &sk.bodies {
         let on = selected == Some(b.row);
@@ -276,7 +292,7 @@ fn centre_mark(painter: &Painter, c: Pos2, ink: Color32) {
 
 /// The handles of the body in `row` and its joint (ADR 0116 point 4): a
 /// ring on its pin, an arrow at its track's end, a square on each of its
-/// shape's; `hot` (under the pointer or dragged) filled.
+/// stops' and its shape's; `hot` (under the pointer or dragged) filled.
 pub fn paint_handles(
     painter: &Painter,
     visuals: &Visuals,

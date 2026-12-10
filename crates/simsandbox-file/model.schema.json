@@ -526,6 +526,24 @@
                 "maxItems": 2,
                 "description": "The coordinate and its rate at the start (rad, rad/s or m, m/s); default [0, 0]."
               },
+              "limits": {
+                "type": "array",
+                "items": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "minItems": 2,
+                "maxItems": 2,
+                "description": "Hard stops (ADR 0117): the lowest and highest coordinate (rad or m), either null for none; the start between them. The joint stops dead at one, or bounces with 'restitution'."
+              },
+              "restitution": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1,
+                "description": "The share of its speed a joint keeps, reversed, when it hits a stop (ADR 0117); default 0, stopping dead. Needs 'limits'."
+              },
               "shape": {
                 "enum": [
                   "point",

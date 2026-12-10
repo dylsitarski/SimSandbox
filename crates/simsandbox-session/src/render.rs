@@ -849,9 +849,11 @@ mod tests {
         // The cart-pole's sketch: a 0.4 × 0.2 m cart about its joint, a 1 m pole
         // from it leaning 0.1 rad (ADR 0116 point 8).
         let text = include_str!("../../../examples/cartpole.ssbx.json");
+        // Large enough that the cart, small beside its 4.8 m track between
+        // the stops, spans many pixels.
         let o = RenderOptions {
-            width: 600.0,
-            height: 600.0,
+            width: 1200.0,
+            height: 1200.0,
             ..Default::default()
         };
         let img = render_definition("cartpole", text, &registry(), "cartpole", &o).unwrap();

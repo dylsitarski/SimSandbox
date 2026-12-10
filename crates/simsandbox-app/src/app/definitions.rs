@@ -489,6 +489,8 @@ fn handle_tip(sk: &Sketch, h: Handle) -> String {
         Handle::End { .. } => format!("{body}: drag to move its end (end)"),
         Handle::Corner { .. } => format!("{body}: drag to resize it (size)"),
         Handle::Rim { .. } => format!("{body}: drag to resize it (radius)"),
+        Handle::Lower { .. } => format!("{joint}: drag to move its lower stop (limits)"),
+        Handle::Upper { .. } => format!("{joint}: drag to move its upper stop (limits)"),
         Handle::Body { .. } => format!("{body}: drag to move its start"),
     }
 }

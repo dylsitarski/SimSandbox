@@ -392,7 +392,22 @@ impl Unit<'_> {
                         failed.borrow_mut().get_or_insert(e);
                     }
                 };
-                solver.advance(&rhs, t0, dt, &mut x)?;
+                // Members with guards have the step cut where one is
+                // crossed (ADR 0117).
+                let parts: Vec<crate::events::Guarded<'_>> = members
+                    .iter()
+                    .zip(&plan.members)
+                    .filter_map(|(m, &(_, off))| {
+                        Some(crate::events::Guarded {
+                            events: m.block.as_events()?,
+                            params: m.params,
+                            offset: off,
+                            len: m.state.len(),
+                        })
+                    })
+                    .collect();
+                let mut step = |t: f64, h: f64, x: &mut [f64]| solver.advance(&rhs, t, h, x);
+                crate::events::advance_located(&mut step, &parts, t0, dt, &mut x)?;
                 if let Some(e) = failed.into_inner() {
                     return Err(e);
                 }
@@ -1172,7 +1187,23 @@ impl Simulator {
                     failed.borrow_mut().get_or_insert(e);
                 }
             };
-            group.solver.advance(&rhs, base.t, dt, &mut x)?;
+            // Members with guards have the step cut where one is crossed
+            // (ADR 0117).
+            let parts: Vec<crate::events::Guarded<'_>> = plan
+                .members
+                .iter()
+                .filter_map(|&(b, off)| {
+                    Some(crate::events::Guarded {
+                        events: self.model.blocks[b].as_events()?,
+                        params: &self.model.params[b],
+                        offset: off,
+                        len: self.states[b].len(),
+                    })
+                })
+                .collect();
+            let solver = &mut group.solver;
+            let mut step = |t: f64, h: f64, x: &mut [f64]| solver.advance(&rhs, t, h, x);
+            crate::events::advance_located(&mut step, &parts, base.t, dt, &mut x)?;
             if let Some(e) = failed.into_inner() {
                 return Err(e);
             }

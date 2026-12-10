@@ -35,18 +35,39 @@ pub struct Sketch {
 #[serde(tag = "handle", rename_all = "lowercase")]
 pub enum Handle {
     /// A joint's point in its parent: `at`.
-    Pin { row: usize },
+    Pin {
+        row: usize,
+    },
     /// A slider's track by its arrow: its axis, `turn`.
-    Track { row: usize },
+    Track {
+        row: usize,
+    },
     /// A rod's far end: `end`.
-    End { row: usize },
+    End {
+        row: usize,
+    },
     /// A box's corner (0–3): `size`, about its centre.
-    Corner { row: usize, corner: usize },
+    Corner {
+        row: usize,
+        corner: usize,
+    },
     /// A disc's rim: `radius`.
-    Rim { row: usize },
+    Rim {
+        row: usize,
+    },
+    /// A joint's lower or upper stop: `limits` (ADR 0117).
+    Lower {
+        row: usize,
+    },
+    Upper {
+        row: usize,
+    },
     /// The body itself, pressed at `from`: its joint's start coordinate,
     /// turning about a pin or sliding along a track.
-    Body { row: usize, from: [f64; 2] },
+    Body {
+        row: usize,
+        from: [f64; 2],
+    },
 }
 
 impl Handle {
@@ -58,6 +79,8 @@ impl Handle {
             | Handle::End { row }
             | Handle::Corner { row, .. }
             | Handle::Rim { row }
+            | Handle::Lower { row }
+            | Handle::Upper { row }
             | Handle::Body { row, .. } => row,
         }
     }
@@ -127,6 +150,21 @@ pub struct Joint {
     pub turn: f64,
     /// Its coordinate at the start; none for a weld.
     pub start: Option<f64>,
+    /// Its stops (ADR 0117), lower then upper, each where given.
+    pub stops: Vec<Stop>,
+}
+
+/// A joint's stop (ADR 0117): the coordinate it holds, and its mark in the
+/// world. A slider's is a bar across its track where the body's origin
+/// stops; a hinge's a ray from its pin along the angle the body's x axis
+/// stops at.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Stop {
+    pub upper: bool,
+    pub value: f64,
+    /// The mark: from its foot (on the track, or the pin) to its end,
+    /// where its handle is.
+    pub mark: [[f64; 2]; 2],
 }
 
 impl Sketch {
@@ -241,16 +279,47 @@ impl Sketch {
             };
             let turn = get(format!("{j}_turn")).unwrap_or(r.turn.unwrap_or_default());
             let (sn, cs) = (pp.angle + turn).sin_cos();
+            let along = |d: f64| [zero[0] + cs * d, zero[1] + sn * d];
+            let gap = 0.015 * reach;
+            let limits = r.limits.unwrap_or_default();
+            let bound = |k: usize, n: &str| limits[k].map(|v| get(format!("{j}_{n}")).unwrap_or(v));
+            let stops: Vec<Stop> = [(false, bound(0, "lower")), (true, bound(1, "upper"))]
+                .into_iter()
+                .filter_map(|(upper, v)| v.map(|value| (upper, value)))
+                .filter_map(|(upper, value)| {
+                    let mark = match kind {
+                        "prismatic" => {
+                            let foot = along(value);
+                            let h = 4.0 * gap;
+                            [foot, [foot[0] - sn * h, foot[1] + cs * h]]
+                        }
+                        "revolute" => {
+                            let at = [poses[k].x, poses[k].y];
+                            let (s, c) = (pp.angle + turn + value).sin_cos();
+                            let l = 0.2 * reach;
+                            [at, [at[0] + c * l, at[1] + s * l]]
+                        }
+                        _ => return None,
+                    };
+                    Some(Stop { upper, value, mark })
+                })
+                .collect();
             let track = (kind == "prismatic").then(|| {
-                let along = |d: f64| [zero[0] + cs * d, zero[1] + sn * d];
                 let o = [poses[k].x - zero[0], poses[k].y - zero[1]];
                 let q = cs * o[0] + sn * o[1];
-                [along(q.min(0.0) - reach), along(q.max(0.0) + reach)]
+                // Between the stops where both are given, else on past
+                // the body.
+                let lo = stops.iter().find(|s| !s.upper).map(|s| s.value);
+                let hi = stops.iter().find(|s| s.upper).map(|s| s.value);
+                let ends = [
+                    lo.unwrap_or(q.min(0.0) - reach),
+                    hi.unwrap_or(q.max(0.0) + reach),
+                ];
+                [along(ends[0]), along(ends[1])]
             });
             // The ground marks a joint fixed to the world: just beside a
             // slider's track (on its right, under it when it runs along x),
             // or under a pin or weld.
-            let gap = 0.015 * reach;
             let ground = (parent.is_none()).then(|| match track {
                 Some([a, b]) => {
                     let n = [sn * gap, -cs * gap];
@@ -279,11 +348,13 @@ impl Sketch {
                 parent_angle: pp.angle,
                 turn,
                 start: mech.tree().links()[k].coord.map(|c| x[c]),
+                stops,
             });
         }
         for j in &joints {
             bounds.add(j.at);
-            for [a, b] in j.track.iter().chain(&j.ground) {
+            let marks = j.stops.iter().map(|s| &s.mark);
+            for [a, b] in j.track.iter().chain(&j.ground).chain(marks) {
                 bounds.add(*a);
                 bounds.add(*b);
             }
@@ -300,6 +371,16 @@ impl Sketch {
                 handles.push(HandleAt {
                     handle: Handle::Track { row: k },
                     at: b,
+                });
+            }
+            for s in &j.stops {
+                handles.push(HandleAt {
+                    handle: if s.upper {
+                        Handle::Upper { row: k }
+                    } else {
+                        Handle::Lower { row: k }
+                    },
+                    at: s.mark[1],
                 });
             }
         }
@@ -451,6 +532,44 @@ impl Sketch {
                 r.insert("radius".into(), json!(round(radius)));
                 (vec![format!("{body}_radius")], format!("resized {body}"))
             }
+            Handle::Lower { .. } | Handle::Upper { .. } => {
+                let upper = matches!(handle, Handle::Upper { .. });
+                let v = match j.kind.as_str() {
+                    "revolute" => {
+                        wrap((to[1] - j.at[1]).atan2(to[0] - j.at[0]) - j.parent_angle - j.turn)
+                    }
+                    _ => {
+                        let (s, c) = (j.parent_angle + j.turn).sin_cos();
+                        c * (to[0] - j.zero[0]) + s * (to[1] - j.zero[1])
+                    }
+                };
+                let v = round(v);
+                let other = j.stops.iter().find(|s| s.upper != upper).map(|s| s.value);
+                let start = j.start.unwrap_or(0.0);
+                let fits = if upper {
+                    other.is_none_or(|lo| v > lo) && v >= start
+                } else {
+                    other.is_none_or(|hi| v < hi) && v <= start
+                };
+                if !fits {
+                    return Err(format!(
+                        "the {} stop of {joint} must stay {} its start and its other stop",
+                        if upper { "upper" } else { "lower" },
+                        if upper { "above" } else { "below" },
+                    ));
+                }
+                let mut limits = match r.get("limits") {
+                    Some(Value::Array(a)) if a.len() == 2 => a.clone(),
+                    _ => vec![Value::Null, Value::Null],
+                };
+                limits[upper as usize] = json!(v);
+                r.insert("limits".into(), Value::Array(limits));
+                let word = if upper { "upper" } else { "lower" };
+                (
+                    vec![format!("{joint}_{word}")],
+                    format!("moved the {word} stop of {joint}"),
+                )
+            }
             Handle::Body { from, .. } => {
                 let q0 = j
                     .start
@@ -465,6 +584,14 @@ impl Sketch {
                         q0 + c * (to[0] - from[0]) + s * (to[1] - from[1])
                     }
                 };
+                // Kept between its stops.
+                let q = j.stops.iter().fold(q, |q, s| {
+                    if s.upper {
+                        q.min(s.value)
+                    } else {
+                        q.max(s.value)
+                    }
+                });
                 let rate = r
                     .get("start")
                     .and_then(|v| v.get(1))

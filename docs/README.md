@@ -173,7 +173,8 @@ This page is the map of every document in the repository and the rules for keepi
 | [decisions/0113-views-bind-to-interfaces.md](decisions/0113-views-bind-to-interfaces.md) | ADR | Views bind to interfaces: templates, component pictures, view files |
 | [decisions/0114-block-types-bring-default-pictures.md](decisions/0114-block-types-bring-default-pictures.md) | ADR | Block types bring default pictures |
 | [decisions/0115-parameters-are-set-inputs-are-wired.md](decisions/0115-parameters-are-set-inputs-are-wired.md) | ADR | Parameters are set, inputs are wired; a node shows its interface |
-| [decisions/0116-mechanism-sketcher.md](decisions/0116-mechanism-sketcher.md) | ADR | A mechanism built in a sketcher, its block's own editor (proposed) |
+| [decisions/0116-mechanism-sketcher.md](decisions/0116-mechanism-sketcher.md) | ADR | A mechanism built in a sketcher, its block's own editor |
+| [decisions/0117-joint-limits-and-located-events.md](decisions/0117-joint-limits-and-located-events.md) | ADR | Joint limits as hard stops; events located within a step |
 | [decisions/0088-activation.md](decisions/0088-activation.md) | Decision record | Activation of used models and studies: `activate` modes and `restart` |
 | [decisions/0089-native-code-for-typed-equations.md](decisions/0089-native-code-for-typed-equations.md) | Decision record | Native code for typed equations: generated Rust compiled where a toolchain exists |
 | [decisions/0090-one-engine-for-nested-models.md](decisions/0090-one-engine-for-nested-models.md) | Decision record | One engine for nested models: the merged simulator |
@@ -221,6 +222,7 @@ This page is the map of every document in the repository and the rules for keepi
 | [sessions/2026-11-25-encapsulation.md](sessions/2026-11-25-encapsulation.md) | Session note | The interface direction revisited; ADRs 0110 (encapsulated models) and 0111 (a declarative modelling language) accepted |
 | [sessions/2026-12-08-exposure-at-the-top-level.md](sessions/2026-12-08-exposure-at-the-top-level.md) | Session note | Ports exposed to models using this one by a click at the top level too (ADR 0074 amended) |
 | [sessions/2026-12-10-mechanism-sketcher.md](sessions/2026-12-10-mechanism-sketcher.md) | Session note | ADR 0116 accepted; step 1: bodies' shapes, Mass from shape, `render --definition` |
+| [sessions/2026-12-10-joint-limits.md](sessions/2026-12-10-joint-limits.md) | Session note | ADR 0117: joint limits as hard stops, events located within a step; the cart-pole's scene from its mechanism's picture |
 | [sessions/2026-11-19-vector-registers-after-faer.md](sessions/2026-11-19-vector-registers-after-faer.md) | Session note | Why typed models slowed after implicit methods ran: faer's AVX kernels and `vzeroupper` |
 | [sessions/2026-11-19-implicit-structure-replay.md](sessions/2026-11-19-implicit-structure-replay.md) | Session note | Implicit methods' undeclared Jacobian structure made independent of the state (ADR 0104) |
 | [sessions/2026-11-15-equation-front-end.md](sessions/2026-11-15-equation-front-end.md) | Session note | Review W6: typed-equation faults fixed, front end restructured |

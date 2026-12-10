@@ -62,8 +62,28 @@ pub fn bodies(rows: &[Row]) -> Value {
         }
         frames.insert(joint_frame.clone(), jf);
         if kind == Kind::Prismatic {
-            tracks.push(json!({"draw": "boxes", "in": joint_frame, "bind": {
-                "x": 0, "y": 0, "width": "$track", "height": 0.012, "colour": "grey"}}));
+            // Its stops (ADR 0117): a bar across the track at each; the
+            // track between them when both are given.
+            let limits = r.limits.unwrap_or_default();
+            let mut stop = |k: usize, n: &str| {
+                limits[k].map(|_| {
+                    let name = format!("{j}_{n}");
+                    input(name.clone(), "m", format!("joint {j}'s {n} stop"));
+                    format!("${name}")
+                })
+            };
+            let (lo, hi) = (stop(0, "lower"), stop(1, "upper"));
+            match (&lo, &hi) {
+                (Some(lo), Some(hi)) => tracks
+                    .push(json!({"draw": "segments", "in": joint_frame, "bind": {
+                    "x1": lo, "y1": 0, "x2": hi, "y2": 0, "width": 2.0, "colour": "grey"}})),
+                _ => tracks.push(json!({"draw": "boxes", "in": joint_frame, "bind": {
+                    "x": 0, "y": 0, "width": "$track", "height": 0.012, "colour": "grey"}})),
+            }
+            for at in lo.iter().chain(&hi) {
+                tracks.push(json!({"draw": "boxes", "in": joint_frame, "bind": {
+                    "x": at, "y": 0, "width": 0.04, "height": 0.2, "colour": "grey"}}));
+            }
         }
         let body = match rows::words(kind) {
             Some((q, _, _)) => {
@@ -141,7 +161,7 @@ pub fn bodies(rows: &[Row]) -> Value {
     json!({
         "type": "plot.scene",
         "unit": "m",
-        "description": "Each body as its shape, true to size (a body without one as a stick from its joint to its centre of mass and a disc there), a dot at its joint, in its frame composed from the joints; each slider's track along its axis",
+        "description": "Each body as its shape, true to size (a body without one as a stick from its joint to its centre of mass and a disc there), a dot at its joint, in its frame composed from the joints; each slider's track along its axis, between its stops where it has both, with a bar at each stop",
         "inputs": inputs,
         "params": {
             "colour": {"value": "orange", "description": "the bodies' colour"},

@@ -198,6 +198,8 @@ fn the_picture_draws_each_shape_true_to_size() {
         .as_array()
         .unwrap()
         .iter()
+        // The slider's track is drawn as a thin box, not a body.
+        .filter(|l| l["bind"]["width"] != json!("$track"))
         .map(|l| l["draw"].clone())
         .collect();
     assert!(!draws.contains(&json!("rods")) && !draws.contains(&json!("boxes")));

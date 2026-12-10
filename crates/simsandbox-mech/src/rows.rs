@@ -49,6 +49,14 @@ pub struct Row {
     /// A disc's radius, centred at the centre of mass.
     #[serde(default)]
     pub radius: Option<f64>,
+    /// Hard stops on the joint's coordinate (ADR 0117): lower and upper,
+    /// either `null` for none on that side.
+    #[serde(default)]
+    pub limits: Option<[Option<f64>; 2]>,
+    /// The share of its speed a joint keeps, reversed, at a stop (0 to 1;
+    /// 0 when not given).
+    #[serde(default)]
+    pub restitution: Option<f64>,
 }
 
 /// A body's shape as written (ADR 0116 point 2).
@@ -235,6 +243,51 @@ fn check(rows: &[Row]) -> Result<(), String> {
                 }
             }
         }
+        check_limits(r, &at)?;
+    }
+    Ok(())
+}
+
+/// A joint's stops (ADR 0117): on a joint that moves, lower below upper,
+/// the start between them, a restitution from 0 to 1 only with them.
+fn check_limits(r: &Row, at: &dyn Fn(&str) -> String) -> Result<(), String> {
+    if let Some(e) = r.restitution {
+        if r.limits.is_none() {
+            return Err(format!(
+                "{}: a restitution needs limits to act at",
+                at("restitution")
+            ));
+        }
+        if !(0.0..=1.0).contains(&e) {
+            return Err(format!("{}: must be from 0 to 1", at("restitution")));
+        }
+    }
+    let Some([lower, upper]) = r.limits else {
+        return Ok(());
+    };
+    if r.kind == KindName::Fixed {
+        return Err(format!("{}: a fixed joint does not move", at("limits")));
+    }
+    if [lower, upper].iter().flatten().any(|v| !v.is_finite()) {
+        return Err(format!(
+            "{}: two finite numbers, or null for no stop on that side",
+            at("limits")
+        ));
+    }
+    if let (Some(lo), Some(hi)) = (lower, upper) {
+        if lo >= hi {
+            return Err(format!(
+                "{}: the lower stop must be below the upper",
+                at("limits")
+            ));
+        }
+    }
+    let q = r.start.unwrap_or_default()[0];
+    if lower.is_some_and(|lo| q < lo) || upper.is_some_and(|hi| q > hi) {
+        return Err(format!(
+            "{}: the start ({q}) is outside the limits",
+            at("start")
+        ));
     }
     Ok(())
 }

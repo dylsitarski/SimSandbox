@@ -62,7 +62,14 @@ fn a_template_layer_is_replaced_by_one_its_bindings_feed() {
     let (file, _) = ModelFile::from_json(CARTPOLE).unwrap();
     let mut templates: BTreeMap<String, Value> = file.templates.clone();
     templates.extend(read_view_file(SKETCH).unwrap().templates);
-    let rig: SceneLayer = file.controls.views[0].scene.layers[1].clone();
+    // A layer drawing the hand-made `cartpole` template, as Two balancing
+    // poles does (the cart-pole's own scene draws its mechanism's
+    // picture).
+    let rig: SceneLayer = serde_json::from_value(json!({
+        "draw": "template", "name": "rig", "template": "cartpole",
+        "bind": {"hand": "hand", "theta": "cartpole.hinge_angle", "x": "cartpole.slider_position"}
+    }))
+    .unwrap();
     let bound: Vec<String> = rig.bind.keys().cloned().collect();
     // `stick` takes x and theta, which the rig binds; `body_axes` needs
     // rows it does not bind.

@@ -93,6 +93,10 @@ pub(super) fn mechanism_edit(entry: &simsandbox_file::BlockEntry, e: &RowsEdit) 
             let r = rows.get_mut(*row)?;
             if value.is_null() {
                 r.remove(key);
+                // No stops: nothing for a restitution to act at.
+                if key == "limits" {
+                    r.remove("restitution");
+                }
             } else {
                 r.insert(key.clone(), value.clone());
             }
@@ -384,6 +388,60 @@ impl SimApp {
                         });
                         ui.end_row();
                     }
+                    // Its stops (ADR 0117): either may be left empty for
+                    // none; the restitution empty for a dead stop.
+                    if moving {
+                        let unit = if text(r, "kind") == "prismatic" { "m" } else { "rad" };
+                        let limit = |i: usize| match r.get("limits") {
+                            Some(Value::Array(a)) => a.get(i).and_then(Value::as_f64),
+                            _ => None,
+                        };
+                        ui.label(format!("stops (lower, upper), {unit}"))
+                            .on_hover_text("Hard stops the joint cannot pass; leave one empty for none");
+                        ui.horizontal(|ui| {
+                            for i in 0..2 {
+                                let id = format!("mech:{block}:{k}:limits:{i}");
+                                let now = limit(i).map(|v| v.to_string()).unwrap_or_default();
+                                let Some(t) = self.mech_text(ui, &id, &now, 52.0) else {
+                                    continue;
+                                };
+                                let v = t.trim().parse::<f64>().ok().filter(|v| v.is_finite());
+                                if v.is_none() && !t.trim().is_empty() {
+                                    continue;
+                                }
+                                let mut both = [limit(0), limit(1)];
+                                both[i] = v;
+                                let value = if both == [None, None] {
+                                    Value::Null
+                                } else {
+                                    serde_json::json!(both)
+                                };
+                                out.push(RowsEdit::Set {
+                                    row: k,
+                                    key: "limits".into(),
+                                    value,
+                                });
+                            }
+                        });
+                        ui.end_row();
+                        if r.contains_key("limits") {
+                            ui.label("restitution")
+                                .on_hover_text("The speed a stop gives back, from 0 to 1; empty for none (it stops dead)");
+                            let id = format!("mech:{block}:{k}:restitution");
+                            let now = r.get("restitution").and_then(Value::as_f64).map(|v| v.to_string()).unwrap_or_default();
+                            if let Some(t) = self.mech_text(ui, &id, &now, 52.0) {
+                                let v = t.trim().parse::<f64>().ok().filter(|v| v.is_finite());
+                                if v.is_some() || t.trim().is_empty() {
+                                    out.push(RowsEdit::Set {
+                                        row: k,
+                                        key: "restitution".into(),
+                                        value: v.map_or(Value::Null, Value::from),
+                                    });
+                                }
+                            }
+                            ui.end_row();
+                        }
+                    }
                     // Its shape (ADR 0116 point 2): drawn, never simulated.
                     let shape = r.get("shape").and_then(Value::as_str).unwrap_or("point").to_string();
                     ui.label("shape");
@@ -574,6 +632,30 @@ mod tests {
         );
         let pole = &entry(&app).bodies[1];
         assert!(!pole.contains_key("shape") && !pole.contains_key("radius"));
+    }
+
+    #[test]
+    fn the_bodies_table_sets_and_clears_a_joint_s_stops() {
+        // ADR 0117: stops on the slider give it parameters; clearing both
+        // takes its restitution with them.
+        let mut app = cartpole();
+        let set = |key: &str, value: Value| RowsEdit::Set {
+            row: 0,
+            key: key.into(),
+            value,
+        };
+        edit(&mut app, set("limits", serde_json::json!([-1.0, null])));
+        edit(&mut app, set("restitution", serde_json::json!(0.5)));
+        assert!(app.error.is_none(), "{:?}", app.error);
+        let ps = params(&app);
+        for n in ["cartpole.slider_lower", "cartpole.slider_restitution"] {
+            assert!(ps.contains(&n.to_string()), "{n}");
+        }
+        assert!(!ps.contains(&"cartpole.slider_upper".to_string()));
+        edit(&mut app, set("limits", Value::Null));
+        assert!(app.error.is_none(), "{:?}", app.error);
+        let cart = &entry(&app).bodies[0];
+        assert!(!cart.contains_key("limits") && !cart.contains_key("restitution"));
     }
 
     #[test]

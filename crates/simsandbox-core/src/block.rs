@@ -804,6 +804,11 @@ pub trait Block: Send {
     fn as_pictures(&self) -> Option<&dyn Pictures> {
         None
     }
+    /// Guards on its state crossed within a step (ADR 0117): the kernel
+    /// cuts a fused group's step at each.
+    fn as_events(&self) -> Option<&dyn crate::events::Events> {
+        None
+    }
 }
 
 /// Capability: the Block can expose its equations, so the equation domain can

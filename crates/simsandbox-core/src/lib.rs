@@ -10,6 +10,8 @@
 //!   and the speed/accuracy labels every method carries.
 //! - [`graph`]: the model graph of Blocks and connections.
 //! - [`fusion`]: groups of equation Blocks solved together as one system.
+//! - [`events`]: guards on a Block's state crossed within a step, located
+//!   and cut there (ADR 0117).
 //! - [`loops`]: direct feedthrough ordered and algebraic loops solved
 //!   (ADR 0040).
 //! - [`sim`]: the co-simulation master and the kernel-owned state store.
@@ -20,6 +22,7 @@
 pub mod block;
 pub mod clock;
 pub mod error;
+pub mod events;
 pub mod fusion;
 pub mod graph;
 pub mod loops;
