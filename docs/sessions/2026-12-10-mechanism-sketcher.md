@@ -1,7 +1,7 @@
-# 2026-12-10 — The mechanism sketcher, steps 1–4: shapes, the sketch, handles, drawing
+# 2026-12-10 — The mechanism sketcher, steps 1–5: shapes, the sketch, handles, drawing, ports, Try and Repeat
 
 - **Who:** owner and an agent (Claude Code)
-- **Goal:** accept [ADR 0116](../decisions/0116-mechanism-sketcher.md) and build its steps 1 to 3; outline the drawn shapes.
+- **Goal:** accept [ADR 0116](../decisions/0116-mechanism-sketcher.md) and build its steps 1 to 5; outline the drawn shapes.
 
 ## Done
 
@@ -25,6 +25,10 @@
   - the app's tools, preview and Remove;
   - `Sketch::empty`;
   - `--view definitions`.
+- **Step 5, as the ADR's Built section lists:**
+  - ports from the sketch (`drawing::ports_of`, the pane's list with On the node, tags);
+  - Try (`trial`, `Sketch::moved`, the app's playback);
+  - Repeat (`drawing::repeat`, `Edit::RepeatBody`, Python's `Model.repeat_body`).
 
 ## Decided
 
@@ -37,6 +41,10 @@
   - a drawn track becomes stops at its ends;
   - a pin dropped on its own descendant only moves;
   - reattaching to the ground is done in the table.
+- Step 5, decided by the agent and recorded in ADR 0116's Built section, for the owner to review:
+  - a rod's copy joins at the previous one's end; other shapes' copies at the original's `at`;
+  - Try runs the block directly with its own method, not a scratch session;
+  - the pose rows are one checkbox.
 
 ## Left open
 
@@ -53,4 +61,6 @@
 - `Edit::SketchDrag` remakes the sketch from the file's numbers, the app's preview from the values now; they differ only when a value is set by a formula or a model's declared parameter.
 - A drawing's preview is the real result: the app applies the same `Sketch::draw` to a copy of the rows and draws the sketch of them, so what is shown while dragging is what the edit writes.
 - A drawn track has stops at its ends (ADR 0117); a slide drawn without a track has none.
-- Next: step 5, the interface from the sketch, Try, Repeat and Python's helpers.
+- Try's numbers are in `simsandbox-session/src/definition.rs` (`TRY_SECONDS`, `TRY_DT`, `TRY_KEEP`); Try runs once on the press, so a large mechanism blocks the frame while it runs (not measured).
+- `interface::port_states` and `show_edit` are shared by the Inspector's On the node menu and the sketch's port list.
+- Next: step 6, the docs (a guide to building a mechanism by sketching).

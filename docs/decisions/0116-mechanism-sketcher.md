@@ -187,3 +187,16 @@ Mechanisms are spatial, so the editor for them should be too. 2D mechanism edito
     - `simsandbox-mech/tests/drawing.rs`: the first body on the ground; a rod hanging from the cart, after its subtree; a box on a turned pole; a track and a box on it; refusals; reattach and its tree order; remove both ways.
     - The session's draw and remove.
     - The app's harness: rod with Shift and Alt, track then box, Esc, Delete and asking.
+- **Step 5 (2026-12-10): the interface from the sketch, Try, Repeat and Python.**
+  - **Ports** (point 6): `drawing::ports_of(row)` lists a body's ports, one checkbox each: its joint's coordinate, rate and drive, the body's `_fx`, `_fy` and `_torque`, and the six pose rows as one. `explain --definition` gives them as `ports` (per row) and the shown ports as `show`. The Definitions pane lists the selected body's ports below the sketch, each with **On the node** (one `Edit::ShowPorts`, the same as the Inspector's, now shared through `interface::port_states` and `show_edit`). A wired port stays shown, its box disabled. The sketch tags shown joint ports at the pin and shown body loads at the centre of mass.
+  - **Try** (point 7, `simsandbox-mech/src/trial.rs`): `trial` builds the block from the rows, sets the parameters to their values now, and steps it with nothing wired. It keeps each body's pose every `keep` steps and stops at an error or a state that is not finite. `Sketch::moved` moves the sketch rigidly to those poses. The session's `definition::trial` runs 3 s at 1/600 s steps with the block's own method, keeping 60 frames a second. The app plays them, then returns to the start pose; **Stop** ends early. Nothing is recorded and the model's run is not touched.
+  - **Repeat** (points 7 and 8): `drawing::repeat(rows, row, n)` adds n copies after the body's subtree, each hanging from the previous one; at most 1000 copies. Names are numbered from the name with its digits dropped. `Edit::RepeatBody` is one `SetMechanism`; Python has `Model.repeat_body(block, body, n)`; the app has **Repeat** with a ×n field beside Remove.
+  - **Deviations:**
+    - A rod's copy joins at the previous rod's far end, as a chain does. Any other shape's copy joins at the original's `at`: "the same point" read for shapes without an end.
+    - Try uses the block's own method, not a scratch session: running the block directly is simpler, and it leaves the model's run and history untouched, as the point asks.
+    - The six pose rows are one checkbox, as they are ports over the rows `bodies`, shared by every body, not one body's.
+  - **Tests:**
+    - `simsandbox-mech/tests/try_repeat.rs`: a free fall exact under RK4, with the moon's gravity, and `moved`; a pendulum and a welded disc; a refused row; a chain of rods and a 200-link chain; a repeated disc; refusals; the cart's ports and a weld's.
+    - The session's `Edit::RepeatBody`.
+    - Python's `repeat_body`.
+    - The app's harness: Try plays without presses and ends; tags at the pin and centre; `show_edit` keeps what was shown.

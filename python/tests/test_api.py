@@ -944,6 +944,23 @@ def test_bodies_have_shapes_and_mass_from_them():
         )
 
 
+def test_repeat_body_makes_a_chain_in_one_call():
+    # ADR 0116 point 7: a 50-link chain from one rod.
+    m = ss.Model()
+    m.add_block(
+        "chain", "mech.planar",
+        bodies=[{"name": "link1", "parent": "ground", "joint": "pin1", "kind": "revolute",
+                 "mass": 0.1, "centre": [0, -0.05], "shape": "rod", "end": [0, -0.1]}],
+    )
+    note = m.repeat_body("chain", "link1", 49)
+    assert note == "chain: repeated link1 49 times: link2 to link50"
+    rows = m.block("chain")["bodies"]
+    assert len(rows) == 50 and rows[-1]["parent"] == "link49" and rows[-1]["at"] == [0, -0.1]
+    assert ss.check(m)["ok"]
+    with pytest.raises(ss.ModelError, match="no body 'nope'"):
+        m.repeat_body("chain", "nope", 1)
+
+
 def test_a_model_explains_itself():
     # ADR 0107: the card, generated from the file, as Markdown and as a dict.
     m = ss.Model.example("Cart-pole")

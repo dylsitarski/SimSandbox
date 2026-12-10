@@ -15,6 +15,7 @@ pub mod picture;
 pub mod rows;
 pub mod sketch;
 pub mod tree;
+pub mod trial;
 
 pub use block::{MechBlock, Mechanism, PLANAR};
 use simsandbox_core::registry::{Registry, TypeInfo};

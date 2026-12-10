@@ -1747,6 +1747,13 @@ pub enum Edit {
         block: String,
         draw: simsandbox_mech::drawing::Draw,
     },
+    /// Repeat ×n (ADR 0116 point 7): `n` copies of a mechanism's body, each
+    /// hanging from the one before.
+    RepeatBody {
+        block: String,
+        body: String,
+        n: usize,
+    },
     /// A mechanism's body removed (ADR 0116 point 5): with the bodies
     /// hanging from it (`children`), or with them hung from its parent.
     RemoveBody {
@@ -1790,6 +1797,7 @@ impl Edit {
             | Edit::SketchDrag { block, .. }
             | Edit::SketchDraw { block, .. }
             | Edit::RemoveBody { block, .. }
+            | Edit::RepeatBody { block, .. }
             | Edit::SetSetting { block, .. }
             | Edit::SetActivate { block, .. }
             | Edit::SetRestart { block, .. } => Some(block),
@@ -2383,6 +2391,28 @@ fn edit_level(
                 .position(|r| r.get("name").and_then(Value::as_str) == Some(body.as_str()))
                 .ok_or_else(|| format!("{block} has no body '{body}'"))?;
             let note = simsandbox_mech::drawing::remove(&mut bodies, row, *children)?;
+            let set = Edit::SetMechanism {
+                block: block.clone(),
+                bodies,
+                settings: entry.settings.clone(),
+                renames: Vec::new(),
+            };
+            edit_level(l, file, registry, &set)?;
+            Ok(format!("{block}: {note}"))
+        }
+        Edit::RepeatBody { block, body, n } => {
+            let entry = l
+                .blocks
+                .iter()
+                .find(|b| b.name == *block)
+                .filter(|b| b.type_name.starts_with("mech."))
+                .ok_or_else(|| format!("no mechanism '{block}'"))?;
+            let mut bodies = entry.bodies.clone();
+            let row = bodies
+                .iter()
+                .position(|r| r.get("name").and_then(Value::as_str) == Some(body.as_str()))
+                .ok_or_else(|| format!("{block} has no body '{body}'"))?;
+            let note = simsandbox_mech::drawing::repeat(&mut bodies, row, *n)?;
             let set = Edit::SetMechanism {
                 block: block.clone(),
                 bodies,
@@ -4773,6 +4803,49 @@ mod tests {
         };
         assert!(no("cartpole", "wheel").contains("no body 'wheel'"));
         assert!(no("control", "pole").contains("no mechanism 'control'"));
+    }
+
+    #[test]
+    fn repeat_copies_a_body_into_a_chain_as_one_edit() {
+        // ADR 0116 point 7: the cart-pole's pole twice more, a triple
+        // pendulum on the cart; it still loads and its definition lists
+        // the new bodies' ports.
+        let r = registry();
+        let mut f = file("Cart-pole");
+        let repeat = |f: &mut ModelFile, body: &str, n: usize| {
+            apply(
+                f,
+                &r,
+                &Edit::RepeatBody {
+                    block: "cartpole".into(),
+                    body: body.into(),
+                    n,
+                },
+            )
+        };
+        let note = repeat(&mut f, "pole", 2).unwrap();
+        assert!(
+            note.contains("repeated pole 2 times: pole1 to pole2"),
+            "{note}"
+        );
+        let rows = &f
+            .blocks
+            .iter()
+            .find(|b| b.name == "cartpole")
+            .unwrap()
+            .bodies;
+        let parents: Vec<&str> = rows.iter().map(|b| b["parent"].as_str().unwrap()).collect();
+        assert_eq!(parents, ["ground", "cart", "pole", "pole1"]);
+        let s = crate::Session::load("t", &f.to_json(), &r).unwrap();
+        let d = crate::definition::definition(&s, "cartpole").unwrap();
+        let ports = d["ports"].as_array().unwrap();
+        assert_eq!(ports.len(), 4);
+        assert_eq!(ports[3][0]["names"], serde_json::json!(["hinge2_angle"]));
+        // Refused: no such body, no copies.
+        assert!(repeat(&mut f.clone(), "nope", 1)
+            .unwrap_err()
+            .contains("no body 'nope'"));
+        assert!(repeat(&mut f, "pole", 0).is_err());
     }
 
     #[test]

@@ -130,6 +130,19 @@ A model that writes no views opens with it. To draw it in a scene of your own an
 
 `check` lists it under `pictures` with its inputs, parameters and frames.
 
+### Ports, Try and Repeat
+
+[ADR 0116](../decisions/0116-mechanism-sketcher.md) points 6–8:
+
+- **Ports from the sketch.** Below the sketch, **Ports of BODY and JOINT** lists the selected body's ports in this order:
+  - its joint's coordinate and rate (outputs) and its torque or force (an input);
+  - the body's `_fx`, `_fy` and `_torque` (inputs);
+  - the pose rows `x`, `y`, `angle`, `vx`, `vy` and `omega`, one checkbox for the six.
+
+  **On the node** shows a port on the block's diagram node (ADR 0115's `show`, one `Edit::ShowPorts`). A wired port is always shown, so its box is ticked and greyed. Each shown joint port is tagged at its pin and each shown body load at the body's centre of mass (`hinge: angle · rate`); tags at one place stack. A weld has no joint ports. `explain --definition BLOCK` gives them as `ports`, one list per row of `{"names": [...], "input": bool, "joint": bool, "what": "..."}`, and the ports shown as `show`.
+- **Try** runs the mechanism alone for 3 s: under gravity, its inputs at 0 (nothing is wired), its parameters at their values now, with the block's own method at 1/600 s steps. It plays at 60 frames a second, then the sketch returns to the start. **Stop** ends it early. Nothing is recorded: the model's run and history are untouched. A run that fails or blows up plays up to that point and says why. Headless, the same run is `simsandbox_session::definition::trial` (or `simsandbox_mech::trial::trial`), giving each body's pose per frame. `Sketch::moved` draws the sketch at those poses.
+- **Repeat ×n** (beside Remove) copies the selected body n times (at most 1000). Each copy hangs from the one before on its own joint, which has the same columns. A rod's copy is joined at the previous rod's far end; any other shape's copy is joined at the original's `at`. Names are numbered from the original's with its digits dropped: `link1` gives `link2`, `link3`, …, and `pole` gives `pole1`, `pole2`, with joints `hinge1`, `hinge2`. The copies go after the original's subtree; bodies hanging from the original are not copied. It is one edit, `Edit::RepeatBody { block, body, n }`. In Python it is `Model.repeat_body(block, body, n)`, which returns the note (`"chain: repeated link1 49 times: link2 to link50"`).
+
 ## In the app
 
 With the block's node selected, the Inspector shows its bodies as a table: one row per body with its name, its joint's name, the joint's kind, its parent (`ground` or a body above it) and its mass, and buttons to move a row up or down or remove it (its children then hang from its parent). `…` opens a row's other columns, its stops (either left empty for none; clearing both removes the restitution too), its shape (with its sizes), **Mass from shape** and an optional density for it. `+ body` adds a body on a turning joint hanging from the last one. Pressing on a body in a scene selects the block and opens that body's row, and a view drawing the selected mechanism offers **definition**, which brings this table to the front.

@@ -344,3 +344,147 @@ pub fn has_children(rows: &[Map<String, Value>], row: usize) -> bool {
     rows.get(row)
         .is_some_and(|r| rows.iter().any(|q| text(q, "parent") == text(r, "name")))
 }
+
+/// The most copies one Repeat makes.
+pub const MOST_REPEATS: usize = 1000;
+
+/// Repeat ×n (ADR 0116 point 7): `n` copies of the body in `row`, each
+/// hanging from the one before (the first from it) by a copy of its joint.
+/// A rod's copy hangs at the far end of the one before, so rods make a
+/// chain; any other shape's at the point where the body hangs from its
+/// parent, in the frame of the one before. Names are numbered on from the
+/// body's and joint's (`link1` → `link2`, `link3`, …). The copies follow
+/// the body and those hanging from it. Says what it made.
+pub fn repeat(rows: &mut Vec<Map<String, Value>>, row: usize, n: usize) -> Result<String, String> {
+    if !(1..=MOST_REPEATS).contains(&n) {
+        return Err(format!("repeat from 1 to {MOST_REPEATS} times"));
+    }
+    let body = rows
+        .get(row)
+        .ok_or_else(|| format!("no body in row {row}"))?
+        .clone();
+    let base = |s: &str| {
+        let b = s.trim_end_matches(|c: char| c.is_ascii_digit());
+        if b.is_empty() {
+            s.to_string()
+        } else {
+            b.to_string()
+        }
+    };
+    let (name_base, joint_base) = (base(text(&body, "name")), base(text(&body, "joint")));
+    let at = if text(&body, "shape") == "rod" {
+        // Its far end: as written, else twice its centre.
+        body.get("end").cloned().or_else(|| {
+            let c = body.get("centre")?.as_array()?;
+            let v: Vec<f64> = c.iter().filter_map(Value::as_f64).collect();
+            Some(json!([2.0 * v.first()?, 2.0 * v.get(1)?]))
+        })
+    } else {
+        body.get("at").cloned()
+    };
+    let first = subtree(rows, row).last().copied().unwrap_or(row) + 1;
+    let mut prev = text(&body, "name").to_string();
+    let mut made = Vec::with_capacity(n);
+    for place in first..first + n {
+        let mut copy = body.clone();
+        let name = free(rows, &name_base);
+        let joint = free(rows, &joint_base);
+        copy.insert("name".into(), json!(name));
+        copy.insert("joint".into(), json!(joint));
+        copy.insert("parent".into(), json!(prev));
+        match &at {
+            Some(a) => copy.insert("at".into(), a.clone()),
+            None => copy.remove("at"),
+        };
+        rows.insert(place, copy);
+        prev = name.clone();
+        made.push(name);
+    }
+    Ok(match made.as_slice() {
+        [one] => format!("repeated {}: {one}", text(&body, "name")),
+        [first, .., last] => format!(
+            "repeated {} {n} times: {first} to {last}",
+            text(&body, "name")
+        ),
+        [] => unreachable!("n ≥ 1"),
+    })
+}
+
+/// Ports a body and its joint make (ADR 0116 point 6), as its editor lists
+/// them to show on the block's node: one entry per checkbox.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BodyPort {
+    /// The block's ports it stands for: one, or the six rows of every
+    /// body's pose.
+    pub names: Vec<String>,
+    pub input: bool,
+    /// Whose: the joint's or the body's.
+    pub joint: bool,
+    pub what: String,
+}
+
+/// The ports of the body in `row` and its joint: the joint's coordinate,
+/// rate and drive (none for a weld), the body's loads, and the pose rows
+/// every body is in.
+pub fn ports_of(row: &crate::rows::Row) -> Vec<BodyPort> {
+    let (b, j) = (&row.name, &row.joint);
+    let port = |name: String, input: bool, joint: bool, what: String| BodyPort {
+        names: vec![name],
+        input,
+        joint,
+        what,
+    };
+    let mut out = Vec::new();
+    if let Some((q, rate, drive)) = crate::rows::words(crate::tree::Kind::from(row.kind)) {
+        let (u, ur, ud) = if q == "angle" {
+            ("rad", "rad/s", "N·m")
+        } else {
+            ("m", "m/s", "N")
+        };
+        out.push(port(
+            format!("{j}_{q}"),
+            false,
+            true,
+            format!("its {q}, {u}"),
+        ));
+        out.push(port(
+            format!("{j}_{rate}"),
+            false,
+            true,
+            format!("its {rate}, {ur}"),
+        ));
+        out.push(port(
+            format!("{j}_{drive}"),
+            true,
+            true,
+            format!("what drives it, {ud}"),
+        ));
+    }
+    out.push(port(
+        format!("{b}_fx"),
+        true,
+        false,
+        "a force at its centre along x, N".into(),
+    ));
+    out.push(port(
+        format!("{b}_fy"),
+        true,
+        false,
+        "a force at its centre along y, N".into(),
+    ));
+    out.push(port(
+        format!("{b}_torque"),
+        true,
+        false,
+        "a torque on it, N·m".into(),
+    ));
+    out.push(BodyPort {
+        names: ["x", "y", "angle", "vx", "vy", "omega"]
+            .map(String::from)
+            .to_vec(),
+        input: false,
+        joint: false,
+        what: "every body's pose and velocity, as rows".into(),
+    });
+    out
+}

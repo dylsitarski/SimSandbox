@@ -653,6 +653,23 @@ fn mass_from_shape(
     Ok((file.to_json(), note))
 }
 
+/// Repeat ×n (ADR 0116 point 7): `n` copies of a mechanism's body, each
+/// hanging from the one before. Returns the changed model file and a note.
+#[pyfunction]
+fn repeat_body(text: &str, block: String, body: String, n: usize) -> PyResult<(String, String)> {
+    use simsandbox_session::diagram::{apply_in, Edit, Scope};
+    let (mut file, _) = simsandbox_session::ModelFile::from_json(text)
+        .map_err(|e| ModelError::new_err(e.to_string()))?;
+    let note = apply_in(
+        &mut file,
+        &Scope::Model,
+        &registry(),
+        &Edit::RepeatBody { block, body, n },
+    )
+    .map_err(ModelError::new_err)?;
+    Ok((file.to_json(), note))
+}
+
 /// Write a strategy model (ADR 0078 point 7): `spec` is the strategy as
 /// JSON (`{"kind": "minimize", …}`), `target` a study, a used model or
 /// none (the whole model). Returns the changed model file and a note.
@@ -1014,6 +1031,7 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(definition, m)?)?;
     m.add_function(wrap_pyfunction!(study, m)?)?;
     m.add_function(wrap_pyfunction!(mass_from_shape, m)?)?;
+    m.add_function(wrap_pyfunction!(repeat_body, m)?)?;
     m.add_function(wrap_pyfunction!(study_model, m)?)?;
     m.add_function(wrap_pyfunction!(strategy, m)?)?;
     m.add_function(wrap_pyfunction!(upgrade, m)?)?;

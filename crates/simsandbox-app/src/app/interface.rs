@@ -27,10 +27,9 @@ impl SimApp {
             .map(|r| (r.name.clone(), r.input))
             .collect();
         drop(m);
-        let Some(i) = d.node(block) else {
+        if d.node(block).is_none() {
             return;
-        };
-        let n = &d.nodes[i];
+        }
         let wired = |name: &str, input: bool| {
             let key = format!("{block}.{name}");
             d.wires.iter().any(|w| {
@@ -42,44 +41,16 @@ impl SimApp {
             })
         };
         let mut edit = None;
+        let all = port_states(&d, block);
         ui.menu_button("On the node…", |ui| {
-            // What it shows now: chosen, suggested or wired.
-            let all: Vec<(String, bool, bool)> = n
-                .inputs
-                .iter()
-                .enumerate()
-                .map(|(k, p)| {
-                    (
-                        p.name.clone(),
-                        true,
-                        n.shown[0].get(k).copied().unwrap_or(true),
-                    )
-                })
-                .chain(n.outputs.iter().enumerate().map(|(k, p)| {
-                    (
-                        p.name.clone(),
-                        false,
-                        n.shown[1].get(k).copied().unwrap_or(true),
-                    )
-                }))
-                .collect();
-            for (name, input, on) in &all {
-                let fixed = wired(name, *input);
-                let mut now = *on;
-                let label = format!("{} {name}", if *input { "in" } else { "out" });
+            for p in &all {
+                let mut now = p.on;
+                let label = format!("{} {}", if p.input { "in" } else { "out" }, p.name);
                 let r = ui
-                    .add_enabled(!fixed, egui::Checkbox::new(&mut now, label))
+                    .add_enabled(!p.wired, egui::Checkbox::new(&mut now, label))
                     .on_disabled_hover_text("Wired: shown while the wire is there");
                 if r.changed() {
-                    let ports: Vec<String> = all
-                        .iter()
-                        .filter(|(p, i, o)| if p == name { now } else { *o && !wired(p, *i) })
-                        .map(|(p, _, _)| p.clone())
-                        .collect();
-                    edit = Some(Edit::ShowPorts {
-                        block: block.to_string(),
-                        ports,
-                    });
+                    edit = Some(show_edit(block, &all, &[(p.name.as_str(), now)]));
                 }
             }
             if !entry.show.is_empty() && ui.button("What its type suggests").clicked() {
@@ -154,5 +125,67 @@ impl SimApp {
         if let Some(e) = edit {
             self.edit_at(Scope::Model, e);
         }
+    }
+}
+
+/// A port of a block's node (ADR 0115 point 5): whether it is an input,
+/// shown (chosen, suggested or wired) and wired.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct PortState {
+    pub name: String,
+    pub input: bool,
+    pub on: bool,
+    pub wired: bool,
+}
+
+/// The ports of block `block`'s node in `d`, inputs first.
+pub(super) fn port_states(d: &Diagram, block: &str) -> Vec<PortState> {
+    let Some(i) = d.node(block) else {
+        return Vec::new();
+    };
+    let n = &d.nodes[i];
+    let wired = |name: &str, input: bool| {
+        let key = format!("{block}.{name}");
+        d.wires.iter().any(|w| {
+            if input {
+                w.to_name == key
+            } else {
+                w.from_name == key
+            }
+        })
+    };
+    let side = |ports: &[simsandbox_session::diagram::Port], input: bool| {
+        let shown = &n.shown[usize::from(!input)];
+        ports
+            .iter()
+            .enumerate()
+            .map(|(k, p)| PortState {
+                name: p.name.clone(),
+                input,
+                on: shown.get(k).copied().unwrap_or(true),
+                wired: wired(&p.name, input),
+            })
+            .collect::<Vec<_>>()
+    };
+    let mut out = side(&n.inputs, true);
+    out.extend(side(&n.outputs, false));
+    out
+}
+
+/// The edit showing on block `block`'s node what `all` shows, but for the
+/// ports `changes` sets on or off. Wired ports show anyway, so they are
+/// not listed.
+pub(super) fn show_edit(block: &str, all: &[PortState], changes: &[(&str, bool)]) -> Edit {
+    let ports = all
+        .iter()
+        .filter(|p| match changes.iter().find(|(n, _)| *n == p.name) {
+            Some((_, now)) => *now,
+            None => p.on && !p.wired,
+        })
+        .map(|p| p.name.clone())
+        .collect();
+    Edit::ShowPorts {
+        block: block.to_string(),
+        ports,
     }
 }

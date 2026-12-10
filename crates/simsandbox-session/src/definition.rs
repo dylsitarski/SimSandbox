@@ -162,6 +162,17 @@ pub fn definition(s: &Session, block: &str) -> Result<Value, String> {
             Ok(sk) => d["sketch"] = serde_json::to_value(sk).unwrap_or(Value::Null),
             Err(e) => d["sketch_error"] = json!(e),
         }
+        // Each body's ports and its joint's (ADR 0116 point 6), and those
+        // the model chose to show on the node (empty: what the type
+        // suggests).
+        if let Ok(rows) = simsandbox_mech::rows::read(&lines_of(&entry.bodies)) {
+            let ports: Vec<_> = rows
+                .iter()
+                .map(simsandbox_mech::drawing::ports_of)
+                .collect();
+            d["ports"] = serde_json::to_value(ports).unwrap_or(Value::Null);
+        }
+        d["show"] = json!(entry.show);
         return Ok(d);
     }
     if entry.type_name == simsandbox_file::STUDY {
@@ -198,11 +209,7 @@ pub fn sketch(
         let g = value("g").unwrap_or(9.81);
         return Ok(simsandbox_mech::sketch::Sketch::empty(g));
     }
-    let lines: Vec<String> = rows
-        .iter()
-        .map(|r| Value::Object(r.clone()).to_string())
-        .collect();
-    let rows = simsandbox_mech::rows::read(&lines)?;
+    let rows = simsandbox_mech::rows::read(&lines_of(rows))?;
     simsandbox_mech::sketch::Sketch::new(block, &rows, value)
 }
 
@@ -234,6 +241,40 @@ pub fn bodies_graph(rows: &[serde_json::Map<String, Value>]) -> Value {
         );
     }
     json!({"nodes": nodes, "edges": edges})
+}
+
+/// The rows as the block's definition lines, one JSON object each.
+fn lines_of(rows: &[serde_json::Map<String, Value>]) -> Vec<String> {
+    rows.iter()
+        .map(|r| Value::Object(r.clone()).to_string())
+        .collect()
+}
+
+/// How long Try runs (s), its step (s) and how many steps a frame is:
+/// 60 frames a second.
+pub const TRY_SECONDS: f64 = 3.0;
+const TRY_DT: f64 = 1.0 / 600.0;
+const TRY_KEEP: usize = 10;
+
+/// Try (ADR 0116 point 7): mechanism `block` of `rows` run alone for
+/// [`TRY_SECONDS`] with `method`, its parameters at `value` where given,
+/// else their defaults (its inputs at their defaults: nothing is wired).
+/// Nothing is recorded; the frames are the bodies' poses.
+pub fn trial(
+    block: &str,
+    rows: &[serde_json::Map<String, Value>],
+    method: &str,
+    value: impl Fn(&str) -> Option<f64>,
+) -> Result<simsandbox_mech::trial::Trial, String> {
+    simsandbox_mech::trial::trial(
+        block,
+        &lines_of(rows),
+        method,
+        value,
+        TRY_SECONDS,
+        TRY_DT,
+        TRY_KEEP,
+    )
 }
 
 #[cfg(test)]

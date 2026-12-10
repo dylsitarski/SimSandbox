@@ -975,6 +975,17 @@ class Model:
         self.data = json.loads(text)
         return note
 
+    def repeat_body(self, block: str, body: str, n: int) -> str:
+        """Repeat a mechanism's body ``n`` times (ADR 0116), as the sketcher's
+        Repeat does: each copy hangs from the one before (the first from
+        ``body``) by a copy of its joint, a rod's copy at the far end of the
+        one before, so rods make a chain; names are numbered on
+        (``link1`` → ``link2``, …). The rows stay explicit: no generator is
+        written. Returns a note."""
+        text, note = _native.repeat_body(self.to_json(), block, body, n)
+        self.data = json.loads(text)
+        return note
+
     def as_study(self, *params: tuple[str, float, float, int], design: str = "grid", sample: dict[str, Any] | None = None) -> str:
         """Study the whole model (ADR 0071), as "Study this model" does on
         the canvas background: its blocks move into a model defined in the

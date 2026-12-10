@@ -226,8 +226,36 @@ impl SimApp {
                         ..Default::default()
                     };
                 }
+                // Its node's ports (ADR 0116 point 6): those shown are
+                // tagged in the sketch, the selected body's listed below.
+                let states = self
+                    .session
+                    .as_ref()
+                    .map(|l| {
+                        let m = l.model();
+                        let d = simsandbox_session::diagram::Diagram::new(&m.file, &self.registry);
+                        super::interface::port_states(&d, block)
+                    })
+                    .unwrap_or_default();
+                let ports: Vec<Vec<drawing::BodyPort>> =
+                    serde_json::from_value(d["ports"].clone()).unwrap_or_default();
+                let tags = port_tags(&sk, &ports, &states);
+                let method = self
+                    .session
+                    .as_ref()
+                    .and_then(|l| {
+                        let m = l.model();
+                        let e = m.file.blocks.iter().find(|b| b.name == block)?;
+                        Some(e.method.name.clone())
+                    })
+                    .unwrap_or_default();
+                let tried = |rows: &[serde_json::Map<String, Value>]| {
+                    simsandbox_session::definition::trial(block, rows, &method, |n| {
+                        values.get(n).copied()
+                    })
+                };
                 let removing = sketch_tools(ui, &mut self.sketcher, &sk, &rows, open);
-                let act = sketch(ui, &sk, open, &mut drag, &mut self.sketcher, preview);
+                let act = sketch(ui, &sk, open, &mut drag, &mut self.sketcher, &tags, preview);
                 self.sketch_drag = drag.map(|d| (block.to_string(), d));
                 let act = match removing.or(act) {
                     Some(SketchAct::Delete(row)) => remove_or_ask(&mut self.sketcher, &rows, row),
@@ -275,7 +303,37 @@ impl SimApp {
                             },
                         );
                     }
+                    Some(SketchAct::Try) => match tried(&rows) {
+                        Ok(t) => {
+                            self.sketcher.note = t.stopped.map(|e| format!("Try stopped: {e}"));
+                            self.sketcher.trial = Some(Playing {
+                                start: ui.input(|i| i.time),
+                                every: t.every,
+                                frames: t.frames,
+                            });
+                        }
+                        Err(e) => self.sketcher.note = Some(format!("Try: {e}")),
+                    },
+                    Some(SketchAct::Repeat(row, n)) => {
+                        if let Some(body) = sk.bodies.get(row).map(|b| b.name.clone()) {
+                            self.edit_at(
+                                Scope::Model,
+                                Edit::RepeatBody {
+                                    block: block.to_string(),
+                                    body,
+                                    n,
+                                },
+                            );
+                        }
+                    }
                     Some(SketchAct::Delete(_)) | None => {}
+                }
+                // The selected body's ports and its joint's, each with
+                // "On the node".
+                if let Some(row) = open.filter(|r| *r < sk.bodies.len()) {
+                    if let Some(e) = body_ports(ui, block, &sk, row, ports.get(row), &states) {
+                        self.edit_at(Scope::Model, e);
+                    }
                 }
             }
             Err(_) => {
@@ -458,6 +516,21 @@ pub(super) struct Sketcher {
     pub drawing: Option<([f64; 2], [f64; 2])>,
     /// A body with children asked to be removed: its row.
     pub removing: Option<usize>,
+    /// Try playing (ADR 0116 point 7).
+    pub trial: Option<Playing>,
+    /// How many copies Repeat makes.
+    pub repeat: usize,
+    /// What the last Try or Repeat said, when it went wrong.
+    pub note: Option<String>,
+}
+
+/// A Try being played: when it started (the ui's clock, s), the time
+/// between frames and the bodies' poses in each.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Playing {
+    pub start: f64,
+    pub every: f64,
+    pub frames: Vec<Vec<[f64; 3]>>,
 }
 
 /// What a sketch shows while a gesture goes on.
@@ -497,8 +570,43 @@ fn sketch_tools(
             {
                 act = remove_or_ask(st, rows, row);
             }
+            ui.add(
+                egui::DragValue::new(&mut st.repeat)
+                    .range(1..=drawing::MOST_REPEATS)
+                    .prefix("×"),
+            );
+            st.repeat = st.repeat.max(1);
+            if ui
+                .button("Repeat")
+                .on_hover_text(format!(
+                    "Copy {} {} times, each hanging from the one before: rods make a chain",
+                    sk.bodies[row].name, st.repeat
+                ))
+                .clicked()
+            {
+                act = Some(SketchAct::Repeat(row, st.repeat));
+            }
+        }
+        ui.separator();
+        if st.trial.is_some() {
+            if ui.button("Stop").clicked() {
+                st.trial = None;
+            }
+        } else if !sk.bodies.is_empty()
+            && ui
+                .button("Try")
+                .on_hover_text(format!(
+                    "Run it alone for {} s under gravity, its inputs at their defaults, then back to the start: the model's run is not touched",
+                    simsandbox_session::definition::TRY_SECONDS
+                ))
+                .clicked()
+        {
+            act = Some(SketchAct::Try);
         }
     });
+    if let Some(n) = &st.note {
+        ui.colored_label(ui.visuals().warn_fg_color, n);
+    }
     let hint = match (st.tool, st.track) {
         (_, Some(_)) => "Now draw a body on the track (Esc to drop it)",
         (Tool::Track, None) => "Drag along where the track goes, on a body or the ground",
@@ -568,6 +676,10 @@ enum SketchAct {
     Remove(usize, bool),
     /// Delete pressed on the selected body: remove it, or ask.
     Delete(usize),
+    /// Try the mechanism alone (ADR 0116 point 7).
+    Try,
+    /// Repeat the body in a row n times.
+    Repeat(usize, usize),
 }
 
 /// How near a handle a press must be, in points.
@@ -583,11 +695,40 @@ fn sketch(
     open: Option<usize>,
     drag: &mut Option<SketchDrag>,
     st: &mut Sketcher,
+    tags: &[([f64; 2], String)],
     preview: impl Fn(Pending) -> Option<Sketch>,
 ) -> Option<SketchAct> {
     let size = egui::vec2(ui.available_width(), SKETCH_HEIGHT);
     let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click_and_drag());
     let fit = Fit::new(sk, rect);
+    // Try playing (ADR 0116 point 7): the bodies where the trial has them,
+    // nothing to press, then back to the start.
+    if let Some(t) = &st.trial {
+        let elapsed = ui.input(|i| i.time) - t.start;
+        let k = (elapsed / t.every).max(0.0) as usize;
+        if let Some(poses) = t.frames.get(k) {
+            let painter = ui.painter_at(rect);
+            let moved = sk.moved(poses);
+            simsandbox_session::sketch_paint::paint(
+                &painter,
+                ui.visuals(),
+                rect,
+                &moved,
+                &fit,
+                None,
+            );
+            painter.text(
+                rect.left_top() + egui::vec2(8.0, 8.0),
+                egui::Align2::LEFT_TOP,
+                format!("Try: t = {:.2} s", k as f64 * t.every),
+                egui::FontId::proportional(13.0),
+                ui.visuals().text_color(),
+            );
+            ui.ctx().request_repaint();
+            return None;
+        }
+        st.trial = None;
+    }
     let tolerance = GRAB / fit.scale as f64;
     let world = |p: egui::Pos2| fit.to_world(p);
     let mods = ui.input(|i| i.modifiers);
@@ -752,6 +893,35 @@ fn sketch(
             hot,
         );
     }
+    // The ports shown on the node, tagged where they belong (ADR 0116
+    // point 6).
+    if drag.is_none() && st.drawing.is_none() {
+        // Tags at one place stack downwards rather than overlap.
+        let mut placed: Vec<egui::Rect> = Vec::new();
+        for (at, text) in tags {
+            let galley = painter.layout_no_wrap(
+                text.clone(),
+                egui::FontId::proportional(11.0),
+                ui.visuals().strong_text_color(),
+            );
+            let mut p = fit.to_screen(*at) + egui::vec2(10.0, 8.0);
+            let mut r = egui::Rect::from_min_size(p, galley.size()).expand(2.0);
+            while placed.iter().any(|q| q.intersects(r)) {
+                let dy = r.height() + 2.0;
+                p.y += dy;
+                r = r.translate(egui::vec2(0.0, dy));
+            }
+            placed.push(r);
+            painter.rect_filled(r, 3.0, ui.visuals().extreme_bg_color);
+            painter.rect_stroke(
+                r,
+                3.0,
+                egui::Stroke::new(1.0, ui.visuals().weak_text_color()),
+                egui::StrokeKind::Middle,
+            );
+            painter.galley(p, galley, ui.visuals().strong_text_color());
+        }
+    }
     if response.clicked() && st.tool == Tool::Select {
         let row = response
             .interact_pointer_pos()
@@ -881,6 +1051,91 @@ fn bodies_graph(ui: &mut egui::Ui, graph: &Value, open: Option<usize>) -> Option
     pressed
 }
 
+/// The tags of the ports a node shows, at what they belong to: a joint's
+/// at its pin, a body's at its centre of mass, each named (`hinge: angle`),
+/// as a slider and the joint on its body often share a point. The pose rows
+/// are every body's: not tagged.
+fn port_tags(
+    sk: &Sketch,
+    ports: &[Vec<drawing::BodyPort>],
+    states: &[super::interface::PortState],
+) -> Vec<([f64; 2], String)> {
+    let on = |name: &str| states.iter().any(|s| s.name == name && s.on);
+    let mut out = Vec::new();
+    for (k, list) in ports.iter().enumerate() {
+        let (Some(b), Some(j)) = (sk.bodies.get(k), sk.joints.get(k)) else {
+            continue;
+        };
+        for joint in [true, false] {
+            let prefix = if joint { &j.name } else { &b.name };
+            let words: Vec<&str> = list
+                .iter()
+                .filter(|p| p.joint == joint && p.names.len() == 1 && on(&p.names[0]))
+                .map(|p| {
+                    let n = p.names[0].as_str();
+                    n.strip_prefix(prefix.as_str())
+                        .and_then(|r| r.strip_prefix('_'))
+                        .unwrap_or(n)
+                })
+                .collect();
+            if !words.is_empty() {
+                let at = if joint { j.at } else { b.centre };
+                out.push((at, format!("{prefix}: {}", words.join(" · "))));
+            }
+        }
+    }
+    out
+}
+
+/// The ports of the body in `row` and its joint, each with "On the node"
+/// (ADR 0116 point 6): the edit a change makes.
+fn body_ports(
+    ui: &mut egui::Ui,
+    block: &str,
+    sk: &Sketch,
+    row: usize,
+    ports: Option<&Vec<drawing::BodyPort>>,
+    states: &[super::interface::PortState],
+) -> Option<Edit> {
+    let ports = ports?;
+    let mut edit = None;
+    let (b, j) = (&sk.bodies[row].name, &sk.joints[row].name);
+    egui::CollapsingHeader::new(format!("Ports of {b} and {j}"))
+        .id_salt(("body ports", block, row))
+        .default_open(true)
+        .show(ui, |ui| {
+            egui::Grid::new(("body ports grid", block, row))
+                .num_columns(3)
+                .show(ui, |ui| {
+                    for p in ports {
+                        let mine: Vec<&super::interface::PortState> = states
+                            .iter()
+                            .filter(|s| p.names.contains(&s.name))
+                            .collect();
+                        let wired = mine.iter().any(|s| s.wired);
+                        let mut now = !mine.is_empty() && mine.iter().all(|s| s.on);
+                        let name = if p.names.len() == 1 {
+                            p.names[0].clone()
+                        } else {
+                            format!("{} (rows)", p.names[..3].join(", ") + ", …")
+                        };
+                        ui.label(format!("{} {name}", if p.input { "in" } else { "out" }));
+                        ui.weak(&p.what);
+                        let r = ui
+                            .add_enabled(!wired, egui::Checkbox::new(&mut now, "On the node"))
+                            .on_disabled_hover_text("Wired: shown while the wire is there");
+                        if r.changed() {
+                            let changes: Vec<(&str, bool)> =
+                                p.names.iter().map(|n| (n.as_str(), now)).collect();
+                            edit = Some(super::interface::show_edit(block, states, &changes));
+                        }
+                        ui.end_row();
+                    }
+                });
+        });
+    edit
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -987,7 +1242,7 @@ mod tests {
                     ui.next_widget_position(),
                     egui::vec2(ui.available_width(), SKETCH_HEIGHT),
                 );
-                act = sketch(ui, sk, open, drag, st, |_| None);
+                act = sketch(ui, sk, open, drag, st, &[], |_| None);
             });
             out.textures_delta.clear();
             if let Some(SketchAct::Open(row)) = act {
@@ -1142,6 +1397,79 @@ mod tests {
         assert_eq!(
             remove_or_ask(&mut st, &rows, 1),
             Some(SketchAct::Remove(1, false))
+        );
+    }
+
+    #[test]
+    fn try_plays_then_returns_to_the_start() {
+        // ADR 0116 point 7: while playing nothing is pressed; once its
+        // frames are done it ends.
+        let mut h = Harness::new();
+        let poses = vec![[1.0, 0.0, 0.0], [1.0, 0.0, 0.5]];
+        h.st.trial = Some(Playing {
+            start: 0.0,
+            every: 1e9,
+            frames: vec![poses.clone()],
+        });
+        assert_eq!(h.press([0.15, -0.05]), None);
+        assert!(h.st.trial.is_some());
+        h.st.trial = Some(Playing {
+            start: -1e9,
+            every: 1.0,
+            frames: vec![poses],
+        });
+        h.frame(vec![], Default::default());
+        assert!(h.st.trial.is_none());
+        assert_eq!(h.press([0.15, -0.05]), Some(SketchAct::Open(0)));
+    }
+
+    #[test]
+    fn shown_ports_are_tagged_where_they_belong() {
+        use super::super::interface::PortState;
+        let h = Harness::new();
+        let port = |name: &str, joint: bool| drawing::BodyPort {
+            names: vec![name.into()],
+            input: false,
+            joint,
+            what: String::new(),
+        };
+        let ports = vec![
+            vec![
+                port("slider_position", true),
+                port("slider_speed", true),
+                port("cart_fx", false),
+            ],
+            vec![port("hinge_angle", true)],
+        ];
+        let state = |name: &str, on: bool| PortState {
+            name: name.into(),
+            input: false,
+            on,
+            wired: false,
+        };
+        let states = [
+            state("slider_position", true),
+            state("slider_speed", true),
+            state("cart_fx", true),
+            state("hinge_angle", false),
+        ];
+        let tags = port_tags(&h.sk, &ports, &states);
+        assert_eq!(
+            tags,
+            [
+                (h.sk.joints[0].at, "slider: position · speed".to_string()),
+                (h.sk.bodies[0].centre, "cart: fx".to_string()),
+            ]
+        );
+        // Showing hinge_angle: what was shown stays, wired ports are not
+        // listed.
+        let e = super::super::interface::show_edit("cp", &states, &[("hinge_angle", true)]);
+        let Edit::ShowPorts { ports, .. } = e else {
+            panic!("{e:?}");
+        };
+        assert_eq!(
+            ports,
+            ["slider_position", "slider_speed", "cart_fx", "hinge_angle"]
         );
     }
 
