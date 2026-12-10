@@ -88,14 +88,14 @@ pub fn bodies(rows: &[Row]) -> Value {
                     "x1": 0, "y1": 0, "x2": cx, "y2": cy, "width": "$width", "colour": "$colour"}}),
                 );
                 layers.push(json!({"draw": "discs", "in": b, "grab": "$hand", "bind": {
-                    "x": cx, "y": cy, "radius": "$size", "colour": "$colour"}}));
+                    "x": cx, "y": cy, "radius": "$size", "colour": "$colour", "outline": "$outline"}}));
                 false
             }
             Shape::Rod { .. } => {
                 let (ex, ey) = (size("end_x", "far end, x"), size("end_y", "far end, y"));
                 let w = size("width", "thickness");
                 layers.push(json!({"draw": "rods", "in": b, "grab": "$hand", "bind": {
-                    "x1": 0, "y1": 0, "x2": ex, "y2": ey, "width": w, "colour": "$colour"}}));
+                    "x1": 0, "y1": 0, "x2": ex, "y2": ey, "width": w, "colour": "$colour", "outline": "$outline"}}));
                 true
             }
             Shape::Box { .. } => {
@@ -104,13 +104,13 @@ pub fn bodies(rows: &[Row]) -> Value {
                     size("size_y", "side along y"),
                 );
                 layers.push(json!({"draw": "boxes", "in": b, "grab": "$hand", "bind": {
-                    "x": cx, "y": cy, "width": w, "height": h, "colour": "$colour"}}));
+                    "x": cx, "y": cy, "width": w, "height": h, "colour": "$colour", "outline": "$outline"}}));
                 true
             }
             Shape::Disc { .. } => {
                 let radius = size("radius", "radius");
                 layers.push(json!({"draw": "discs", "in": b, "grab": "$hand", "bind": {
-                    "x": cx, "y": cy, "radius": radius, "angle": 0, "colour": "$colour"}}));
+                    "x": cx, "y": cy, "radius": radius, "angle": 0, "colour": "$colour", "outline": "$outline"}}));
                 true
             }
         };
@@ -137,6 +137,7 @@ pub fn bodies(rows: &[Row]) -> Value {
         "inputs": inputs,
         "params": {
             "colour": {"value": "orange", "description": "the bodies' colour"},
+            "outline": {"value": "black", "description": "the line around each body's shape, to tell them apart"},
             "width": {"value": 3.0, "description": "the sticks' width, in screen points (bodies without a shape)"},
             "size": {"value": 0.05, "unit": "m", "description": "the centres' radius (bodies without a shape)"}
         },

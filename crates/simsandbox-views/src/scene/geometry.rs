@@ -80,6 +80,8 @@ pub enum Instance {
         width: f64,
         height: f64,
         colour: Color32,
+        /// A line around it, if bound (ADR 0116: shapes told apart).
+        outline: Option<Color32>,
     },
     Disc {
         centre: P,
@@ -87,6 +89,8 @@ pub enum Instance {
         /// The mark showing rotation, if bound.
         angle: Option<f64>,
         colour: Color32,
+        /// A line around it, if bound.
+        outline: Option<Color32>,
     },
 }
 
@@ -111,6 +115,9 @@ pub enum Item {
         colour: Color32,
     },
 }
+
+/// An outline's width, in screen points.
+pub const OUTLINE: f32 = 1.5;
 
 /// The most a drawn curve strays from the true one, in screen points.
 const TOLERANCE: f64 = 0.2;
@@ -163,23 +170,27 @@ impl Instance {
                 width,
                 height,
                 colour,
+                outline,
             } => Instance::Box {
                 centre: pose.apply(centre),
                 angle: angle + pose.angle,
                 width,
                 height,
                 colour,
+                outline,
             },
             Instance::Disc {
                 centre,
                 radius,
                 angle,
                 colour,
+                outline,
             } => Instance::Disc {
                 centre: pose.apply(centre),
                 radius,
                 angle: angle.map(|a| a + pose.angle),
                 colour,
+                outline,
             },
         }
     }
@@ -296,18 +307,27 @@ impl Instance {
                 width,
                 height,
                 colour,
+                outline,
             } => {
                 let [a, b, c, d] = Self::corners(centre, angle, width, height);
                 out.push(Item::Triangles {
                     points: vec![a, b, c, a, c, d],
                     colour,
                 });
+                if let Some(colour) = outline {
+                    out.push(Item::Line {
+                        points: vec![a, b, c, d, a],
+                        width: OUTLINE,
+                        colour,
+                    });
+                }
             }
             Instance::Disc {
                 centre,
                 radius,
                 angle,
                 colour,
+                outline,
             } => {
                 let r = radius.abs();
                 let n = arc_steps(r * scale.abs());
@@ -320,6 +340,14 @@ impl Instance {
                     points.extend([centre, rim(k), rim(k + 1)]);
                 }
                 out.push(Item::Triangles { points, colour });
+                if let Some(colour) = outline {
+                    out.push(Item::Line {
+                        // Closed on its first point exactly.
+                        points: (0..n).map(rim).chain([rim(0)]).collect(),
+                        width: OUTLINE,
+                        colour,
+                    });
+                }
                 if let Some(a) = angle {
                     out.push(Item::Line {
                         points: vec![centre, [centre[0] + r * a.cos(), centre[1] + r * a.sin()]],
@@ -373,6 +401,7 @@ mod tests {
             width: 2.0,
             height: 1.0,
             colour: C,
+            outline: None,
         };
         let mut out = Vec::new();
         b.mesh(100.0, &mut out);
@@ -406,6 +435,7 @@ mod tests {
             width: 2.0,
             height: 1.0,
             colour: C,
+            outline: None,
         };
         let e = 1e-9;
         assert!(flat.contains([2.0, 1.5], 1.0));
@@ -423,6 +453,7 @@ mod tests {
             radius: 0.5,
             angle: Some(PI),
             colour: C,
+            outline: None,
         };
         let pieces = |scale: f64| {
             let mut out = Vec::new();
@@ -526,5 +557,61 @@ mod tests {
         };
         assert!(dot.contains([1.0, 3.0], 1.0));
         assert!(!dot.contains([1.0, 3.5], 1.0));
+    }
+
+    #[test]
+    fn an_outline_is_a_closed_line_around_a_box_or_a_disc() {
+        // ADR 0116: filled shapes told apart by a line around each.
+        let b = Instance::Box {
+            centre: [0.0, 0.0],
+            angle: 0.0,
+            width: 2.0,
+            height: 1.0,
+            colour: C,
+            outline: Some(Color32::BLACK),
+        };
+        let mut out = Vec::new();
+        b.mesh(100.0, &mut out);
+        let Item::Line {
+            points,
+            width,
+            colour,
+        } = &out[1]
+        else {
+            panic!("{out:?}");
+        };
+        assert_eq!((*width, *colour), (OUTLINE, Color32::BLACK));
+        assert_eq!(points.len(), 5);
+        assert_eq!(points[0], points[4]);
+        assert!(points
+            .iter()
+            .all(|p| p[0].abs() == 1.0 && p[1].abs() == 0.5));
+        let d = Instance::Disc {
+            centre: [0.0, 0.0],
+            radius: 0.5,
+            angle: None,
+            colour: C,
+            outline: Some(Color32::BLACK),
+        };
+        let mut out = Vec::new();
+        d.mesh(100.0, &mut out);
+        let Item::Line { points, .. } = &out[1] else {
+            panic!("{out:?}");
+        };
+        assert_eq!(points.first(), points.last());
+        assert!(points
+            .iter()
+            .all(|p| (p[0].hypot(p[1]) - 0.5).abs() < 1e-12));
+        // Without one, only the fill.
+        let mut out = Vec::new();
+        Instance::Disc {
+            centre: [0.0, 0.0],
+            radius: 0.5,
+            angle: None,
+            colour: C,
+            outline: None,
+        }
+        .mesh(100.0, &mut out);
+        assert_eq!(out.len(), 1);
     }
 }

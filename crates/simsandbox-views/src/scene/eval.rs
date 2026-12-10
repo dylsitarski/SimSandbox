@@ -89,7 +89,7 @@ impl Read {
 
 /// The primitive drawn from one instance's attribute values (in the
 /// order the primitive declares them, NaN for an unbound optional one).
-fn instance(primitive: &str, v: &[f64], colour: Color32) -> Instance {
+fn instance(primitive: &str, v: &[f64], colour: Color32, outline: Option<Color32>) -> Instance {
     match primitive {
         "points" => Instance::Point {
             at: [v[0], v[1]],
@@ -108,6 +108,7 @@ fn instance(primitive: &str, v: &[f64], colour: Color32) -> Instance {
             width: v[3],
             height: v[4],
             colour,
+            outline,
         },
         // A rod is a box along its two ends (ADR 0116 point 2).
         "rods" => {
@@ -118,6 +119,7 @@ fn instance(primitive: &str, v: &[f64], colour: Color32) -> Instance {
                 width: dx.hypot(dy),
                 height: v[4],
                 colour,
+                outline,
             }
         }
         "discs" => Instance::Disc {
@@ -125,6 +127,7 @@ fn instance(primitive: &str, v: &[f64], colour: Color32) -> Instance {
             radius: v[2],
             angle: v[3].is_finite().then_some(v[3]),
             colour,
+            outline,
         },
         other => unreachable!("no primitive '{other}'"),
     }
@@ -199,11 +202,19 @@ impl Scene {
                 None => vec![None],
             };
             let colour_at = layer.primitive.attribute("colour");
+            let outline_at = layer.primitive.attribute("outline");
             for id in rows {
                 let mut values = Vec::with_capacity(reads.len());
                 let mut colour = None;
+                let mut outline = None;
                 let mut ok = true;
                 for (a, r) in reads.iter().enumerate() {
+                    if Some(a) == outline_at {
+                        // Optional: unbound, or unreadable, no line.
+                        outline = r.as_ref().and_then(|r| r.colour(id));
+                        values.push(f64::NAN);
+                        continue;
+                    }
                     if Some(a) == colour_at {
                         colour = r.as_ref().and_then(|r| r.colour(id));
                         ok &= colour.is_some();
@@ -233,7 +244,7 @@ impl Scene {
                 out.push(Placed {
                     layer: k,
                     id,
-                    shape: instance(layer.primitive.name, &values, colour).moved(pose),
+                    shape: instance(layer.primitive.name, &values, colour, outline).moved(pose),
                 });
             }
         }

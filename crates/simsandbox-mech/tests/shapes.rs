@@ -181,6 +181,11 @@ fn the_picture_draws_each_shape_true_to_size() {
         )
     );
     assert_eq!(drawn("wheel", "discs")["radius"], json!("$wheel_radius"));
+    // Each shape outlined, so overlapping bodies are told apart.
+    for (body, draw) in [("cart", "boxes"), ("pole", "rods"), ("wheel", "discs")] {
+        assert_eq!(drawn(body, draw)["outline"], json!("$outline"), "{body}");
+    }
+    assert_eq!(t["params"]["outline"]["value"], "black");
     // Every size is an input of the template, bound to the parameter of
     // that name.
     for n in ["cart_size_x", "pole_end_y", "pole_width", "wheel_radius"] {

@@ -106,6 +106,13 @@ const COLOUR: Attribute = attr(
     "A number through the colour scale (0 dark to 1 bright, clamped), or a palette name",
 );
 
+const OUTLINE: Attribute = attr(
+    "outline",
+    Kind::Colour,
+    Unbound::Nothing,
+    "A line around it, 1.5 points wide, in this colour or palette name; none if unbound",
+);
+
 /// The colour of anything not given one.
 pub const DEFAULT_COLOUR: &str = "sky";
 
@@ -158,6 +165,7 @@ pub const PRIMITIVES: &[Primitive] = &[
             attr("width", Kind::Length, Unbound::Required, "Along its own x"),
             attr("height", Kind::Length, Unbound::Required, "Along its own y"),
             COLOUR,
+            OUTLINE,
         ],
     },
     Primitive {
@@ -175,6 +183,7 @@ pub const PRIMITIVES: &[Primitive] = &[
                 "Thickness, across the bar",
             ),
             COLOUR,
+            OUTLINE,
         ],
     },
     Primitive {
@@ -191,6 +200,7 @@ pub const PRIMITIVES: &[Primitive] = &[
                 "Where a mark from the centre points; no mark if unbound",
             ),
             COLOUR,
+            OUTLINE,
         ],
     },
 ];
