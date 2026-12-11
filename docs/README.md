@@ -175,7 +175,8 @@ This page is the map of every document in the repository and the rules for keepi
 | [decisions/0115-parameters-are-set-inputs-are-wired.md](decisions/0115-parameters-are-set-inputs-are-wired.md) | ADR | Parameters are set, inputs are wired; a node shows its interface |
 | [decisions/0116-mechanism-sketcher.md](decisions/0116-mechanism-sketcher.md) | ADR | A mechanism built in a sketcher, its block's own editor |
 | [decisions/0117-joint-limits-and-located-events.md](decisions/0117-joint-limits-and-located-events.md) | ADR | Joint limits as hard stops; events located within a step |
-| [decisions/0118-definitions-is-the-block-editor.md](decisions/0118-definitions-is-the-block-editor.md) | ADR | Definitions is where a block is edited; a double-click opens it; the Inspector retires (proposed) |
+| [decisions/0118-definitions-is-the-block-editor.md](decisions/0118-definitions-is-the-block-editor.md) | ADR | Definitions is where a block is edited; a double-click opens it; the Inspector retires |
+| [decisions/0119-mechanism-editor-shows-the-selection.md](decisions/0119-mechanism-editor-shows-the-selection.md) | ADR | The mechanism editor shows the selection; bodies and joints selected apart; the file form kept |
 | [decisions/0088-activation.md](decisions/0088-activation.md) | Decision record | Activation of used models and studies: `activate` modes and `restart` |
 | [decisions/0089-native-code-for-typed-equations.md](decisions/0089-native-code-for-typed-equations.md) | Decision record | Native code for typed equations: generated Rust compiled where a toolchain exists |
 | [decisions/0090-one-engine-for-nested-models.md](decisions/0090-one-engine-for-nested-models.md) | Decision record | One engine for nested models: the merged simulator |
@@ -201,6 +202,7 @@ This page is the map of every document in the repository and the rules for keepi
 | --- | --- | --- |
 | [guides/development-setup.md](guides/development-setup.md) | Guide | Toolchain on Windows, macOS, Linux and WSL; commands |
 | [guides/changing-the-file-format.md](guides/changing-the-file-format.md) | Guide | Adding to or changing the model file format without breaking older files |
+| [guides/building-a-mechanism.md](guides/building-a-mechanism.md) | Guide | Building a mechanism by drawing it in its sketcher, trying it, choosing its ports; the same headless |
 | [guides/headless.md](guides/headless.md) | Guide | Describe, check, run and render models from the CLI and Python, with the JSON formats |
 | [guides/verification-policy.md](guides/verification-policy.md) | Guide | Rules and tests every numerical method must meet |
 | [guides/adding-an-integrator.md](guides/adding-an-integrator.md) | Guide | Worked steps for adding a method to the equation domain |
@@ -222,6 +224,7 @@ This page is the map of every document in the repository and the rules for keepi
 | [sessions/2026-11-20-mechanism-block.md](sessions/2026-11-20-mechanism-block.md) | Session note | The mechanism block built (ADR 0103, ADR 0105): `simsandbox-mech`, the `bodies` field, the cart-pole example |
 | [sessions/2026-11-25-encapsulation.md](sessions/2026-11-25-encapsulation.md) | Session note | The interface direction revisited; ADRs 0110 (encapsulated models) and 0111 (a declarative modelling language) accepted |
 | [sessions/2026-12-08-exposure-at-the-top-level.md](sessions/2026-12-08-exposure-at-the-top-level.md) | Session note | Ports exposed to models using this one by a click at the top level too (ADR 0074 amended) |
+| [sessions/2026-12-11-definitions-editor.md](sessions/2026-12-11-definitions-editor.md) | Session note | ADR 0118 (Definitions as the block editor) and ADR 0119 (the mechanism editor shows the selection) accepted; ADR 0116 finished with its guide |
 | [sessions/2026-12-10-mechanism-sketcher.md](sessions/2026-12-10-mechanism-sketcher.md) | Session note | ADR 0116 accepted; step 1: bodies' shapes, Mass from shape, `render --definition` |
 | [sessions/2026-12-10-joint-limits.md](sessions/2026-12-10-joint-limits.md) | Session note | ADR 0117: joint limits as hard stops, events located within a step; the cart-pole's scene from its mechanism's picture |
 | [sessions/2026-11-19-vector-registers-after-faer.md](sessions/2026-11-19-vector-registers-after-faer.md) | Session note | Why typed models slowed after implicit methods ran: faer's AVX kernels and `vzeroupper` |

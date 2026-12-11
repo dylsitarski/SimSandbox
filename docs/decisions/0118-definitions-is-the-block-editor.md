@@ -1,6 +1,6 @@
 # 0118 — Definitions is where a block is edited; the Inspector retires
 
-- **Status:** Accepted (owner, 2026-12-11). Point 3 was rewritten at acceptance: the mechanism's other information is not a tree, and how to show it is [Q70](../open-questions.md). Point 6's layout was changed: Controls and Definitions share the left dock as tabs.
+- **Status:** Accepted (owner, 2026-12-11). Point 3 was rewritten at acceptance: the mechanism's other information is not a tree, and how to show it is [Q70](../open-questions.md), answered by [ADR 0119](0119-mechanism-editor-shows-the-selection.md). Point 6's layout was changed: Controls and Definitions share the left dock as tabs.
 - **Date:** 2026-12-11
 
 ## Context

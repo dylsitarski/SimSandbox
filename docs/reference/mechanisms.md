@@ -1,5 +1,7 @@
 # Mechanisms (`mech.planar`)
 
+To build one step by step, see [building a mechanism by sketching](../guides/building-a-mechanism.md).
+
 A tree of rigid bodies in the plane, each hanging from its parent (or the ground) by a joint that turns, slides or is welded. One block holds one tree; its state is the joints' coordinates and rates. The decisions are [ADR 0103](../decisions/0103-rigid-body-engine.md) (the solver) and [ADR 0105](../decisions/0105-mechanism-file-form.md) (this form); `simsandbox describe mech.planar` prints this page.
 
 ## The `bodies` rows

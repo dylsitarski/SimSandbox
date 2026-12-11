@@ -200,3 +200,4 @@ Mechanisms are spatial, so the editor for them should be too. 2D mechanism edito
     - The session's `Edit::RepeatBody`.
     - Python's `repeat_body`.
     - The app's harness: Try plays without presses and ends; tags at the pin and centre; `show_edit` keeps what was shown.
+- **Step 6 (2026-12-11): docs.** [Building a mechanism by sketching](../guides/building-a-mechanism.md), a guide: the cart and pole drawn, adjusted, tried and its ports chosen; a chain by Repeat; the same headless, its Python example run as written. The mechanisms reference and the headless guide link it. The order of work is done.
