@@ -818,7 +818,7 @@ impl DiagramTab {
         ui.horizontal(|ui| {
             if ui
                 .add_enabled(!self.undo.is_empty(), egui::Button::new("Undo"))
-                .on_hover_text("Undo the last canvas edit (Ctrl+Z)")
+                .on_hover_text("Undo the last edit of the model (Ctrl+Z, from any pane)")
                 .clicked()
             {
                 step = Some(true);
@@ -901,20 +901,8 @@ impl DiagramTab {
             ui.add(egui::Label::new(egui::RichText::new(hint).weak()).truncate())
                 .on_hover_text(hint);
         });
-        let typing = ui.ctx().egui_wants_keyboard_input();
-        if !typing {
-            use egui::{Key, KeyboardShortcut, Modifiers};
-            let redo = KeyboardShortcut::new(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z);
-            let redo_y = KeyboardShortcut::new(Modifiers::COMMAND, Key::Y);
-            let undo = KeyboardShortcut::new(Modifiers::COMMAND, Key::Z);
-            ui.input_mut(|i| {
-                if i.consume_shortcut(&redo) || i.consume_shortcut(&redo_y) {
-                    step = Some(false);
-                } else if i.consume_shortcut(&undo) {
-                    step = Some(true);
-                }
-            });
-        }
+        // Ctrl+Z and Ctrl+Shift+Z are the app's, whatever pane is shown
+        // (`SimApp::shortcuts`, ADR 0118).
         // "Arrange by role" (the Structure lens, ADR 0108 point 3): every
         // node moved at once, one edit.
         if arrange {
@@ -1057,17 +1045,12 @@ impl DiagramTab {
             };
             let node = d.node(&name).map(|k| d.nodes[k].clone());
             match node {
-                // A used model opens to its file, as written (ADR 0066); a
-                // study to the model it studies (ADR 0070).
-                Some(n)
-                    if (n.kind == NodeKind::Use || n.type_name == simsandbox_file::STUDY)
-                        && self.scope == Scope::Model =>
-                {
+                // A used model opens to its file, as written (ADR 0066). A
+                // study opens its design in Definitions (ADR 0118), which
+                // enters the model it studies (ADR 0070).
+                Some(n) if n.kind == NodeKind::Use && self.scope == Scope::Model => {
                     // Also a use inside an expanded one (`p/one`).
-                    self.inside = name.split('/').map(str::to_string).collect();
-                    self.inside_cache = None;
-                    self.canvas.selected = None;
-                    self.canvas.refit();
+                    self.enter(name.split('/').map(str::to_string).collect());
                     return out;
                 }
                 // A block inside an expanded use: `use/path::block`.
@@ -1145,6 +1128,14 @@ impl DiagramTab {
             self.undo.remove(0);
         }
         self.redo.clear();
+    }
+
+    /// Open the model used or studied at `path` to see inside it.
+    pub fn enter(&mut self, path: Vec<String>) {
+        self.inside = path;
+        self.inside_cache = None;
+        self.canvas.selected = None;
+        self.canvas.refit();
     }
 
     /// Undo (`back`) or redo one canvas edit.

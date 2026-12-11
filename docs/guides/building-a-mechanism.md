@@ -4,7 +4,7 @@ How to build a planar mechanism (`mech.planar`) by drawing it in its sketcher, t
 
 ## Open the sketcher
 
-Add a block of type `mech.planar` on the diagram, select it and open the **Definitions** tab. To open a file there directly:
+Add a block of type `mech.planar` on the diagram and double-click it: its sketcher opens in **Definitions**, a tab beside the Controls on the left. To open a file there directly:
 
 ```bash
 simsandbox-app FILE --view definitions --select BLOCK
@@ -29,7 +29,7 @@ The sketch is the mechanism at its start pose, true to size, y up, on a grid wit
 6. **Try it.** Press **Try**. The mechanism falls under gravity for 3 s, alone, with nothing wired, and then returns to the start. Nothing is recorded. If it stops early, the line under the tools says why.
 7. **Choose its ports.** With the pole selected, **Ports of pole and pin1** lists the joint's angle, rate and torque, the body's loads and the pose rows. Tick **On the node** for each port the diagram node should show, such as the cart's position and force or the pole's angle and rate. The sketch tags the ports shown. Then wire them on the diagram: a controller reading the angle, its output into the cart's force.
 
-Hold Shift while drawing to make a body slide along x rather than turn, and Alt to weld it to what it is drawn on. Every drawing, drag, Repeat and Remove is one edit of the model, undone as one: Ctrl+Z (⌘Z) while the Diagram tab is shown, as undo is handled there for now.
+Hold Shift while drawing to make a body slide along x rather than turn, and Alt to weld it to what it is drawn on. Every drawing, drag, Repeat and Remove is one edit of the model, undone as one: Ctrl+Z (⌘Z), from any pane.
 
 ## Example: a chain
 

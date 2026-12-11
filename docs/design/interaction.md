@@ -46,7 +46,7 @@ The diagram is where a person builds a model (owner, 2026-11-29; [ADR 0115](../d
 - **A node shows what is fed and what is read:** the inputs and outputs the model chooses (**On the node…**), and every wired port. Values are not on nodes: they are in the Inspector, the Controls and the Definitions pane.
 - **A wire feeds an input.** Parameters are set (by a person, a slider, a study, a schedule). A value that must be driven is made an input (**Make an input…**), keeping its value as its default.
 - **Split a node that does two things.** The cart-pole's controller holds a balancing law and a grab spring: two parts, the spring a model used, so it can be used again.
-- **Detail is inside:** a deeper level of the diagram (a used model, ADR 0110) or the block's own editor (the Definitions pane, ADR 0108).
+- **Detail is inside:** a deeper level of the diagram (a used model, ADR 0110) or the block's own editor (the Definitions pane, ADR 0108). A double-click on a node opens it: a used model's level, any other node's definition ([ADR 0118](../decisions/0118-definitions-is-the-block-editor.md)). By default Definitions is a tab beside the Controls in the left dock, so it opens beside the diagram.
 
 ## Labels in the UI
 

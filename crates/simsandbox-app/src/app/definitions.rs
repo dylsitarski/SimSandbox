@@ -421,7 +421,17 @@ impl SimApp {
 
     /// A study: its design, as the Inspector edits it.
     fn study_definition(&mut self, ui: &mut egui::Ui, block: &str) {
-        ui.heading(block);
+        ui.horizontal(|ui| {
+            ui.heading(block);
+            if ui
+                .button("Enter its model")
+                .on_hover_text("Open the model it studies on the diagram (ADR 0070)")
+                .clicked()
+            {
+                self.diagram.enter(vec![block.to_string()]);
+                self.focus = Some(Focus::Pane(Pane::Diagram));
+            }
+        });
         let Some(live) = &self.session else {
             return;
         };

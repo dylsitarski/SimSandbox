@@ -1,8 +1,8 @@
 //! "Show definition" (ADR 0108, the Stage): one step from what is picked
 //! to where it is defined. A used model opens on the Overview at its own
-//! level; typed equations, a mechanism's bodies (the picked body's row
-//! open) and a study's design are shown in the Definitions pane; any other
-//! block is shown on the diagram.
+//! level; any block is shown in the Definitions pane (ADR 0118): typed
+//! equations as a sheet, a mechanism's sketch (the picked body's row open),
+//! a study's design, any other block's parameters.
 
 use super::{Focus, SimApp};
 use crate::dock::Pane;
@@ -19,8 +19,8 @@ pub(super) enum Shown {
     Bodies,
     /// The Definitions pane: a study's design.
     Study,
-    /// The diagram, with the block selected.
-    Diagram,
+    /// The Definitions pane: any other block, by its parameters.
+    Parameters,
 }
 
 /// The row of a mechanism's bodies that a name read from it belongs to:
@@ -67,7 +67,7 @@ impl SimApp {
         } else if entry.type_name == simsandbox_file::STUDY {
             Shown::Study
         } else {
-            Shown::Diagram
+            Shown::Parameters
         };
         if !matches!(shown, Shown::Model(_)) {
             self.select(block);
@@ -76,8 +76,7 @@ impl SimApp {
         }
         self.focus = Some(Focus::Pane(match shown {
             Shown::Model(_) => Pane::Overview,
-            Shown::Equations | Shown::Bodies | Shown::Study => Pane::Definitions,
-            Shown::Diagram => Pane::Diagram,
+            _ => Pane::Definitions,
         }));
         Some(shown)
     }
@@ -131,8 +130,13 @@ mod tests {
             app.diagram.canvas.selected,
             Some(crate::canvas::Selection::Block("cartpole".into()))
         );
-        assert_eq!(app.show_definition("hand"), Some(Shown::Diagram));
-        assert_eq!(app.focus, Some(Focus::Pane(Pane::Diagram)));
+        // Any other block too (ADR 0118), with the block selected.
+        assert_eq!(app.show_definition("hand"), Some(Shown::Parameters));
+        assert_eq!(app.focus, Some(Focus::Pane(Pane::Definitions)));
+        assert_eq!(
+            app.diagram.canvas.selected,
+            Some(crate::canvas::Selection::Block("hand".into()))
+        );
         assert_eq!(app.show_definition("nothing"), None);
 
         let mut app = open("Two balancing poles");
@@ -160,5 +164,35 @@ mod tests {
         assert_eq!(app.focus, Some(Focus::Pane(Pane::Definitions)));
         // The sheet, not the text: that is one click further.
         assert!(app.editor.is_none());
+    }
+
+    #[test]
+    fn a_double_click_opens_definitions_and_a_study_enters_from_there() {
+        // ADR 0118 point 1: a node opened at the model's level shows its
+        // definition, selected, whatever its type.
+        let mut app = open("Cart-pole");
+        let m = app.session.as_ref().unwrap().model();
+        app.open_block(&m, "cartpole");
+        assert_eq!(app.focus, Some(Focus::Pane(Pane::Definitions)));
+        assert_eq!(
+            app.diagram.canvas.selected,
+            Some(crate::canvas::Selection::Block("cartpole".into()))
+        );
+        app.open_block(&m, "hand");
+        assert_eq!(
+            app.diagram.canvas.selected,
+            Some(crate::canvas::Selection::Block("hand".into()))
+        );
+        assert!(app.editor.is_none(), "not the equation editor's window");
+
+        // A study shows its design; entering its model is a button there.
+        let mut app = open("Searching for a controller");
+        let m = app.session.as_ref().unwrap().model();
+        app.open_block(&m, "trials");
+        assert_eq!(app.focus, Some(Focus::Pane(Pane::Definitions)));
+        assert!(app.diagram.inside.is_empty());
+        app.diagram.enter(vec!["trials".into()]);
+        assert_eq!(app.diagram.inside, ["trials"]);
+        assert_eq!(app.diagram.canvas.selected, None);
     }
 }

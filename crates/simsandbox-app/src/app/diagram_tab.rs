@@ -255,8 +255,30 @@ impl SimApp {
         }
     }
 
-    /// Open a block's definition: the equation editor for typed equations.
+    /// Undo (`back`) or redo one edit of the model, as the diagram's
+    /// buttons do: Ctrl+Z and Ctrl+Shift+Z from any pane (ADR 0118).
+    pub(super) fn undo_step(&mut self, back: bool) {
+        let Some(live) = &self.session else {
+            return;
+        };
+        let m = live.model();
+        let (speed, views, layout) = (self.speed, self.views.entries(), self.layout());
+        let current = || {
+            let (views, layout) = (views.clone(), layout.clone());
+            live.call(move |s, _| s.save_json_with(speed, Some(views), Some(layout)))?
+        };
+        let outcomes = self.diagram.step(back, &self.registry, &current);
+        self.diagram_outcomes(&m, outcomes);
+    }
+
+    /// Open a block's definition (a double-click on its node, ADR 0118): at
+    /// the model's own level, in Definitions; inside an expanded use
+    /// (`use/path::block`), the equation editor for typed equations.
     pub(super) fn open_block(&mut self, m: &crate::live::Model, name: &str) {
+        if !name.contains("::") {
+            self.show_definition(name);
+            return;
+        }
         // `use/path::block` for a block inside a used model (ADR 0068).
         let inside = match name.split_once("::") {
             Some((path, _)) => {

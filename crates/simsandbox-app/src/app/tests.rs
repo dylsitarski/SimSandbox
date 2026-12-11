@@ -255,15 +255,7 @@ pub(super) fn canvas_edits(app: &mut SimApp, edits: Vec<simsandbox_session::diag
 
 /// Undo (`back`) or redo a canvas edit, as Ctrl+Z and Ctrl+Shift+Z do.
 pub(super) fn canvas_step(app: &mut SimApp, back: bool) {
-    let live = app.session.as_ref().unwrap();
-    let m = live.model();
-    let (speed, views, layout) = (app.speed, app.views.entries(), app.layout());
-    let current = || {
-        let (views, layout) = (views.clone(), layout.clone());
-        live.call(move |s, _| s.save_json_with(speed, Some(views), Some(layout)))?
-    };
-    let outcomes = app.diagram.step(back, &app.registry, &current);
-    app.diagram_outcomes(&m, outcomes);
+    app.undo_step(back);
 }
 
 #[test]
@@ -1784,6 +1776,63 @@ fn model_parameters_set_every_block_using_them() {
 }
 
 #[test]
+fn ctrl_z_undoes_from_any_pane() {
+    // ADR 0118: undo is the app's, not the diagram tab's, so it works
+    // while Definitions is in front.
+    use simsandbox_session::diagram::Edit;
+    let mut app = SimApp::new(None, None, None, None);
+    let k = EXAMPLES
+        .iter()
+        .position(|e| e.name.contains("Cruise"))
+        .unwrap();
+    app.open_example(k);
+    canvas_edits(
+        &mut app,
+        vec![Edit::Move {
+            block: "car".into(),
+            at: [520.0, 310.0],
+        }],
+    );
+    let at = |app: &SimApp| {
+        let live = app.session.as_ref().unwrap();
+        live.sync();
+        let m = live.model();
+        m.file
+            .blocks
+            .iter()
+            .find(|b| b.name == "car")
+            .unwrap()
+            .canvas
+    };
+    assert_eq!(at(&app), Some([520.0, 310.0]));
+    let key = |shift: bool| egui::Event::Key {
+        key: egui::Key::Z,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers {
+            command: true,
+            ctrl: true,
+            shift,
+            ..Default::default()
+        },
+    };
+    let ctx = egui::Context::default();
+    let press = |app: &mut SimApp, shift: bool| {
+        let input = egui::RawInput {
+            events: vec![key(shift)],
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, |ui| app.shortcuts(ui));
+        out.textures_delta.clear();
+    };
+    press(&mut app, false);
+    assert_ne!(at(&app), Some([520.0, 310.0]));
+    press(&mut app, true);
+    assert_eq!(at(&app), Some([520.0, 310.0]));
+}
+
+#[test]
 fn the_dock_fitting_itself_to_the_window_is_not_an_edit() {
     let mut app = SimApp::new(None, None, None, None);
     let k = EXAMPLES
@@ -1791,21 +1840,21 @@ fn the_dock_fitting_itself_to_the_window_is_not_an_edit() {
         .position(|e| e.name.contains("Cruise"))
         .unwrap();
     app.open_example(k);
-    let frame = |app: &mut SimApp, ctx: &egui::Context, height: f32| {
+    let frame = |app: &mut SimApp, ctx: &egui::Context, width: f32, height: f32| {
         let input = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(
                 egui::Pos2::ZERO,
-                egui::vec2(1000.0, height),
+                egui::vec2(width, height),
             )),
             ..Default::default()
         };
         let mut out = ctx.run_ui(input, |ui| app.docked(ui));
         out.textures_delta.clear();
     };
-    // A short window: the splits are fitted to the panes' contents.
+    // A small window: the splits are fitted to the panes' contents.
     let ctx = egui::Context::default();
     for _ in 0..3 {
-        frame(&mut app, &ctx, 260.0);
+        frame(&mut app, &ctx, 300.0, 260.0);
     }
     assert!(app.dock_settled.is_some(), "the dock did not fit itself");
     assert!(!app.has_unsaved(), "fitting the dock is not an edit");

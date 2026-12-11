@@ -605,6 +605,25 @@ impl SimApp {
             });
             return;
         }
+        // Undo and redo, from any pane (ADR 0118): not while typing, where
+        // the field has its own.
+        if self.session.is_some() && !ui.ctx().egui_wants_keyboard_input() {
+            let redo = KeyboardShortcut::new(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z);
+            let redo_y = KeyboardShortcut::new(Modifiers::COMMAND, Key::Y);
+            let undo = KeyboardShortcut::new(Modifiers::COMMAND, Key::Z);
+            let step = ui.input_mut(|i| {
+                if i.consume_shortcut(&redo) || i.consume_shortcut(&redo_y) {
+                    Some(false)
+                } else if i.consume_shortcut(&undo) {
+                    Some(true)
+                } else {
+                    None
+                }
+            });
+            if let Some(back) = step {
+                self.undo_step(back);
+            }
+        }
         // The more specific shortcut first, so Ctrl+Shift+S is not taken as Ctrl+S.
         if ui.input_mut(|i| i.consume_shortcut(&save_as)) && self.session.is_some() {
             self.save_as_dialog();

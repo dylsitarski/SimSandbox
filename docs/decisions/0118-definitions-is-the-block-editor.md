@@ -82,3 +82,20 @@ Headless is unchanged: `explain --definition BLOCK` already gives a block's defi
 4. The mechanism's compact display, once Q70 is answered (point 3).
 5. The model's own definition and a view's (point 4); pins on every value row and the search field (point 5).
 6. Filters, probes and the recorder in Definitions; the Inspector removed (point 6).
+
+## Built
+
+- **Step 1 (2026-12-11): the double-click and the layout.**
+  - **Double-click:** at the model's own level, a double-click on a block or study node shows its definition (`SimApp::open_block` → `show_definition`), selected, with Definitions in front. A used model still opens at its level. Inside an expanded use (`use/path::block`), typed equations still open the equation editor window until step 3.
+  - **Show definition:** every block that is not a use now shows in Definitions (`Shown::Parameters` for a block with no editor of its own), no longer on the diagram.
+  - **A study** shows its design, with **Enter its model** (`Diagram::enter`), which opens the model it studies on the diagram.
+  - **Layout:** `Dock::standard` makes the left a stack of tabs: Controls (in front), Definitions and the Inspector, at full height, 35 % of the width. The right is the Overview, the views and the Diagram. A saved arrangement without Definitions gains it behind the Controls, in their stack.
+  - **Undo from any pane:** Ctrl+Z and Ctrl+Shift+Z (or Ctrl+Y) moved from the Diagram tab to the app's shortcuts (`SimApp::shortcuts` → `undo_step`). They are not taken while a field has the keyboard.
+  - **Deviations:**
+    - The Inspector joins the same stack as a third tab, rather than staying below the Controls, so Definitions has the full height. Controls and the Inspector are no longer seen together by default. The Inspector is being emptied (step 6), and either can be dragged out.
+    - Filters, probes, the recorder and views keep their windows until step 6, as Definitions cannot show them yet.
+  - **Tests:**
+    - Opening a block, another block and a study, and entering the study's model.
+    - The standard arrangement, and an older one gaining Definitions beside the Controls.
+    - Ctrl+Z and Ctrl+Shift+Z through the app's shortcuts.
+    - The dock still fitting itself to a small window without counting as an edit.
