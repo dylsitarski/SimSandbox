@@ -63,4 +63,5 @@
 - A drawn track has stops at its ends (ADR 0117); a slide drawn without a track has none.
 - Try's numbers are in `simsandbox-session/src/definition.rs` (`TRY_SECONDS`, `TRY_DT`, `TRY_KEEP`); Try runs once on the press, so a large mechanism blocks the frame while it runs (not measured).
 - `interface::port_states` and `show_edit` are shared by the Inspector's On the node menu and the sketch's port list.
-- Next: step 6, the docs (a guide to building a mechanism by sketching).
+- 2026-12-11: the owner asked that a double-click open Definitions and that Definitions become where a block is edited, and asked whether it should replace the Inspector: drafted as [ADR 0118](../decisions/0118-definitions-is-the-block-editor.md) (proposed). "Pipeline tree" for the mechanism is read there as one tree of bodies and joints opening to their columns and ports; the owner is to confirm.
+- Next: step 6, the docs (a guide to building a mechanism by sketching), or ADR 0118 once accepted.
