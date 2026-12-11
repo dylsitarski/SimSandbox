@@ -1,6 +1,6 @@
 # 0118 — Definitions is where a block is edited; the Inspector retires
 
-- **Status:** Proposed. Points 1–3 are the owner's direction (2026-12-11). Points 4–6, which retire the Inspector, are the agent's recommendation and wait for the owner.
+- **Status:** Accepted (owner, 2026-12-11). Point 3 was rewritten at acceptance: the mechanism's other information is not a tree, and how to show it is [Q70](../open-questions.md). Point 6's layout was changed: Controls and Definitions share the left dock as tabs.
 - **Date:** 2026-12-11
 
 ## Context
@@ -15,7 +15,7 @@ The owner (2026-12-11) asked for these changes:
 
 - a double-click on a node opens the Definitions editor;
 - Definitions becomes the main way to edit within a block type, so the equation editor and the other editors move there;
-- the mechanism editor unifies what the picture does not show into one tree;
+- the mechanism editor shows what the picture does not more compactly;
 - the owner asked whether Definitions should replace the Inspector. The Inspector shows every block at once, which is unfocused clutter. But it also holds model-level things, such as pinning controls, that need a home.
 
 What the Inspector holds, by scope:
@@ -50,18 +50,17 @@ Recommended: **B**, in steps, removing the Inspector only when nothing is left i
    - its interface: On the node, Make an input or parameter.
 
    The equation editor window retires: the equations are edited as text in place in the sheet, with the syntax help and errors at their line. Data…, probe and recorder settings move to their nodes' definitions in later steps. The editor registry (`Editor` on `TypeInfo`, ADR 0116 point 1) names which one opens, so a plugin's type can bring its own.
-3. **A mechanism's editor is the sketch and one tree** (owner). This is the agent's reading of "a pipeline tree", to confirm. Today the tree graph, the bodies table and the selected body's ports are three things. They become one tree from the ground. Each node is a body and the joint it hangs by, named and typed on one line. It opens to:
-   - the joint: kind, `at`, `turn`, `start`, rate, stops, damping and stiffness;
-   - the body: shape and sizes, mass, centre, inertia and Mass from shape;
-   - the ports, each with On the node.
+3. **A mechanism's editor is the sketch, with its other information kept focused** (owner). What the picture does not show (joint settings, masses, stops, ports) must be shown more compactly than today's tree graph, bodies table and ports list. It is **not** a tree grouping each body with its joint (owner, 2026-12-11):
+   - bodies and joints are separate things, and a body may carry several joints;
+   - a tree cannot show closed loops, which a mechanism must be able to hold later ([ADR 0103](0103-rigid-body-engine.md) point 5).
 
-   The sketch and the tree share one selection. Drag in the tree to reparent, as a pin dropped on a body does in the sketch. Rows stay in tree order (ADR 0116 step 4). The flat table goes from Definitions; it stays in the file and headless.
-4. **With nothing selected, Definitions shows the model itself** (recommended). It lists the model's own parameters and the form to declare one. It also lists the outputs the model offers to models that use it, and its uses tables. A selected view shows its layers and bindings, now the Inspector's scene section. A draft shows what it waits for.
-5. **What the Inspector alone does moves out** (recommended):
+   How to show it is [Q70](../open-questions.md). Until it is answered, the sketch, the tree graph, the table and the ports list stay as ADR 0116 built them.
+4. **With nothing selected, Definitions shows the model itself.** It lists the model's own parameters and the form to declare one. It also lists the outputs the model offers to models that use it, and its uses tables. A selected view shows its layers and bindings, now the Inspector's scene section. A draft shows what it waits for.
+5. **What the Inspector alone does moves out:**
    - **Pinning:** every value row has a pin, wherever it is drawn: Definitions and the Overview. Controls stays as the run's panel of pinned values. It is the dashboard, not an editor.
    - **Search:** a field in the top bar finds any parameter, input or block by name. Choosing one selects its block, opens its definition and scrolls to the row.
    - **Seeing every parameter at once:** the Overview's card already lists the parts' parameters by role, and stays the place for that.
-6. **The Inspector is removed when it is empty** (recommended). Until then it shrinks step by step: each part removed once its home is built. The default layout puts Definitions beside the Diagram, docked side by side, where the Inspector was. A double-click then edits without hiding the diagram. Definitions can still be popped out or made a tab.
+6. **The Inspector is removed when it is empty.** Until then it shrinks step by step: each part removed once its home is built. In the default layout, **Controls and Definitions are tabs of the left dock** (owner, 2026-12-11), so a double-click brings Definitions to the front beside the diagram, at the dock's full height. Docking Definitions under Controls, where the Inspector is, was rejected: Controls is narrow, so Definitions would be squashed both ways. The dock can be widened, and Definitions popped out or moved like any pane.
 
 Headless is unchanged: `explain --definition BLOCK` already gives a block's definition. With no block given, it gives the model's own (point 4). This follows [ADR 0039](0039-ai-agent-access.md).
 
@@ -69,7 +68,7 @@ Headless is unchanged: `explain --definition BLOCK` already gives a block's defi
 
 - One block is edited in one place. The diagram is for structure and Definitions for contents.
 - The equation editor, Data…, the probe editor and the recorder editor stop being separate windows; their code moves into Definitions' sections.
-- The mechanism's three lists become one tree, and its table leaves the app.
+- The mechanism's compact display waits for Q70; it may need a file form with joints apart from bodies ([ADR 0105](0105-mechanism-file-form.md) has one row per body and its joint).
 - Tests that drive the Inspector move to Definitions as each part moves.
 - The interface report's "Inspector by intent" ([ADR 0108](0108-interface-synchronized-projections.md)) is kept as the order of Definitions' rows, not as a panel. ADR 0108 is amended, not superseded: its projections stay.
 
@@ -77,9 +76,9 @@ Headless is unchanged: `explain --definition BLOCK` already gives a block's defi
 
 **Order of work:**
 
-1. Double-click opens Definitions (point 1) for blocks, studies and used models' interfaces; the default layout docks it beside the Diagram.
+1. Double-click opens Definitions (point 1) for blocks, studies and used models' interfaces; the default layout puts Controls and Definitions as tabs of the left dock.
 2. Definitions shows the block's intent, parameters and interface (point 2); the Inspector's selected section goes.
 3. Equations edited in place; the equation editor window goes.
-4. The mechanism's one tree (point 3); its table, tree graph and ports list go from Definitions.
+4. The mechanism's compact display, once Q70 is answered (point 3).
 5. The model's own definition and a view's (point 4); pins on every value row and the search field (point 5).
 6. Filters, probes and the recorder in Definitions; the Inspector removed (point 6).
