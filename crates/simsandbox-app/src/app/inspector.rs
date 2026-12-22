@@ -259,7 +259,26 @@ impl SimApp {
             if let Some(tile) = self.inspected_scene() {
                 self.scene_section(ui, tile);
             }
-            if !picked.is_empty() {
+            // One block of the model is edited in Definitions (ADR 0118
+            // step 2); several, a block inside a used model or a study, and
+            // a draft are still shown here.
+            let defined = match picked.as_slice() {
+                [(None, name)] => block_entry(&m.file, None, name).map(|b| b.name.clone()),
+                _ => None,
+            };
+            if let Some(name) = defined {
+                ui.horizontal(|ui| {
+                    ui.strong(format!("Selected: {name}"));
+                    if ui
+                        .small_button("Edit in Definitions")
+                        .on_hover_text("Its definition, parameters and interface (ADR 0118)")
+                        .clicked()
+                    {
+                        self.focus = Some(Focus::Pane(crate::dock::Pane::Definitions));
+                    }
+                });
+                ui.add_space(6.0);
+            } else if !picked.is_empty() {
                 self.selected_section(ui, &m, &picked, &keys, folder, &mut c);
             }
             let small = m.params.len() <= 16;
@@ -676,6 +695,86 @@ impl SimApp {
                     ));
             }
         }
+    }
+
+    /// A block of the model in Definitions, first (ADR 0118 point 2): an
+    /// agent's mark until reviewed, then what it does with Plot, Draw,
+    /// Wire into it and its interface; a study or use, its interface.
+    pub(super) fn block_intent(&mut self, ui: &mut egui::Ui, name: &str) {
+        let Some(live) = self.session.as_ref() else {
+            return;
+        };
+        let m = live.model();
+        let Some(b) = block_entry(&m.file, None, name).cloned() else {
+            return;
+        };
+        drop(m);
+        let mut c = Collected::default();
+        if b.agent {
+            if let Some(e) = agent_mark(ui, "this block", &b.name) {
+                c.canvas.push((Scope::Model, e));
+            }
+        }
+        if b.is_use() {
+            // A use's interface is its own level's (ADR 0110).
+        } else if b.type_name == simsandbox_file::STUDY {
+            ui.horizontal(|ui| self.interface_menus(ui, name));
+        } else {
+            self.what_it_does(ui, name);
+        }
+        self.apply_collected(c);
+    }
+
+    /// A block of the model in Definitions, after its editor (ADR 0118
+    /// point 2): its parameters and inputs by intent, as the Inspector
+    /// ordered them, then its units and file. A study's design and a use's
+    /// values are their own sections.
+    pub(super) fn block_parameters(&mut self, ui: &mut egui::Ui, name: &str) {
+        let Some(live) = self.session.as_ref() else {
+            return;
+        };
+        let m = live.model();
+        let Some(b) = block_entry(&m.file, None, name).cloned() else {
+            return;
+        };
+        if b.is_use() || b.type_name == simsandbox_file::STUDY {
+            return;
+        }
+        let folder = self
+            .path
+            .as_deref()
+            .and_then(Path::parent)
+            .map(Path::to_path_buf);
+        let rows: Vec<(String, ParamRow)> = m
+            .params
+            .iter()
+            .filter(|r| r.owner == *name && (self.show_computed || r.formula.is_none()))
+            .map(|r| (r.name.clone(), r.clone()))
+            .collect();
+        let mut c = Collected::default();
+        egui::CollapsingHeader::new(egui::RichText::new("Parameters and inputs").strong())
+            .id_salt(("definition parameters", name))
+            .default_open(true)
+            .show(ui, |ui| {
+                ui.checkbox(&mut self.show_computed, "computed")
+                    .on_hover_text("Also list the values formulas set (shown, not edited)");
+                let mut shown = !rows.is_empty();
+                self.intent_rows(ui, &m, &format!("definition {name}"), &rows, None, &mut c);
+                for e in unit_fields(ui, &b, &mut self.param_edits) {
+                    c.canvas.push((Scope::Model, e));
+                    shown = true;
+                }
+                for e in file_fields(ui, &b, &mut self.param_edits, folder.as_deref()) {
+                    c.canvas.push((Scope::Model, e));
+                }
+                shown |= b.type_name == simsandbox_eq::convert::CONVERT
+                    || b.type_name == simsandbox_eq::file_input::FILE;
+                if !shown {
+                    ui.weak("Nothing to set");
+                }
+            });
+        drop(m);
+        self.apply_collected(c);
     }
 
     /// Carry out what the inspector collected this frame.

@@ -1,0 +1,23 @@
+# 2026-12-22 — ADR 0118 step 2: a block's intent and parameters in Definitions
+
+- **Who:** owner and an agent (Claude Code)
+- **Goal:** build ADR 0118 step 2: Definitions shows the selected block's intent, parameters and interface; the Inspector's selected section goes.
+
+## Done
+
+- ADR 0118 step 2, as its Built section lists: `block_intent` and `block_parameters` in `simsandbox-app/src/app/inspector.rs`, used by the Definitions pane; one heading per block; the read-only parameter list gone; the Inspector points to Definitions for one block of the model.
+- The mechanisms and typed-equations references say where a block is edited now.
+
+## Decided
+
+- The Inspector keeps its selected section for what Definitions cannot show yet (several blocks, blocks inside used models or studies, drafts), so nothing becomes unreachable before steps 5–6.
+- The interface buttons stay with what the block does, at the top (recorded as a deviation in ADR 0118).
+
+## Left open
+
+- ADR 0118 steps 3–6 (STATUS, Next up item 4).
+
+## Notes for the next session
+
+- The session started in a new container: the branch was intact on the remote, but the Python package was not installed (`maturin develop` and `pip install ".[test]"` in `python/` before running its tests).
+- The test helper `painted` (`simsandbox-app/src/app/tests.rs`) collects the text a frame paints, for checking what a pane shows and in what order.

@@ -224,6 +224,7 @@ This page is the map of every document in the repository and the rules for keepi
 | [sessions/2026-11-20-mechanism-block.md](sessions/2026-11-20-mechanism-block.md) | Session note | The mechanism block built (ADR 0103, ADR 0105): `simsandbox-mech`, the `bodies` field, the cart-pole example |
 | [sessions/2026-11-25-encapsulation.md](sessions/2026-11-25-encapsulation.md) | Session note | The interface direction revisited; ADRs 0110 (encapsulated models) and 0111 (a declarative modelling language) accepted |
 | [sessions/2026-12-08-exposure-at-the-top-level.md](sessions/2026-12-08-exposure-at-the-top-level.md) | Session note | Ports exposed to models using this one by a click at the top level too (ADR 0074 amended) |
+| [sessions/2026-12-22-definitions-step-2.md](sessions/2026-12-22-definitions-step-2.md) | Session note | ADR 0118 step 2: a block's intent, parameters and interface in Definitions |
 | [sessions/2026-12-11-definitions-editor.md](sessions/2026-12-11-definitions-editor.md) | Session note | ADR 0118 (Definitions as the block editor) and ADR 0119 (the mechanism editor shows the selection) accepted; ADR 0116 finished with its guide |
 | [sessions/2026-12-10-mechanism-sketcher.md](sessions/2026-12-10-mechanism-sketcher.md) | Session note | ADR 0116 accepted; step 1: bodies' shapes, Mass from shape, `render --definition` |
 | [sessions/2026-12-10-joint-limits.md](sessions/2026-12-10-joint-limits.md) | Session note | ADR 0117: joint limits as hard stops, events located within a step; the cart-pole's scene from its mechanism's picture |

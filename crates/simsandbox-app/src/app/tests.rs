@@ -692,6 +692,80 @@ fn a_block_picked_in_a_model_expanded_in_place_shows_its_values() {
     assert!(app.error.is_none(), "{:?}", app.error);
 }
 
+/// The text a frame of `draw` paints, in one string.
+fn painted(app: &mut SimApp, draw: impl Fn(&mut SimApp, &mut egui::Ui)) -> String {
+    fn walk(shape: &egui::Shape, out: &mut String) {
+        match shape {
+            egui::Shape::Text(t) => {
+                out.push_str(t.galley.text());
+                out.push('\n');
+            }
+            egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, out)),
+            _ => {}
+        }
+    }
+    let ctx = egui::Context::default();
+    let mut text = String::new();
+    // Two frames: the first lays out, collapsing headers open on it.
+    for _ in 0..2 {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(500.0, 2000.0),
+            )),
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, |ui| draw(app, ui));
+        out.textures_delta.clear();
+        text.clear();
+        for c in &out.shapes {
+            walk(&c.shape, &mut text);
+        }
+    }
+    text
+}
+
+#[test]
+fn a_selected_block_is_edited_in_definitions_not_the_inspector() {
+    // ADR 0118 step 2: one block of the model shows what it does, its
+    // editor, then its parameters in Definitions; the Inspector points
+    // there. Several blocks are still the Inspector's.
+    use crate::canvas::Selection;
+    let mut app = SimApp::new(None, None, None, None);
+    let e = EXAMPLES
+        .iter()
+        .find(|e| e.name.starts_with("Cart-pole"))
+        .unwrap();
+    app.open_text(e.name, e.text);
+    app.diagram.canvas.selected = Some(Selection::Block("control".into()));
+    let defined = painted(&mut app, |app, ui| app.definitions_tab(ui));
+    for said in [
+        "control",
+        "Equations",
+        "Plot",
+        "On the node",
+        "Parameters and inputs",
+        "umax",
+    ] {
+        assert!(defined.contains(said), "{said} not in:\n{defined}");
+    }
+    let at = |s: &str| defined.find(s).unwrap();
+    assert!(at("Plot") < at("Equations") && at("Equations") < at("Parameters and inputs"));
+    let inspected = painted(&mut app, |app, ui| app.param_panel(ui));
+    assert!(inspected.contains("Edit in Definitions"), "{inspected}");
+
+    // A block with no editor of its own: its parameters alone.
+    app.diagram.canvas.selected = Some(Selection::Block("hand".into()));
+    let defined = painted(&mut app, |app, ui| app.definitions_tab(ui));
+    assert!(defined.contains("Parameters and inputs"), "{defined}");
+
+    // Several: the Inspector's section, as before.
+    app.diagram.canvas.selected = Some(Selection::Many(vec!["hand".into(), "control".into()]));
+    let inspected = painted(&mut app, |app, ui| app.param_panel(ui));
+    assert!(inspected.contains("Selected: 2 blocks"), "{inspected}");
+    assert!(!inspected.contains("Edit in Definitions"), "{inspected}");
+}
+
 #[test]
 fn the_inspector_draws_selection_search_and_computed_values() {
     use crate::canvas::Selection;

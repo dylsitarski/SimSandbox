@@ -99,3 +99,13 @@ Headless is unchanged: `explain --definition BLOCK` already gives a block's defi
     - The standard arrangement, and an older one gaining Definitions beside the Controls.
     - Ctrl+Z and Ctrl+Shift+Z through the app's shortcuts.
     - The dock still fitting itself to a small window without counting as an edit.
+- **Step 2 (2026-12-22): the block's intent, parameters and interface in Definitions.**
+  - **Definitions** draws, for one selected block of the model, under one heading with its type:
+    - `SimApp::block_intent`: an agent's mark until reviewed, then what it does (`what_it_does`: its summary, Plot, Draw, Wire into it, On the node, Make an input, its method and labels). A study shows its interface menus; a use, nothing here.
+    - its type's editor, as before: the equation sheet, the sketcher, the study's design or a use's level. Each lost its own heading.
+    - `SimApp::block_parameters`: **Parameters and inputs**, by intent as the Inspector ordered them (`intent_rows`: key parameters, then by role), with the computed box, a conversion's units and a file reader's file.
+  - **A block with no editor of its own** shows its parameters there; its read-only list of values (`parameters_definition`) is gone.
+  - **The Inspector** shows "Selected: NAME" with **Edit in Definitions** for one block of the model, in place of its section. It keeps its section for what Definitions cannot show yet: several blocks, a block inside a used model or a study, and a draft waiting for the model to load (step 5).
+  - **Deviation:** the interface (On the node, Make an input) is with what the block does, at the top, not last: they are buttons in one row with Plot and Draw.
+  - **Tests:** what Definitions and the Inspector paint for typed equations (what it does before the equations, before its parameters), a block with no editor, and several blocks still in the Inspector.
+

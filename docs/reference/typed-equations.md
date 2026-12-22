@@ -28,7 +28,7 @@ This block has states `x` and `v`, parameters `k`, `c`, `x0`, `v0` (each 1 unles
 - One statement a line. Blank lines are skipped.
 - **Comments** ([ADR 0109](../decisions/0109-parameter-roles-key-parameters-port-groups.md)): `#` starts a comment, to the end of the line (not inside `"…"`).
   - Comment lines before the first statement are the block's **summary**.
-  - A comment after a statement **describes** what the line declares: a parameter, input or state, or the quantity an equation defines (`dx/dt = v  # position` describes `x`). `describe`, `check` and the Inspector show it.
+  - A comment after a statement **describes** what the line declares: a parameter, input or state, or the quantity an equation defines (`dx/dt = v  # position` describes `x`). `describe`, `check` and the block's parameters in Definitions show it.
   - Other comment lines are skipped.
 - A statement begins with its word and one space (`state x`). The words are not reserved: `param = 4` is a formula defining `param`.
 - **Names** start with a letter or `_` and continue with letters, digits or `_`; any alphabet (`dθ/dt = ω`). Not allowed as names: `t` (time), `pi`, the names of the [functions](#functions), and `n` in a map.

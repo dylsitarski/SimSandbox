@@ -54,28 +54,35 @@ impl SimApp {
             ui.weak(format!("{block} is not in the running model"));
             return;
         };
-        // Its interface in this model (ADR 0115), above its definition.
-        if d["kind"] != "model" {
-            ui.horizontal(|ui| self.interface_menus(ui, &block));
-        }
+        // ADR 0118 point 2: what it does, its type's editor, then its
+        // parameters and inputs; its interface is with what it does.
         egui::ScrollArea::vertical()
             .id_salt("definitions")
-            .show(ui, |ui| match d["kind"].as_str() {
-                Some("equations") => self.equation_sheet(ui, &block, &d),
-                Some("bodies") => self.bodies_definition(ui, &block, &d),
-                Some("study") => self.study_definition(ui, &block),
-                Some("model") => {
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
                     ui.heading(&block);
-                    ui.label(format!(
-                        "A use of {}: its parts are one level down, on the Overview.",
-                        d["model"].as_str().unwrap_or("a model")
-                    ));
-                    if ui.button("Open on the Overview").clicked() {
-                        self.overview_part = block.clone();
-                        self.focus = Some(Focus::Pane(Pane::Overview));
+                    ui.weak(d["type"].as_str().unwrap_or(""));
+                });
+                self.block_intent(ui, &block);
+                ui.separator();
+                match d["kind"].as_str() {
+                    Some("equations") => self.equation_sheet(ui, &block, &d),
+                    Some("bodies") => self.bodies_definition(ui, &block, &d),
+                    Some("study") => self.study_definition(ui, &block),
+                    Some("model") => {
+                        ui.label(format!(
+                            "A use of {}: its parts are one level down, on the Overview.",
+                            d["model"].as_str().unwrap_or("a model")
+                        ));
+                        if ui.button("Open on the Overview").clicked() {
+                            self.overview_part = block.clone();
+                            self.focus = Some(Focus::Pane(Pane::Overview));
+                        }
                     }
+                    _ => {}
                 }
-                _ => self.parameters_definition(ui, &block, &d),
+                ui.add_space(6.0);
+                self.block_parameters(ui, &block);
             });
     }
 
@@ -107,8 +114,7 @@ impl SimApp {
     /// Typed equations as an equation sheet.
     fn equation_sheet(&mut self, ui: &mut egui::Ui, block: &str, d: &Value) {
         ui.horizontal(|ui| {
-            ui.heading(block);
-            ui.weak("typed equations");
+            ui.strong("Equations");
             if ui
                 .button("Edit text")
                 .on_hover_text("Change the equations as text, in the equation editor")
@@ -169,7 +175,6 @@ impl SimApp {
 
     /// A mechanism: its bodies as their table, beside the picture it offers.
     fn bodies_definition(&mut self, ui: &mut egui::Ui, block: &str, d: &Value) {
-        ui.heading(block);
         let open = self
             .mech_open
             .as_ref()
@@ -421,17 +426,14 @@ impl SimApp {
 
     /// A study: its design, as the Inspector edits it.
     fn study_definition(&mut self, ui: &mut egui::Ui, block: &str) {
-        ui.horizontal(|ui| {
-            ui.heading(block);
-            if ui
-                .button("Enter its model")
-                .on_hover_text("Open the model it studies on the diagram (ADR 0070)")
-                .clicked()
-            {
-                self.diagram.enter(vec![block.to_string()]);
-                self.focus = Some(Focus::Pane(Pane::Diagram));
-            }
-        });
+        if ui
+            .button("Enter its model")
+            .on_hover_text("Open the model it studies on the diagram (ADR 0070)")
+            .clicked()
+        {
+            self.diagram.enter(vec![block.to_string()]);
+            self.focus = Some(Focus::Pane(Pane::Diagram));
+        }
         let Some(live) = &self.session else {
             return;
         };
@@ -444,32 +446,6 @@ impl SimApp {
         for e in study_fields(ui, &b, &mut self.param_edits, &keys) {
             self.edit_at(Scope::Model, e);
         }
-    }
-
-    /// Any other block: its parameters, which the Inspector changes.
-    fn parameters_definition(&mut self, ui: &mut egui::Ui, block: &str, d: &Value) {
-        ui.heading(block);
-        ui.weak(format!(
-            "A {} block: defined by its parameters, changed in the Inspector",
-            d["type"].as_str().unwrap_or("")
-        ));
-        egui::Grid::new(("definition params", block))
-            .striped(true)
-            .show(ui, |ui| {
-                for p in d["params"].as_array().into_iter().flatten() {
-                    ui.label(p["name"].as_str().unwrap_or(""));
-                    let v = p["value"]
-                        .as_f64()
-                        .map(simsandbox_session::diagram_paint::format_number);
-                    ui.label(format!(
-                        "{} {}",
-                        v.unwrap_or_default(),
-                        p["unit"].as_str().unwrap_or("")
-                    ));
-                    ui.weak(p["role"].as_str().unwrap_or(""));
-                    ui.end_row();
-                }
-            });
     }
 }
 
