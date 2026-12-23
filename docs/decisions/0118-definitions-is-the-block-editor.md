@@ -108,4 +108,9 @@ Headless is unchanged: `explain --definition BLOCK` already gives a block's defi
   - **The Inspector** shows "Selected: NAME" with **Edit in Definitions** for one block of the model, in place of its section. It keeps its section for what Definitions cannot show yet: several blocks, a block inside a used model or a study, and a draft waiting for the model to load (step 5).
   - **Deviation:** the interface (On the node, Make an input) is with what the block does, at the top, not last: they are buttons in one row with Plot and Draw.
   - **Tests:** what Definitions and the Inspector paint for typed equations (what it does before the equations, before its parameters), a block with no editor, and several blocks still in the Inspector.
+- **Step 3 (2026-12-23): equations edited in place.**
+  - **Edit text** on the equation sheet turns it into the block's equations as text, in Definitions (`SimApp::equation_text`): Apply (or Ctrl+Enter in the text), Cancel, the syntax help folded, and a mistake shown under the text with its line and a mark under its column (`editors::error_at` reads `line N, column M` from the message). Applying keeps parameter values that still exist, as before (`apply_equations`). The Inspector's **Edit equations…** opens the same, selecting the block and bringing Definitions to the front.
+  - **The window** (`equation_editor`) no longer opens for a block of the model.
+  - **Deviation:** the window stays for two things Definitions does not show: a new model typed from **New model…** (no block to show yet), and a block inside a used model (`use/path::block`, edited in that model's file, ADR 0068) until Definitions reaches inside used models.
+  - **Tests:** the sheet, then the text with Apply, Cancel and the help, not also in a window; a mistake kept and shown at its line; put right, applied; Ctrl+Enter applies; New model still in its window; reading line and column from messages.
 

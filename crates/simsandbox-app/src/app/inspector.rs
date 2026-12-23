@@ -780,6 +780,11 @@ impl SimApp {
     /// Carry out what the inspector collected this frame.
     fn apply_collected(&mut self, c: Collected) {
         if let Some((block, text)) = c.open_editor {
+            // Edited in place in Definitions (ADR 0118 step 3).
+            if !block.contains("::") {
+                self.select(&block);
+                self.focus = Some(Focus::Pane(crate::dock::Pane::Definitions));
+            }
             self.editor = Some(Editor {
                 block: Some(block),
                 text,

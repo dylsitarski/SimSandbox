@@ -111,13 +111,18 @@ impl SimApp {
         newest.or_else(|| line["value"].as_f64())
     }
 
-    /// Typed equations as an equation sheet.
+    /// Typed equations as an equation sheet, or as text while they are
+    /// edited, in place (ADR 0118 point 2).
     fn equation_sheet(&mut self, ui: &mut egui::Ui, block: &str, d: &Value) {
+        if self.editor.as_ref().and_then(|e| e.block.as_deref()) == Some(block) {
+            self.equation_text(ui);
+            return;
+        }
         ui.horizontal(|ui| {
             ui.strong("Equations");
             if ui
                 .button("Edit text")
-                .on_hover_text("Change the equations as text, in the equation editor")
+                .on_hover_text("Change the equations as text, here")
                 .clicked()
             {
                 if let Some(live) = &self.session {

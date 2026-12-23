@@ -726,6 +726,104 @@ fn painted(app: &mut SimApp, draw: impl Fn(&mut SimApp, &mut egui::Ui)) -> Strin
 }
 
 #[test]
+fn equations_are_edited_in_place_in_definitions() {
+    // ADR 0118 step 3: a block's equations as text in its definition, a
+    // mistake shown at its line; the window only for a new model.
+    use crate::canvas::Selection;
+    let mut app = SimApp::new(None, None, None, None);
+    let (name, text) = (EXAMPLES[2].name, EXAMPLES[2].text);
+    app.open_text(name, text);
+    app.diagram.canvas.selected = Some(Selection::Block("ecosystem".into()));
+    let sheet = painted(&mut app, |app, ui| app.definitions_tab(ui));
+    assert!(sheet.contains("Edit text"), "{sheet}");
+    app.editor = editor(Some("ecosystem"), "dprey/dt = alpha*prey -");
+    let shown = painted(&mut app, |app, ui| app.definitions_tab(ui));
+    for said in [
+        "Apply",
+        "Cancel",
+        "How to write equations",
+        "dprey/dt = alpha*prey -",
+    ] {
+        assert!(shown.contains(said), "{said} not in:\n{shown}");
+    }
+    // Not in a window as well.
+    let windows = painted(&mut app, |app, ui| app.equation_editor(ui.ctx()));
+    assert!(!windows.contains("Equations of"), "{windows}");
+    // A mistake: the text kept, the mistake shown at its line.
+    app.apply_equations();
+    let e = app.editor.as_ref().unwrap().error.clone().unwrap();
+    assert!(super::editors::error_at(&e).is_some(), "{e}");
+    let shown = painted(&mut app, |app, ui| app.definitions_tab(ui));
+    assert!(shown.contains("  1 | dprey/dt = alpha*prey -"), "{shown}");
+    assert!(shown.contains('^'), "{shown}");
+    // Put right, it applies and the sheet is back.
+    app.editor.as_mut().unwrap().text = "dprey/dt = alpha*prey - beta*prey*predators\n\
+                                         dpredators/dt = delta*prey*predators - gamma*predators"
+        .into();
+    app.apply_equations();
+    assert!(
+        app.editor.is_none(),
+        "{:?}",
+        app.editor.as_ref().map(|e| &e.error)
+    );
+    // Ctrl+Enter in the text applies it.
+    app.editor = editor(
+        Some("ecosystem"),
+        "dprey/dt = alpha*prey - beta*prey*predators\n\
+                                            dpredators/dt = delta*prey*predators - gamma*predators",
+    );
+    let ctx = egui::Context::default();
+    let frame = |app: &mut SimApp, events: Vec<egui::Event>| {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(500.0, 2000.0),
+            )),
+            events,
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, |ui| app.definitions_tab(ui));
+        out.textures_delta.clear();
+    };
+    frame(&mut app, vec![]);
+    // Focused, as a click in the text would.
+    ctx.memory_mut(|m| m.request_focus(egui::Id::new(super::editors::EQUATION_TEXT)));
+    frame(&mut app, vec![]);
+    let enter = egui::Event::Key {
+        key: egui::Key::Enter,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers {
+            command: true,
+            ctrl: true,
+            ..Default::default()
+        },
+    };
+    frame(&mut app, vec![enter]);
+    assert!(
+        app.editor.is_none(),
+        "{:?}",
+        app.editor.as_ref().map(|e| (&e.text, &e.error))
+    );
+    // A new model is still typed in its window.
+    app.editor = editor(None, NEW_MODEL);
+    let windows = painted(&mut app, |app, ui| app.equation_editor(ui.ctx()));
+    assert!(windows.contains("New model"), "{windows}");
+}
+
+#[test]
+fn a_mistake_is_found_at_its_line_and_column() {
+    use super::editors::error_at;
+    assert_eq!(
+        error_at("parse error at line 3, column 12: expected"),
+        Some((3, 12))
+    );
+    assert_eq!(error_at("line 2: unknown name"), Some((2, 1)));
+    assert_eq!(error_at("no such block"), None);
+}
+
+#[test]
 fn a_selected_block_is_edited_in_definitions_not_the_inspector() {
     // ADR 0118 step 2: one block of the model shows what it does, its
     // editor, then its parameters in Definitions; the Inspector points

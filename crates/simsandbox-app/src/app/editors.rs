@@ -1,15 +1,21 @@
-//! The equation editor (ADR 0017) and the Data window (ADR 0030): the
-//! windows that edit the model's equations and its filters, and what they
-//! apply.
+//! The equation editor (ADR 0017) and the Data window (ADR 0030): what
+//! edits the model's equations and its filters, and what they apply. A
+//! block's equations are edited in place in Definitions (ADR 0118 step 3);
+//! the window is for a new model and for a block inside a used model.
 
 use super::*;
 
 impl SimApp {
-    /// The equation editor window (ADR 0017).
+    /// The equation editor window (ADR 0017): a new model's equations, or
+    /// a block's inside a used model (`use::block`). A block of the model
+    /// itself is edited in Definitions (`equation_text`).
     pub(super) fn equation_editor(&mut self, ctx: &egui::Context) {
         let Some(editor) = self.editor.as_mut() else {
             return;
         };
+        if editor.block.as_deref().is_some_and(|b| !b.contains("::")) {
+            return;
+        }
         let title = match &editor.block {
             Some(b) => format!("Equations of '{b}'"),
             None => "New model".into(),
@@ -39,6 +45,63 @@ impl SimApp {
                 });
             });
         if cancel || !open {
+            self.editor = None;
+        } else if apply {
+            self.apply_equations();
+        }
+    }
+
+    /// A block's equations as text, in place in Definitions (ADR 0118
+    /// step 3): the syntax help, the text, a mistake shown at its line,
+    /// Apply and Cancel.
+    pub(super) fn equation_text(&mut self, ui: &mut egui::Ui) {
+        let Some(editor) = self.editor.as_mut() else {
+            return;
+        };
+        let (mut apply, mut cancel) = (false, false);
+        ui.horizontal(|ui| {
+            ui.strong("Equations");
+            apply = ui
+                .button("Apply")
+                .on_hover_text("Rebuild the model with these equations (Ctrl+Enter)")
+                .clicked();
+            cancel = ui.button("Cancel").clicked();
+        });
+        egui::CollapsingHeader::new("How to write equations")
+            .id_salt("equation help")
+            .show(ui, |ui| {
+                ui.label(SYNTAX_HELP);
+            });
+        // Ctrl+Enter applies: taken before the field sees it as a newline.
+        let id = egui::Id::new(EQUATION_TEXT);
+        if ui.memory(|m| m.has_focus(id)) {
+            let run = egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::Enter);
+            apply |= ui.input_mut(|i| i.consume_shortcut(&run));
+        }
+        ui.add(
+            egui::TextEdit::multiline(&mut editor.text)
+                .id(id)
+                .code_editor()
+                .desired_rows(12)
+                .desired_width(f32::INFINITY),
+        );
+        if let Some(e) = &editor.error {
+            let red = ui.visuals().error_fg_color;
+            ui.colored_label(red, e);
+            // The line it is on, with a mark under its column.
+            if let Some((line, column)) = error_at(e) {
+                if let Some(text) = editor.text.lines().nth(line.saturating_sub(1)) {
+                    let mark = format!("{}^", " ".repeat(column.saturating_sub(1)));
+                    ui.label(egui::RichText::new(format!("{line:>3} | {text}")).monospace());
+                    ui.label(
+                        egui::RichText::new(format!("    | {mark}"))
+                            .monospace()
+                            .color(red),
+                    );
+                }
+            }
+        }
+        if cancel {
             self.editor = None;
         } else if apply {
             self.apply_equations();
@@ -359,6 +422,25 @@ dv/dt = -k*x - c*v
 # a quantity computed from the states, plotted like them
 energy = 0.5*v^2 + 0.5*k*x^2
 ";
+
+/// The id of the equation text in Definitions: one at a time.
+pub(super) const EQUATION_TEXT: &str = "equation text";
+
+/// Where a mistake in equations is, from its message: `line 3, column 12`
+/// gives (3, 12); a message with a line and no column gives column 1.
+pub(super) fn error_at(message: &str) -> Option<(usize, usize)> {
+    let number = |s: &str| -> Option<usize> {
+        let digits: String = s.chars().take_while(char::is_ascii_digit).collect();
+        digits.parse().ok()
+    };
+    let after = message.split("line ").nth(1)?;
+    let line = number(after)?;
+    let column = after
+        .split_once("column ")
+        .and_then(|(_, c)| number(c))
+        .unwrap_or(1);
+    Some((line, column))
+}
 
 pub(super) const SYNTAX_HELP: &str = "\
 One equation per line:
