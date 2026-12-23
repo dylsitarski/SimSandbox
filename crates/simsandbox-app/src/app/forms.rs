@@ -37,66 +37,6 @@ pub(super) fn setting_field(
     None
 }
 
-/// A study's form (ADR 0070): what it studies and how many runs, its
-/// design, a row per parameter it varies (picked from `keys`, the studied
-/// model's parameters with ranges), count and seed, replicates and seeds,
-/// its named results, and the whole sample as JSON. Changes are kept as a
-/// draft while typed or dragged and applied when a field is left, a
-/// choice made or a button pressed. Nothing for other blocks.
-/// When a used model acts (ADR 0088): always, or on its `activate` input
-/// in a mode; and whether a `restart` input starts it again.
-pub(super) fn use_activation(ui: &mut egui::Ui, b: &simsandbox_file::BlockEntry) -> Vec<Edit> {
-    let mut out = Vec::new();
-    ui.horizontal(|ui| {
-        let now = b.activate.clone();
-        let label = |m: &Option<String>| match m.as_deref() {
-            None => "always".to_string(),
-            Some("while") => "while 'activate' is high".to_string(),
-            Some(m) => format!("starting again on 'activate' ({m})"),
-        };
-        ui.label("Runs");
-        egui::ComboBox::from_id_salt(("use-activate", &b.name))
-            .selected_text(label(&now))
-            .show_ui(ui, |ui| {
-                for m in [
-                    None,
-                    Some("rise"),
-                    Some("fall"),
-                    Some("change"),
-                    Some("while"),
-                ] {
-                    let m = m.map(String::from);
-                    if ui.selectable_label(now == m, label(&m)).clicked() && now != m {
-                        out.push(Edit::SetActivate {
-                            block: b.name.clone(),
-                            mode: m,
-                        });
-                    }
-                }
-            })
-            .response
-            .on_hover_text(
-                "Activated, it gets an 'activate' input: it starts again from its starting \
-                 values when the input rises, falls or changes, or runs only while it is high \
-                 and holds otherwise",
-            );
-        let mut restart = b.restart;
-        if ui
-            .checkbox(&mut restart, "restart input")
-            .on_hover_text(
-                "A 'restart' input: it starts again from its starting values when the input rises",
-            )
-            .changed()
-        {
-            out.push(Edit::SetRestart {
-                block: b.name.clone(),
-                on: restart,
-            });
-        }
-    });
-    out
-}
-
 /// A study's form (ADR 0070): when it runs, its design, what it varies,
 /// its results, Search… and the sample as JSON. Typed changes wait in
 /// `edits` until applied.

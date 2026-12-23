@@ -67,15 +67,30 @@ impl SimApp {
                 .show(ui, |ui| self.model_definition(ui));
             return;
         }
-        let Some(block) = self.defined_block() else {
-            ui.weak(if top {
-                "Several things are selected: select one block, a view, or nothing for the model"
-            } else {
-                "Inside a used model: its blocks are edited where it is defined, or at the top \
-                 level as its uses' values"
-            });
+        // Several blocks, or a block inside a used model or a study: their
+        // values (ADR 0118 point 6).
+        let several = matches!(selected, Some(crate::canvas::Selection::Many(_)));
+        // A block of a use expanded in place is named by its path
+        // (`shaken/mass`).
+        let block = self
+            .defined_block()
+            .filter(|b| !several && !b.contains('/'));
+        let Some(block) = block else {
+            let shown = egui::ScrollArea::vertical()
+                .id_salt("definitions")
+                .show(ui, |ui| self.selection_definition(ui))
+                .inner;
+            if !shown {
+                ui.weak("Select a block, a view, or nothing for the model itself");
+            }
             return;
         };
+        if is_observer(&block) {
+            egui::ScrollArea::vertical()
+                .id_salt("definitions")
+                .show(ui, |ui| self.observer_definition(ui, &block));
+            return;
+        }
         let Some(d) = self.definition_of(&block) else {
             let shown = egui::ScrollArea::vertical()
                 .id_salt("definitions")
@@ -116,6 +131,181 @@ impl SimApp {
                 ui.add_space(6.0);
                 self.block_parameters(ui, &block);
             });
+    }
+
+    /// A filter, a probe or the recorder (ADR 0118 point 6): what it is,
+    /// then its settings as a form, applied with Apply. The form is made
+    /// again whenever the file's settings differ from those it was made
+    /// from: another node shown, an edit elsewhere, or an Apply.
+    fn observer_definition(&mut self, ui: &mut egui::Ui, node: &str) {
+        let Some(live) = self.session.as_ref() else {
+            return;
+        };
+        let m = live.model();
+        let now = if let Some(name) = node.strip_prefix("probe:") {
+            m.probes
+                .iter()
+                .find(|p| p.name == name)
+                .map(|p| DataForm::Probe(crate::probe_editor::ProbeEditor::new(p)))
+        } else if node == simsandbox_session::observers::RECORDER {
+            m.recorder
+                .as_ref()
+                .map(|r| DataForm::Recorder(crate::recorder_editor::RecorderEditor::new(r)))
+        } else {
+            None
+        };
+        let now = now.or_else(|| {
+            let name = node.strip_prefix("filter:")?;
+            let f = m.filters.iter().find(|f| f.name == name)?;
+            Some(DataForm::Filter(FilterForm::new(f)))
+        });
+        drop(m);
+        let Some(now) = now else {
+            ui.weak(format!("{node} is not in the running model"));
+            return;
+        };
+        if self.data_form.as_ref().is_none_or(|f| !f.same_base(&now)) {
+            self.data_form = Some(now);
+        }
+        let mut edit = None;
+        match self.data_form.as_mut() {
+            Some(DataForm::Probe(ed)) => {
+                ui.horizontal(|ui| {
+                    ui.heading(node.trim_start_matches("probe:"));
+                    ui.weak("probe");
+                });
+                ui.label(
+                    "Records signals as the run goes: when, how long it keeps them, and the \
+                     file it writes. What it records is wired into it on the diagram.",
+                );
+                ui.separator();
+                use crate::probe_editor::Done;
+                match ed.form(ui) {
+                    Some(Done::Apply(p)) => edit = Some(Edit::SetProbe { probe: *p }),
+                    Some(Done::Revert) => self.data_form = None,
+                    None => {}
+                }
+            }
+            Some(DataForm::Recorder(ed)) => {
+                ui.horizontal(|ui| {
+                    ui.heading("Recorder");
+                    ui.weak("rewind");
+                });
+                ui.separator();
+                use crate::recorder_editor::Done;
+                match ed.form(ui) {
+                    Some(Done::Apply(r)) => edit = Some(Edit::SetRecorder { recorder: r }),
+                    Some(Done::Revert) => self.data_form = None,
+                    None => {}
+                }
+            }
+            Some(DataForm::Filter(_)) => self.filter_form(ui),
+            None => {}
+        }
+        if let Some(e) = edit {
+            self.edit_at(Scope::Model, e);
+        }
+    }
+
+    /// A filter's form: an expression's formula, or a cut's grid and
+    /// lines; Apply puts it among the model's filters in its place.
+    fn filter_form(&mut self, ui: &mut egui::Ui) {
+        let (Some(live), Some(DataForm::Filter(f))) =
+            (self.session.as_ref(), self.data_form.as_mut())
+        else {
+            return;
+        };
+        let name = f.base.name.clone();
+        ui.horizontal(|ui| {
+            ui.heading(&name);
+            ui.weak(format!("filter, {}", f.base.type_name));
+        });
+        ui.label(
+            "Computed from recorded data after each step; it cannot feed the model. Views \
+             and other filters read it by its name.",
+        );
+        ui.separator();
+        let (mut apply, mut revert, mut remove) = (false, false, false);
+        {
+            let m = live.model();
+            let history = live.history();
+            match &mut f.cut {
+                Some(c) => {
+                    let height = ui.spacing().interact_size.y;
+                    remove = super::data::cut_form(ui, 0, c, &history, &m.cut_inputs, height);
+                }
+                None => {
+                    ui.label("Its formula, of recorded signals, parameters and t:");
+                    ui.add(
+                        egui::TextEdit::multiline(&mut f.expr)
+                            .code_editor()
+                            .desired_rows(2)
+                            .desired_width(f32::INFINITY),
+                    );
+                    ui.weak(format!("Signals: {}", m.scalars.join(", ")));
+                }
+            }
+            for p in &f.problems {
+                ui.colored_label(ui.visuals().error_fg_color, p);
+            }
+            ui.horizontal(|ui| {
+                apply = ui.button("Apply").clicked();
+                revert = ui.button("Revert").clicked();
+                if f.cut.is_none() {
+                    remove = ui
+                        .button("Remove")
+                        .on_hover_text("Remove this filter; views reading it lose it")
+                        .clicked();
+                }
+            });
+        }
+        if revert {
+            self.data_form = None;
+        } else if apply || remove {
+            self.apply_filter(remove);
+        }
+    }
+
+    /// The filter's form applied (or the filter removed), among the
+    /// model's filters in its place.
+    pub(super) fn apply_filter(&mut self, remove: bool) {
+        let (Some(live), Some(DataForm::Filter(f))) =
+            (self.session.as_ref(), self.data_form.as_mut())
+        else {
+            return;
+        };
+        let name = f.base.name.clone();
+        // The model's filters with this one changed or gone, each keeping
+        // its place, probe and pairing (as the Data window did).
+        let mut entries: Vec<simsandbox_file::FilterEntry> = live.model().filters.clone();
+        let Some(k) = entries.iter().position(|e| e.name == name) else {
+            return;
+        };
+        if remove {
+            entries.remove(k);
+        } else {
+            let mut e = f.entry();
+            let was = &entries[k];
+            e.canvas = was.canvas;
+            e.probe = was.probe.clone();
+            e.from = was.from.clone();
+            e.when = was.when.clone();
+            entries[k] = e;
+        }
+        match live.call(move |s, _| s.set_filters(entries)) {
+            Ok(Ok(())) => {
+                self.data_form = None;
+                self.definition = None;
+                if remove {
+                    self.diagram.canvas.selected = None;
+                    self.log.info(format!("Removed the filter {name}"));
+                } else {
+                    self.log.info(format!("Applied the filter {name}"));
+                }
+            }
+            Ok(Err(p)) => f.problems = p,
+            Err(e) => f.problems = vec![e],
+        }
     }
 
     /// A selected view (ADR 0118 point 4): a scene's layers and bindings,
@@ -704,6 +894,76 @@ enum Pending {
 }
 
 /// The tools above a mechanism's sketch, a line saying what to do, and
+/// Whether a node of the diagram is a filter, a probe or the recorder,
+/// whose settings Definitions shows (ADR 0118 point 6).
+pub(super) fn is_observer(node: &str) -> bool {
+    node.starts_with("filter:")
+        || node.starts_with("probe:")
+        || node == simsandbox_session::observers::RECORDER
+}
+
+/// The settings of the node shown, as typed.
+pub(super) enum DataForm {
+    Probe(crate::probe_editor::ProbeEditor),
+    Recorder(crate::recorder_editor::RecorderEditor),
+    Filter(FilterForm),
+}
+
+/// A filter as typed: an expression's formula, or a cut's settings.
+pub(super) struct FilterForm {
+    pub(super) base: simsandbox_file::FilterEntry,
+    pub(super) expr: String,
+    pub(super) cut: Option<super::editors::CutEdit>,
+    pub(super) problems: Vec<String>,
+}
+
+impl FilterForm {
+    fn new(f: &simsandbox_file::FilterEntry) -> Self {
+        let cut = (f.type_name == "cut")
+            .then(|| {
+                let object = Value::Object(f.settings.clone().into_iter().collect());
+                serde_json::from_value(object)
+                    .ok()
+                    .map(|settings| super::editors::CutEdit {
+                        name: f.name.clone(),
+                        input: f.inputs.first().cloned().unwrap_or_default(),
+                        settings,
+                    })
+            })
+            .flatten();
+        Self {
+            base: f.clone(),
+            expr: f.expr().unwrap_or_default().to_string(),
+            cut,
+            problems: Vec::new(),
+        }
+    }
+
+    /// The filter as typed.
+    fn entry(&self) -> simsandbox_file::FilterEntry {
+        match &self.cut {
+            Some(c) => c.entry(),
+            None => simsandbox_file::FilterEntry::expression(
+                &self.base.name,
+                self.expr.trim(),
+                Vec::new(),
+            ),
+        }
+    }
+}
+
+impl DataForm {
+    /// Whether both were made from the same settings.
+    fn same_base(&self, other: &DataForm) -> bool {
+        match (self, other) {
+            (DataForm::Probe(a), DataForm::Probe(b)) => a.base() == b.base(),
+            (DataForm::Recorder(a), DataForm::Recorder(b)) => a.base() == b.base(),
+            (DataForm::Filter(a), DataForm::Filter(b)) => a.base == b.base,
+            _ => false,
+        }
+    }
+}
+
 /// removing the selected body (asking first when bodies hang from it).
 fn sketch_tools(
     ui: &mut egui::Ui,

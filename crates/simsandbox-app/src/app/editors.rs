@@ -105,86 +105,6 @@ impl SimApp {
         }
     }
 
-    /// The derived-signals window (ADR 0015).
-    /// The Data window: the model's filters (ADR 0030, ADR 0032), derived
-    /// expressions and cuts, edited together and applied at once.
-    pub(super) fn signals_window(&mut self, ctx: &egui::Context) {
-        let (Some(ed), Some(live)) = (self.signals_editor.as_mut(), self.session.as_ref()) else {
-            return;
-        };
-        let mut open = true;
-        let (mut apply, mut cancel) = (false, false);
-        {
-            let history = live.history();
-            let m = live.model();
-            egui::Window::new("Data")
-                .open(&mut open)
-                .default_width(640.0)
-                .min_width(480.0)
-                .show(ctx, |ui| {
-                    egui::ScrollArea::vertical()
-                        .max_height(520.0)
-                        .show(ui, |ui| {
-                            data_editor(ui, ed, &history, &m);
-                        });
-                    for p in &ed.problems {
-                        ui.colored_label(ui.visuals().error_fg_color, p);
-                    }
-                    ui.horizontal(|ui| {
-                        apply = ui.button("Apply").clicked();
-                        cancel = ui.button("Cancel").clicked();
-                    });
-                });
-        }
-        if cancel || !open {
-            self.signals_editor = None;
-        } else if apply {
-            let before: Vec<String> = live
-                .model()
-                .filters
-                .iter()
-                .map(|f| f.name.clone())
-                .collect();
-            let mut entries = ed.entries();
-            // Filters keep their place on the canvas (ADR 0050) and the
-            // probe they run on (ADR 0063).
-            for e in &mut entries {
-                let was = live.model();
-                let was = was.filters.iter().find(|f| f.name == e.name);
-                e.canvas = was.and_then(|f| f.canvas);
-                e.probe = was.and_then(|f| f.probe.clone());
-                e.from = was.map(|f| f.from.clone()).unwrap_or_default();
-                e.when = was.and_then(|f| f.when.clone());
-            }
-            match live.call(move |s, _| s.set_filters(entries)) {
-                Ok(Ok(())) => {
-                    // A new cut filter opens a profile of its cuts.
-                    let m = live.model();
-                    let history = live.history();
-                    let available = m.available(&history);
-                    for c in &ed.cuts {
-                        if before.contains(&c.name) {
-                            continue;
-                        }
-                        let entry = c.entry();
-                        let outputs = entry.outputs();
-                        let (lines, coordinate) = outputs.split_at(outputs.len() - 1);
-                        let bind = [
-                            ("y".to_string(), lines.to_vec()),
-                            ("x".to_string(), coordinate.to_vec()),
-                        ]
-                        .into();
-                        self.views.add_bound("plot.profile", bind, &available);
-                    }
-                    self.signals_editor = None;
-                    self.log.info("Data filters applied");
-                }
-                Ok(Err(p)) => ed.problems = p,
-                Err(e) => ed.problems = vec![e],
-            }
-        }
-    }
-
     /// Run the editor's equations as the new equations of its block,
     /// keeping the values of parameters that still exist.
     pub(super) fn apply_equations(&mut self) {
@@ -297,13 +217,6 @@ impl SimApp {
     }
 }
 
-/// The Data window's working copy of the filters.
-pub(super) struct SignalsEditor {
-    pub(super) exprs: Vec<(String, String)>,
-    pub(super) cuts: Vec<CutEdit>,
-    pub(super) problems: Vec<String>,
-}
-
 /// One cut filter being edited.
 pub(super) struct CutEdit {
     pub(super) name: String,
@@ -327,48 +240,6 @@ impl CutEdit {
             when: None,
             settings,
         }
-    }
-}
-
-impl SignalsEditor {
-    /// The session's filters, ready to edit.
-    pub(super) fn new(session: &Model) -> Self {
-        let mut ed = Self {
-            exprs: Vec::new(),
-            cuts: Vec::new(),
-            problems: Vec::new(),
-        };
-        for f in &session.filters {
-            match f.type_name.as_str() {
-                "expression" => ed
-                    .exprs
-                    .push((f.name.clone(), f.expr().unwrap_or_default().to_string())),
-                "cut" => {
-                    let object =
-                        serde_json::Value::Object(f.settings.clone().into_iter().collect());
-                    if let Ok(settings) = serde_json::from_value(object) {
-                        ed.cuts.push(CutEdit {
-                            name: f.name.clone(),
-                            input: f.inputs.first().cloned().unwrap_or_default(),
-                            settings,
-                        });
-                    }
-                }
-                _ => {}
-            }
-        }
-        ed
-    }
-
-    /// The filters to apply.
-    pub(super) fn entries(&self) -> Vec<simsandbox_file::FilterEntry> {
-        self.exprs
-            .iter()
-            .map(|(name, text)| {
-                simsandbox_file::FilterEntry::expression(name.trim(), text.trim(), Vec::new())
-            })
-            .chain(self.cuts.iter().map(CutEdit::entry))
-            .collect()
     }
 }
 

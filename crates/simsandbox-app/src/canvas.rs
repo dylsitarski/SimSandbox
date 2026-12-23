@@ -53,19 +53,14 @@ impl Selection {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Request {
     /// Open the block's definition (equations), settings or, for a
-    /// subsystem, its inside.
+    /// subsystem, its inside; a filter's, a probe's or the recorder's
+    /// settings in Definitions (ADR 0118 point 6).
     Open(String),
     /// A block dragged onto another: offer the connections that fit
     /// (ADR 0108, connecting by intent).
     Wire(String, String),
-    /// Edit a filter in the Data window.
-    EditData(String),
     /// Show a view's tile, by its place among the views.
     ShowView(usize),
-    /// Edit a probe's settings (ADR 0062), by its name.
-    EditProbe(String),
-    /// Edit the recorder's settings (ADR 0064).
-    EditRecorder,
     /// A value typed on a node (ADR 0053): `"block.param"` and the value.
     SetValue { key: String, value: f64 },
     /// `= expression` typed on a node (ADR 0056): `"block.param"` and the
@@ -235,7 +230,7 @@ impl Canvas {
                         // A view draws nothing: a scene that does not
                         // check (ADR 0093).
                         NodeKind::View => format!(
-                            "Not drawn: {e}\nFix it in the Inspector (double-click to show the tile)"
+                            "Not drawn: {e}\nFix it in Definitions (select it there; double-click to show the tile)"
                         ),
                         _ => e.clone(),
                     })
@@ -256,7 +251,7 @@ impl Canvas {
                     } else if let Some(e) = &v.exposed {
                         format!(
                             "{}: the model's parameter {e}, set by each model or study \
-                                 using this one; its own value is changed in the Inspector",
+                                 using this one; its own value is changed in Definitions, with nothing selected",
                             v.key
                         )
                     } else if self.view.zoom >= EDIT_VALUES {
@@ -976,7 +971,7 @@ impl Canvas {
                         // A study of the same model beside it (ADR 0070).
                         if ui
                             .button("Study this model")
-                            .on_hover_text("Add a study block that runs this model at 20 values of its first parameter; edit its sample in the Inspector")
+                            .on_hover_text("Add a study block that runs this model at 20 values of its first parameter; edit its sample in Definitions")
                             .clicked()
                         {
                             edits.push(Edit::Study { block: name.clone() });
@@ -1002,7 +997,7 @@ impl Canvas {
                         }
                     }
                     NodeKind::Filter => {
-                        if ui.button("Edit in Data…").on_hover_text("Its formula or cuts").clicked() {
+                        if ui.button("Edit in Definitions").on_hover_text("Its formula or cuts").clicked() {
                             requests.push(open_request(n));
                             ui.close();
                         }
@@ -1047,7 +1042,7 @@ impl Canvas {
                     }
                     NodeKind::Probe => {
                         if ui
-                            .button("Settings…")
+                            .button("Edit in Definitions")
                             .on_hover_text("When it records, how long it keeps samples, its file")
                             .clicked()
                         {
@@ -1057,7 +1052,7 @@ impl Canvas {
                     }
                     NodeKind::Recorder => {
                         if ui
-                            .button("Settings…")
+                            .button("Edit in Definitions")
                             .on_hover_text("How often it saves the model's state, and how much memory it may use")
                             .clicked()
                         {
@@ -1176,7 +1171,7 @@ impl Canvas {
                     ui.separator();
                     if ui
                         .button("Add filter")
-                        .on_hover_text("An expression over recorded signals; edit it in Data…")
+                        .on_hover_text("An expression over recorded signals; edit it in Definitions")
                         .clicked()
                     {
                         edits.push(Edit::AddFilter { at });
@@ -1307,10 +1302,7 @@ impl Canvas {
 /// What double-clicking a node opens.
 fn open_request(n: &Node) -> Request {
     match n.kind {
-        NodeKind::Filter => Request::EditData(title(n)),
         NodeKind::View => Request::ShowView(n.name["view:".len()..].parse().unwrap_or(0)),
-        NodeKind::Probe => Request::EditProbe(title(n)),
-        NodeKind::Recorder => Request::EditRecorder,
         _ => Request::Open(n.name.clone()),
     }
 }
@@ -1321,19 +1313,19 @@ fn observer_help(n: &Node) -> String {
     let what = match n.kind {
         NodeKind::Filter => format!(
             "Filter {} ({}): computed from recorded data after each step; it cannot feed the \
-             model. Double-click to edit it in Data…",
+             model. Double-click to edit it in Definitions.",
             title(n),
             n.method
         ),
         NodeKind::Probe => format!(
             "Probe {} ({}): records the signals and fields wired into it, without changing \
-             results. Drop more on it; double-click for its settings.",
+             results. Drop more on it; double-click for its settings in Definitions.",
             title(n),
             n.method
         ),
         NodeKind::Recorder => format!(
             "Recorder ({}): saves the whole model's state as it runs, so it can be rewound. \
-             Double-click for its settings; delete it to stop.",
+             Double-click for its settings in Definitions; delete it to stop.",
             n.method
         ),
         _ => format!(

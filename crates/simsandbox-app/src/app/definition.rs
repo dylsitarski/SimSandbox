@@ -22,6 +22,9 @@ pub(super) enum Shown {
     Study,
     /// The Definitions pane: any other block, by its parameters.
     Parameters,
+    /// The Definitions pane: a filter's, a probe's or the recorder's
+    /// settings (ADR 0118 point 6).
+    Settings,
 }
 
 /// The part of a mechanism that a name read from it belongs to (ADR
@@ -61,6 +64,15 @@ impl SimApp {
     pub(super) fn show_definition(&mut self, block: &str) -> Option<Shown> {
         let live = self.session.as_ref()?;
         let m = live.model();
+        // A filter, a probe or the recorder (ADR 0118 point 6).
+        if crate::app::definitions::is_observer(block) {
+            drop(m);
+            self.select(block);
+            self.picked = vec![(None, block.to_string())];
+            self.inspected_view = None;
+            self.focus = Some(Focus::Pane(Pane::Definitions));
+            return Some(Shown::Settings);
+        }
         let entry = m.file.blocks.iter().find(|b| b.name == block)?.clone();
         drop(m);
         let shown = if entry.is_use() {
@@ -94,7 +106,7 @@ mod tests {
     use simsandbox_session::examples::EXAMPLES;
 
     fn open(name: &str) -> SimApp {
-        let mut app = SimApp::new(None, None, None, None);
+        let mut app = SimApp::new(None, None, None);
         let k = EXAMPLES
             .iter()
             .position(|e| e.name.starts_with(name))

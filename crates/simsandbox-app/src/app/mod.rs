@@ -7,8 +7,9 @@
 //! status bar, menus), `run_menu` (Runs menu, Save run), `inspector` (the
 //! Inspector and Controls panes), `param_rows` (their rows and fields),
 //! `forms` (forms of particular blocks), `views` (view tiles),
-//! `diagram_tab` (the canvas and its outcomes), `editors` (equation editor
-//! and Data window) and `data` (the Data window's contents).
+//! `diagram_tab` (the canvas and its outcomes), `editors` (the equation editor
+//! window, for a block inside a used model, and equations as text) and `data`
+//! (a cut filter's form).
 
 use crate::diagram::{DiagramTab, Outcome};
 use crate::dock::{Dock, Pane};
@@ -51,7 +52,6 @@ mod wiring;
 pub(crate) use wiring::DraggedBlock;
 
 // What the parts share; methods of `SimApp` need no import.
-use data::*;
 use editors::*;
 use forms::*;
 use inspector::*;
@@ -87,9 +87,8 @@ pub enum Discard {
 /// The dialog over the window: an egui modal, which blocks the window
 /// under it until answered, so one at a time. A question about unsaved
 /// changes takes the place of a Save run form left open. The equation
-/// editor and the Data window are not here: they are ordinary windows,
-/// open beside each other and under a dialog (a new model's question
-/// keeps the editor it applies).
+/// editor is not here: it is an ordinary window, open under a dialog
+/// (a new model's question keeps the editor it applies).
 #[derive(Clone, Debug, PartialEq)]
 pub enum Modal {
     /// "Save run…": the run's name and note.
@@ -181,8 +180,6 @@ pub struct SimApp {
     pending: HashMap<String, f64>,
     /// The equation editor window, when open.
     editor: Option<Editor>,
-    /// The derived-signals window, when open.
-    signals_editor: Option<SignalsEditor>,
     /// The definition the Definitions pane shows, with the file and block
     /// it was read for (ADR 0108).
     definition: Option<(simsandbox_file::ModelFile, String, serde_json::Value)>,
@@ -204,10 +201,11 @@ pub struct SimApp {
     dock: Dock,
     /// A tab to bring to the front.
     focus: Option<Focus>,
-    /// The inspector's search text.
-    inspect_query: String,
     /// The top bar's Find text (ADR 0118 point 5).
     find_query: String,
+    /// The settings of the filter, probe or recorder shown in Definitions,
+    /// as typed (ADR 0118 point 6).
+    data_form: Option<definitions::DataForm>,
     /// What the inspector shows as selected: for each block, the subsystem
     /// it is inside (`None` on the model level) and its name; picked on the
     /// diagram or by clicking a curve.
@@ -271,7 +269,6 @@ impl SimApp {
     pub fn new(
         path: Option<String>,
         view: Option<&str>,
-        window: Option<&str>,
         screenshot: Option<ScreenshotRequest>,
     ) -> Self {
         let mut app = Self {
@@ -301,7 +298,6 @@ impl SimApp {
             add_views_asked: false,
             pending: HashMap::new(),
             editor: None,
-            signals_editor: None,
             wire_offer: None,
             definition: None,
             definition_picture: None,
@@ -309,8 +305,8 @@ impl SimApp {
             views: Views::new(simsandbox_session::examples::view_registry()),
             dock: Dock::standard(&[]),
             focus: None,
-            inspect_query: String::new(),
             find_query: String::new(),
+            data_form: None,
             picked: Vec::new(),
             last_canvas: None,
             inspected_view: None,
@@ -370,10 +366,6 @@ impl SimApp {
             app.dock.sync(&tiles);
             app.mark_saved();
         }
-        // A --window flag opens a window at once (for headless checks).
-        if let (Some("signals"), Some(live)) = (window, &app.session) {
-            app.signals_editor = Some(SignalsEditor::new(&live.model()));
-        }
         app
     }
 
@@ -429,7 +421,6 @@ impl SimApp {
             .filter_map(|p| match p {
                 Pane::Overview => Some(Popped::Overview),
                 Pane::Controls => Some(Popped::Controls),
-                Pane::Inspector => Some(Popped::Inspector),
                 Pane::Diagram => Some(Popped::Diagram),
                 Pane::Definitions => Some(Popped::Definitions),
                 p => p.tiles().first().and_then(|&t| index(t)).map(Popped::View),
@@ -580,7 +571,6 @@ impl SimApp {
         match pane {
             Pane::Overview => "Overview".into(),
             Pane::Controls => "Controls".into(),
-            Pane::Inspector => "Inspector".into(),
             Pane::Definitions => "Definitions".into(),
             Pane::Diagram => match self.diagram.draft_problem() {
                 Some(_) => "Diagram ⚠".into(),
@@ -606,13 +596,6 @@ impl SimApp {
                 egui::ScrollArea::both().id_salt("controls").show(ui, |ui| {
                     self.controls_panel(ui);
                 });
-            }
-            Pane::Inspector => {
-                egui::ScrollArea::both()
-                    .id_salt("inspector")
-                    .show(ui, |ui| {
-                        self.param_panel(ui);
-                    });
             }
             Pane::Diagram => self.diagram_tab(ui),
             Pane::Definitions => self.definitions_tab(ui),
@@ -668,7 +651,6 @@ impl eframe::App for SimApp {
         self.handle_dropped_files(&ctx);
         self.poll(&ctx);
         self.equation_editor(&ctx);
-        self.signals_window(&ctx);
         self.wiring_window(&ctx);
         self.guard_close(&ctx);
         self.unsaved_dialog(&ctx);
@@ -727,7 +709,6 @@ pub(super) struct DraggedSignal(pub(super) String);
 enum Popped {
     Overview,
     Controls,
-    Inspector,
     Diagram,
     Definitions,
     /// The tab showing this view (by place among the views).
@@ -744,7 +725,6 @@ fn pane_key(p: &Pane) -> String {
     match p {
         Pane::Overview => "overview".into(),
         Pane::Controls => "controls".into(),
-        Pane::Inspector => "inspector".into(),
         Pane::Diagram => "diagram".into(),
         Pane::Definitions => "definitions".into(),
         Pane::View(t) => format!("view:{t}"),

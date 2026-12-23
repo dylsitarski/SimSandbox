@@ -6,6 +6,9 @@ All notable user-visible changes are recorded here. The format follows [Keep a C
 
 ### Changed
 
+- **The Inspector is removed** ([ADR 0118](docs/decisions/0118-definitions-is-the-block-editor.md), step 6). Everything it showed is in Definitions: select a block, a view, a filter, a probe or the recorder, several blocks or a block inside a used model, or nothing for the model itself. **Find** in the top bar replaces its search. The left dock holds Controls and Definitions; a saved arrangement's Inspector tab opens as Definitions.
+- A filter's, a probe's and the recorder's settings are edited in Definitions (double-click their node), not in windows. **Data…** is a menu: add a signal or a cut filter, or open one of the model's filters.
+- The app's `--window signals` option is removed with the Data window.
 - With nothing selected, **Definitions** shows the model itself: its own parameters (and the form to declare one), the outputs it offers to models using it, and the models it uses more than once ([ADR 0118](docs/decisions/0118-definitions-is-the-block-editor.md), step 5). A selected view shows its layers and bindings there, and a block waiting as a draft shows what it waits for.
 - **Find** in the top bar finds any block, parameter or input by name and shows it in Definitions, scrolled to its row.
 - The Overview's value rows have pins, as Definitions' do.
@@ -145,6 +148,7 @@ All notable user-visible changes are recorded here. The format follows [Keep a C
 
 ### Added
 
+- `simsandbox explain FILE --definition probe:NAME` (or `filter:NAME`, `recorder`) gives a data-layer node's settings.
 - `simsandbox explain FILE --definition ""` and Python `Model.definition()` give the model's own definition: its parameters, the outputs and inputs it offers, and its uses.
 - The app opens every model on its **Overview** tab: the model's card (what it is, how far to trust it, its key parameters live, its parts by role with their equations, methods and parameters by role, how they connect, what the views show), with **Inspect** on each part ([ADR 0108](docs/decisions/0108-interface-synchronized-projections.md)). `--view overview` shows it; layouts save it.
 - Notes and agent marks ([ADR 0107](docs/decisions/0107-model-cards-and-agent-notes.md)): blocks may carry `notes` (`purpose`, `assumptions`, `reasons` for their values) and the model `notes` (its purpose is its description); `"agent": true` marks a model, block or wire an AI agent made or last changed. `simsandbox check FILE --agent` (Python: `check(model, agent=True)`) fails where a marked part does not explain itself. Python's `agent_mode()` marks what a `Model` adds or changes, and `Model.note()` writes notes. The card shows both. In the app the Inspector shows "Made by an AI agent" with **Mark as reviewed**, and a person's edit of a block clears its mark.
@@ -328,6 +332,7 @@ All notable user-visible changes are recorded here. The format follows [Keep a C
 
 ### Fixed
 
+- A saved arrangement's Overview and Definitions tabs are kept where they were saved; they were dropped when the file loaded and put back in default places.
 - A scene view that fails its check is no longer dropped (and lost on save): its tile says why it is not drawn, and its node on the canvas is marked with the error.
 - Renaming a block now also renames it where it stands alone: the `input.pointer` a view sends to (`controls.inputs`) and fused groups' members; deleting it drops those.
 - A plot coloured by time (the "Phase portrait" preset, and the coupled-oscillators, grazing and predator-prey examples) drew time against `y` instead of `y` against `x`.

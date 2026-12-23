@@ -324,6 +324,12 @@ def test_a_scene_is_added_checked_saved_and_drawn(tmp_path):
         own = cp.definition()
         assert own["kind"] == "own"
         assert [o["name"] for o in own["outputs"]] == ["x", "theta"]
+    # A filter by its node's name (ADR 0118 point 6).
+    osc = ss.Model.example("Coupled oscillators")
+    energy = osc.definition("filter:energy")
+    assert (energy["kind"], energy["outputs"]) == ("filter", ["energy"])
+    with pytest.raises(ss.ModelError):
+        osc.definition("probe:none")
 
 
 def test_a_scenes_form_and_names_are_refused_at_once():

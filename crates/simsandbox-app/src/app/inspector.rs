@@ -149,8 +149,8 @@ impl SimApp {
             .unwrap_or_default()
     }
 
-    /// The model the study `name` of `file` studies: what it can vary and
-    /// its blocks' values, worked out again only when it changed.
+    /// The model the study `name` of `file` studies: what it can vary,
+    /// worked out again only when it changed.
     pub(super) fn studied(
         &mut self,
         file: &simsandbox_file::ModelFile,
@@ -160,11 +160,9 @@ impl SimApp {
             .blocks
             .iter()
             .find(|b| b.name == name && b.type_name == simsandbox_file::STUDY)?;
-        let label = match (&b.model, &b.file) {
-            (Some(m), _) => m.clone(),
-            (None, Some(f)) => f.clone(),
-            _ => return None,
-        };
+        if b.model.is_none() && b.file.is_none() {
+            return None;
+        }
         let folder = self.path.as_deref().and_then(Path::parent);
         let model =
             simsandbox_session::edit_use::model_at(file, folder, &[name.to_string()]).ok()?;
@@ -176,128 +174,9 @@ impl SimApp {
         }
         let at = model.folder.as_deref().or(folder);
         let keys = simsandbox_session::diagram::study_parameters(&model, &self.registry, at);
-        let d = Diagram::new(&model, &self.registry);
-        let blocks = d
-            .nodes
-            .into_iter()
-            .filter(|n| !n.is_observer() && !n.values.is_empty())
-            .map(|n| (n.name, n.values))
-            .collect();
-        let s = std::sync::Arc::new(Studied {
-            model: label,
-            keys,
-            blocks,
-        });
+        let s = std::sync::Arc::new(Studied { keys });
         self.study_keys.insert(name.to_string(), (text, s.clone()));
         Some(s)
-    }
-
-    /// The inspector (ADR 0053): search, what is selected, and every
-    /// parameter where it is set.
-    pub(super) fn param_panel(&mut self, ui: &mut egui::Ui) {
-        let Some(live) = self.session.as_ref() else {
-            return;
-        };
-        let m = live.model();
-        let mut c = Collected::default();
-        // Where a file reader's data is named from (ADR 0063).
-        let folder = self
-            .path
-            .as_deref()
-            .and_then(Path::parent)
-            .map(Path::to_path_buf);
-        let folder = folder.as_deref();
-        ui.horizontal(|ui| {
-            let width = (ui.available_width() - 100.0).max(80.0);
-            ui.add(
-                egui::TextEdit::singleline(&mut self.inspect_query)
-                    .hint_text("Search parameters")
-                    .desired_width(width),
-            );
-            ui.checkbox(&mut self.show_computed, "computed")
-                .on_hover_text("Also list the values formulas set (shown, not edited)");
-        });
-        let query = self.inspect_query.trim().to_string();
-        if !query.is_empty() {
-            let found = crate::inspector::search(&m.params, &query);
-            ui.weak(match found.len() {
-                0 => "Nothing matches".to_string(),
-                1 => "1 parameter".to_string(),
-                n => format!("{n} parameters"),
-            });
-            egui::Grid::new("found")
-                .num_columns(4)
-                .spacing([6.0, 4.0])
-                .show(ui, |ui| {
-                    for row in found {
-                        let mut r = row.clone();
-                        r.name = r.key.clone();
-                        param_row(ui, &m, &r, Place::Tree, None, edits!(self, c));
-                    }
-                });
-        } else {
-            let o = crate::inspector::organise(&m.params, &m.file, self.show_computed);
-            // What was picked last, on the diagram or in a plot (ADR 0053).
-            self.follow_canvas();
-            let picked = self.picked.clone();
-            // A study picked: what its model can vary, for its form.
-            let keys = match picked.as_slice() {
-                [(None, name)] => self.study_keys(&m.file, name),
-                _ => Vec::new(),
-            };
-            // Every study's model, for the tree (ADR 0070).
-            let studies: HashMap<String, std::sync::Arc<Studied>> = m
-                .file
-                .blocks
-                .iter()
-                .filter(|b| b.type_name == simsandbox_file::STUDY)
-                .map(|b| b.name.clone())
-                .collect::<Vec<_>>()
-                .into_iter()
-                .filter_map(|n| self.studied(&m.file, &n).map(|s| (n, s)))
-                .collect();
-            if let Some(tile) = self.inspected_scene() {
-                self.scene_section(ui, tile);
-            }
-            // One block of the model is edited in Definitions (ADR 0118
-            // step 2); several, a block inside a used model or a study, and
-            // a draft are still shown here.
-            let defined = match picked.as_slice() {
-                [(None, name)] => block_entry(&m.file, None, name).map(|b| b.name.clone()),
-                _ => None,
-            };
-            if let Some(name) = defined {
-                ui.horizontal(|ui| {
-                    ui.strong(format!("Selected: {name}"));
-                    if ui
-                        .small_button("Edit in Definitions")
-                        .on_hover_text("Its definition, parameters and interface (ADR 0118)")
-                        .clicked()
-                    {
-                        self.focus = Some(Focus::Pane(crate::dock::Pane::Definitions));
-                    }
-                });
-                ui.add_space(6.0);
-            } else if !picked.is_empty() {
-                self.selected_section(ui, &m, &picked, &keys, folder, &mut c);
-            }
-            self.model_section(ui, &m, &o, &mut c);
-            self.uses_tables(ui, &m, &o, &mut c);
-            for g in &o.groups {
-                self.group_section(ui, &m, &o, g, &studies, &mut c);
-            }
-            // Blocks added on the diagram that wait, as a draft, for the
-            // model to load.
-            self.draft_sections(ui, &m, &mut c);
-            if o.computed > 0 && !self.show_computed {
-                ui.add_space(4.0);
-                ui.weak(format!(
-                    "{} values set by formulas are not listed (tick \"computed\")",
-                    o.computed
-                ));
-            }
-        }
-        self.apply_collected(c);
     }
 
     /// The blocks picked on the diagram, when its selection changed since
@@ -347,6 +226,39 @@ impl SimApp {
                 })
                 .collect();
         }
+    }
+
+    /// What Definitions shows for a selection that is not one block of the
+    /// model (ADR 0118 point 6): several blocks, each with its values; a
+    /// block inside a used model, its values in every use; inside a
+    /// study, the studied model's values. `false` when no block is picked
+    /// (a wire, say).
+    pub(super) fn selection_definition(&mut self, ui: &mut egui::Ui) -> bool {
+        self.follow_canvas();
+        let picked = self.picked.clone();
+        if picked.is_empty() {
+            return false;
+        }
+        let Some(live) = self.session.as_ref() else {
+            return false;
+        };
+        let m = live.model();
+        let folder = self
+            .path
+            .as_deref()
+            .and_then(Path::parent)
+            .map(Path::to_path_buf);
+        let keys = match picked.as_slice() {
+            [(None, name)] => self.study_keys(&m.file, name),
+            _ => Vec::new(),
+        };
+        let mut c = Collected::default();
+        ui.checkbox(&mut self.show_computed, "computed")
+            .on_hover_text("Also list the values formulas set (shown, not edited)");
+        self.selected_section(ui, &m, &picked, &keys, folder.as_deref(), &mut c);
+        drop(m);
+        self.apply_collected(c);
+        true
     }
 
     /// The blocks picked: their values and forms, from the running model,
@@ -486,26 +398,6 @@ impl SimApp {
         ui.add_space(6.0);
     }
 
-    /// The model's own parameters, a form to declare one, and the outputs
-    /// it offers to models using it (ADR 0073).
-    fn model_section(
-        &mut self,
-        ui: &mut egui::Ui,
-        m: &Model,
-        o: &crate::inspector::Organised,
-        c: &mut Collected,
-    ) {
-        egui::CollapsingHeader::new(egui::RichText::new("Model").strong())
-            .id_salt("model-params")
-            .default_open(true)
-            .show(ui, |ui| self.model_rows(ui, m, o, c))
-            .header_response
-            .on_hover_text(
-                "Parameters of the model itself: block values read them with \
-                 '= expression'",
-            );
-    }
-
     /// The model's own: an agent's mark until reviewed, its parameters, a
     /// form to declare one, and the outputs it offers (ADR 0073).
     fn model_rows(
@@ -622,158 +514,6 @@ impl SimApp {
         }
         self.apply_collected(c);
         true
-    }
-
-    /// One block or use with its parameters: its update order or
-    /// equations, its form, a study's model, then its values by path.
-    fn group_section(
-        &mut self,
-        ui: &mut egui::Ui,
-        m: &Model,
-        o: &crate::inspector::Organised,
-        g: &crate::inspector::Group,
-        studies: &HashMap<String, std::sync::Arc<Studied>>,
-        c: &mut Collected,
-    ) {
-        let small = m.params.len() <= 16;
-        let entry = m.file.blocks.iter().find(|b| b.name == g.name);
-        let typed = entry
-            .filter(|b| b.type_name == simsandbox_eq::registry::EQUATIONS)
-            .map(|b| b.equations.join("\n"));
-        let agents = entry.filter(|b| b.type_name.starts_with("agents."));
-        let convert = entry.filter(|b| b.type_name == simsandbox_eq::convert::CONVERT);
-        let studied = studies.get(&g.name);
-        let kind = match entry.filter(|b| b.is_use()).map(|b| b.file.as_deref()) {
-            _ if studied.is_some() => {
-                format!("study of {}", studied.map_or("", |s| s.model.as_str()))
-            }
-            Some(Some(file)) => format!("uses {file}"),
-            Some(None) => format!(
-                "uses the model {}",
-                entry.and_then(|b| b.model.as_deref()).unwrap_or_default()
-            ),
-            None if g.instance => format!("subsystem {}", g.type_name),
-            None => g.type_name.clone(),
-        };
-        let header = egui::RichText::new(format!("{}  ({kind})", g.name)).strong();
-        egui::CollapsingHeader::new(header)
-            .id_salt(("group", &g.name))
-            .default_open(small || g.rows.len() <= 4)
-            .show(ui, |ui| {
-                if agents.is_some() || typed.is_some() {
-                    ui.horizontal(|ui| {
-                        if let Some(b) = agents {
-                            // The update order is part of the model
-                            // (ADR 0034).
-                            let now = simsandbox_agents::Update::from_setting(b.update.as_deref())
-                                .unwrap_or_default();
-                            egui::ComboBox::from_id_salt(("update", &g.name))
-                                .selected_text(now.name())
-                                .show_ui(ui, |ui| {
-                                    for u in simsandbox_agents::Update::ALL {
-                                        if ui
-                                            .selectable_label(u == now, u.name())
-                                            .on_hover_text(u.description())
-                                            .clicked()
-                                            && u != now
-                                        {
-                                            c.update = Some((g.name.clone(), u));
-                                        }
-                                    }
-                                })
-                                .response
-                                .on_hover_text(
-                                    "The order agents act in each step; it changes \
-                                     results. Changing it restarts the run.",
-                                );
-                        }
-                        if let Some(text) = &typed {
-                            if ui
-                                .small_button("Edit equations…")
-                                .on_hover_text("Change this block's equations")
-                                .clicked()
-                            {
-                                c.open_editor = Some((g.name.clone(), text.clone()));
-                            }
-                        }
-                    });
-                }
-                // A mechanism's bodies are a table where it is selected.
-                if entry.is_some_and(|b| b.type_name.starts_with("mech.")) {
-                    ui.weak("Select it on the canvas to edit its bodies");
-                }
-                if let Some(b) = convert {
-                    for e in unit_fields(ui, b, &mut self.param_edits) {
-                        c.canvas.push((Scope::Model, e));
-                    }
-                }
-                // When a used model acts (ADR 0088).
-                if let Some(b) = entry.filter(|b| b.is_use() && studied.is_none()) {
-                    for e in use_activation(ui, b) {
-                        c.canvas.push((Scope::Model, e));
-                    }
-                }
-                // Starting values come last, each marked ↻; a used
-                // model's parameters nest by path (ADR 0066).
-                // A study's model, nested: its blocks' values as
-                // written (ADR 0070).
-                if let Some(st) = studied {
-                    studied_tree(ui, &g.name, st);
-                }
-                // A block of the model: what it does, then its
-                // parameters by intent (ADR 0108).
-                if !g.instance && studied.is_none() {
-                    self.what_it_does(ui, &g.name);
-                    self.intent_rows(ui, m, &g.name, &g.rows, Some(&o.used_by), c);
-                    return;
-                }
-                let nested = crate::inspector::nest(&g.rows);
-                nested_rows(ui, &nested, &g.name, &mut |ui, name, row| {
-                    let mut r = row.clone();
-                    r.name = name.to_string();
-                    if param_rows::is_inside(row) {
-                        param_rows::inside_row(ui, &r, edits!(self, c));
-                        return;
-                    }
-                    let used = o.used_by.get(&row.key);
-                    param_row(ui, m, &r, Place::Tree, used, edits!(self, c));
-                });
-            });
-    }
-
-    /// Blocks added on the diagram that wait, as a draft, for the model to
-    /// load.
-    fn draft_sections(&mut self, ui: &mut egui::Ui, m: &Model, c: &mut Collected) {
-        if let Some(f) = self.diagram.draft_file().cloned() {
-            let d = Diagram::of(&f, &Scope::Model, &self.registry);
-            for n in d
-                .nodes
-                .iter()
-                .filter(|n| n.is_block() && !m.file.blocks.iter().any(|b| b.name == n.name))
-            {
-                let header =
-                    egui::RichText::new(format!("{}  ({}, not running yet)", n.name, n.type_name))
-                        .strong();
-                egui::CollapsingHeader::new(header)
-                    .id_salt(("draft", &n.name))
-                    .default_open(true)
-                    .show(ui, |ui| {
-                        for e in draft_rows(ui, n, &mut self.param_edits, &mut self.error) {
-                            c.canvas.push((Scope::Model, e));
-                        }
-                        if let Some(b) = f.blocks.iter().find(|b| b.name == n.name) {
-                            for e in unit_fields(ui, b, &mut self.param_edits) {
-                                c.canvas.push((Scope::Model, e));
-                            }
-                        }
-                    })
-                    .header_response
-                    .on_hover_text(format!(
-                        "Added on the diagram; it joins the run once the model loads: {}",
-                        self.diagram.draft_problem().unwrap_or_default()
-                    ));
-            }
-        }
     }
 
     /// A block of the model in Definitions, first (ADR 0118 point 2): an
@@ -1029,47 +769,9 @@ pub(super) fn studied_rows(
     out
 }
 
-/// A study's model in the model tree: each block's values as written, to
-/// read; changed by opening the study's node.
-pub(super) fn studied_tree(ui: &mut egui::Ui, study: &str, s: &Studied) {
-    egui::CollapsingHeader::new(format!("model {}", s.model))
-        .id_salt(("studied", study))
-        .default_open(false)
-        .show(ui, |ui| {
-            ui.weak("Its values as written; open the study's node and pick a block to change them");
-            for (block, values) in &s.blocks {
-                ui.strong(block);
-                egui::Grid::new(("studied-tree", study, block))
-                    .num_columns(2)
-                    .spacing([8.0, 2.0])
-                    .show(ui, |ui| {
-                        for v in values {
-                            ui.label(&v.name);
-                            let text = match (&v.driven, &v.formula) {
-                                (Some(from), _) => format!("from {from}"),
-                                (None, Some(f)) => format!("= {f}"),
-                                (None, None) => format!(
-                                    "{} {}",
-                                    simsandbox_views::values::number(v.value),
-                                    v.unit
-                                ),
-                            };
-                            ui.monospace(text);
-                            ui.end_row();
-                        }
-                    });
-            }
-        })
-        .header_response
-        .on_hover_text("The model this study runs at each of its points");
-}
-
-/// The model a study studies, as the Inspector shows it: its name, what
-/// it can vary, and each block's values as its file writes them.
+/// The model a study studies: what it can vary.
 pub(super) struct Studied {
-    pub(super) model: String,
     pub(super) keys: Vec<StudyKey>,
-    pub(super) blocks: Vec<(String, Vec<simsandbox_session::diagram::NodeValue>)>,
 }
 
 /// A parameter a study can vary: its key, a range for it and whether it

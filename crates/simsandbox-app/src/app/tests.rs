@@ -33,7 +33,7 @@ fn saving_an_example_then_reopening_it_keeps_the_path() {
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("lorenz.ssbx.json");
 
-    let mut app = SimApp::new(None, None, None, None);
+    let mut app = SimApp::new(None, None, None);
     // Without a file the app opens on its landing page.
     app.open_example(0);
     app.mark_saved();
@@ -42,7 +42,7 @@ fn saving_an_example_then_reopening_it_keeps_the_path() {
     assert_eq!(app.error, None);
     assert_eq!(app.path.as_deref(), Some(path.as_path()));
 
-    let mut reopened = SimApp::new(Some(path.to_string_lossy().into_owned()), None, None, None);
+    let mut reopened = SimApp::new(Some(path.to_string_lossy().into_owned()), None, None);
     assert_eq!(reopened.error, None);
     assert_eq!(reopened.path.as_deref(), Some(path.as_path()));
     assert_eq!(reopened.views.tiles[0].state.type_name, "plot.3d");
@@ -77,7 +77,7 @@ fn new_model_with_equations(app: &mut SimApp) {
 
 #[test]
 fn a_new_model_is_empty_and_built_by_adding_blocks() {
-    let mut app = SimApp::new(None, None, None, None);
+    let mut app = SimApp::new(None, None, None);
     app.new_model();
     let live = app.session.as_ref().unwrap();
     assert_eq!(live.model().title, "Untitled");
@@ -107,7 +107,7 @@ fn a_new_model_is_empty_and_built_by_adding_blocks() {
 
 #[test]
 fn fusion_can_be_switched_off_and_on_keeping_parameters() {
-    let mut app = SimApp::new(None, None, None, None);
+    let mut app = SimApp::new(None, None, None);
     let e = &EXAMPLES[1];
     assert!(e.name.contains("oscillators"));
     app.open_text(e.name, e.text);
@@ -135,7 +135,7 @@ fn fusion_can_be_switched_off_and_on_keeping_parameters() {
 
 #[test]
 fn new_maps_and_formulas_get_the_right_method() {
-    let mut app = SimApp::new(None, None, None, None);
+    let mut app = SimApp::new(None, None, None);
     new_model_with_equations(&mut app);
     app.editor = editor("equations1", "x[n+1] = r*x*(1 - x)");
     app.apply_equations();
@@ -160,7 +160,7 @@ fn new_maps_and_formulas_get_the_right_method() {
 
 #[test]
 fn mistakes_keep_the_editor_open_and_the_model_running() {
-    let mut app = SimApp::new(None, None, None, None);
+    let mut app = SimApp::new(None, None, None);
     // Without a file the app opens on its landing page.
     app.open_example(0);
     app.mark_saved();
@@ -174,7 +174,7 @@ fn mistakes_keep_the_editor_open_and_the_model_running() {
 
 #[test]
 fn editing_a_block_keeps_parameter_values_that_still_exist() {
-    let mut app = SimApp::new(None, None, None, None);
+    let mut app = SimApp::new(None, None, None);
     let (name, text) = (EXAMPLES[2].name, EXAMPLES[2].text);
     app.open_text(name, text);
     let live = app.session.as_ref().unwrap();
@@ -229,7 +229,7 @@ fn sliders_apply_while_dragged_only_for_real_time_models() {
         );
     }
     // The examples: the Lorenz system is real-time.
-    let mut app = SimApp::new(None, None, None, None);
+    let mut app = SimApp::new(None, None, None);
     // Without a file the app opens on its landing page.
     app.open_example(0);
     app.mark_saved();
@@ -239,7 +239,7 @@ fn sliders_apply_while_dragged_only_for_real_time_models() {
 
 #[test]
 fn agent_blocks_change_their_update_order() {
-    let mut app = SimApp::new(None, None, None, None);
+    let mut app = SimApp::new(None, None, None);
     let e = EXAMPLES
         .iter()
         .find(|e| e.name.contains("grazing"))
@@ -290,7 +290,7 @@ pub(super) fn canvas_step(app: &mut SimApp, back: bool) {
 #[test]
 fn the_arrangement_is_saved_and_survives_rebuilds() {
     use simsandbox_session::diagram::Edit;
-    let mut app = SimApp::new(None, None, None, None);
+    let mut app = SimApp::new(None, None, None);
     let e = EXAMPLES
         .iter()
         .find(|e| e.name.contains("oscillators"))
@@ -340,7 +340,7 @@ fn the_arrangement_is_saved_and_survives_rebuilds() {
     assert!(app.dock.panes().contains(&Pane::Diagram));
 }
 
-/// Draw one frame of the inspector.
+/// Draw one frame of Definitions.
 fn inspect(app: &mut SimApp) {
     let ctx = egui::Context::default();
     let input = egui::RawInput {
@@ -350,7 +350,7 @@ fn inspect(app: &mut SimApp) {
         )),
         ..Default::default()
     };
-    let mut out = ctx.run_ui(input, |ui| app.param_panel(ui));
+    let mut out = ctx.run_ui(input, |ui| app.definitions_tab(ui));
     out.textures_delta.clear();
 }
 
@@ -382,8 +382,8 @@ fn a_studys_runs_are_counted_as_its_design_makes_them() {
 #[test]
 fn a_block_inside_a_study_shows_its_models_values() {
     // ADR 0070: open the tuning study, pick its car: the cruise
-    // model's values, as written, in the Inspector and the tree.
-    let mut app = SimApp::new(None, None, None, None);
+    // model's values, as written, in Definitions.
+    let mut app = SimApp::new(None, None, None);
     let e = EXAMPLES
         .iter()
         .find(|e| e.name.starts_with("Tuning"))
@@ -391,9 +391,7 @@ fn a_block_inside_a_study_shows_its_models_values() {
     app.open_text(e.name, e.text);
     let file = app.session.as_ref().unwrap().model().file.clone();
     let st = app.studied(&file, "tuning").unwrap();
-    assert_eq!(st.model, "cruise");
-    let car = st.blocks.iter().find(|(b, _)| b == "car").unwrap();
-    assert!(car.1.iter().any(|v| v.name == "m"), "{:?}", car.1);
+    assert!(st.keys.iter().any(|(k, _, _)| k == "car.m"));
     app.diagram.inside = vec!["tuning".into()];
     let o = simsandbox_session::render::RenderOptions {
         width: 900.0,
@@ -407,14 +405,14 @@ fn a_block_inside_a_study_shows_its_models_values() {
         .unwrap();
     assert!(values.iter().any(|v| v.name == "m"), "{values:?}");
     app.diagram.canvas.selected = Some(crate::canvas::Selection::Block("car".into()));
-    // SIMSANDBOX_SHOT=FILE.png writes the Inspector as drawn, to look at.
+    // SIMSANDBOX_SHOT=FILE.png writes Definitions as drawn, to look at.
     if let Ok(path) = std::env::var("SIMSANDBOX_SHOT_INSIDE") {
         let o = simsandbox_session::render::RenderOptions {
             width: 520.0,
             height: 900.0,
             ..Default::default()
         };
-        let image = simsandbox_session::render::paint(&o, |ui| app.param_panel(ui));
+        let image = simsandbox_session::render::paint(&o, |ui| app.definitions_tab(ui));
         std::fs::write(path, simsandbox_session::render::png(&image).unwrap()).unwrap();
     }
     inspect(&mut app);
@@ -427,7 +425,7 @@ fn a_block_inside_a_study_shows_its_models_values() {
 #[test]
 fn a_study_selected_shows_its_form() {
     // ADR 0070: what it varies comes from its model's parameters.
-    let mut app = SimApp::new(None, None, None, None);
+    let mut app = SimApp::new(None, None, None);
     let e = EXAMPLES
         .iter()
         .find(|e| e.name.starts_with("Tuning"))
@@ -442,14 +440,14 @@ fn a_study_selected_shows_its_form() {
     );
     assert!(app.study_keys(&file, "best").is_empty());
     app.diagram.canvas.selected = Some(crate::canvas::Selection::Block("tuning".into()));
-    // SIMSANDBOX_SHOT=FILE.png writes the Inspector as drawn, to look at.
+    // SIMSANDBOX_SHOT=FILE.png writes Definitions as drawn, to look at.
     if let Ok(path) = std::env::var("SIMSANDBOX_SHOT") {
         let o = simsandbox_session::render::RenderOptions {
             width: 520.0,
             height: 900.0,
             ..Default::default()
         };
-        let image = simsandbox_session::render::paint(&o, |ui| app.param_panel(ui));
+        let image = simsandbox_session::render::paint(&o, |ui| app.definitions_tab(ui));
         std::fs::write(path, simsandbox_session::render::png(&image).unwrap()).unwrap();
     }
     inspect(&mut app);
@@ -460,7 +458,7 @@ fn a_study_selected_shows_its_form() {
 fn a_study_of_points_from_inputs_shows_no_ranges() {
     // ADR 0078: its values arrive through its inputs; drawing its form
     // writes no range into it.
-    let mut app = SimApp::new(None, None, None, None);
+    let mut app = SimApp::new(None, None, None);
     let e = EXAMPLES
         .iter()
         .find(|e| e.name.starts_with("Searching"))
@@ -472,7 +470,7 @@ fn a_study_of_points_from_inputs_shows_no_ranges() {
         height: 900.0,
         ..Default::default()
     };
-    let image = simsandbox_session::render::paint(&o, |ui| app.param_panel(ui));
+    let image = simsandbox_session::render::paint(&o, |ui| app.definitions_tab(ui));
     if let Ok(path) = std::env::var("SIMSANDBOX_SHOT_INPUTS") {
         std::fs::write(path, simsandbox_session::render::png(&image).unwrap()).unwrap();
     }
@@ -487,7 +485,7 @@ fn a_study_of_points_from_inputs_shows_no_ranges() {
 
 #[test]
 fn a_value_typed_on_a_node_applies_to_the_running_model() {
-    let mut app = SimApp::new(None, None, None, None);
+    let mut app = SimApp::new(None, None, None);
     let e = EXAMPLES.iter().find(|e| e.name.contains("Cruise")).unwrap();
     app.open_text(e.name, e.text);
     let live = app.session.as_ref().unwrap();
@@ -512,7 +510,7 @@ fn a_value_typed_on_a_node_applies_to_the_running_model() {
 #[test]
 fn blocks_added_on_the_diagram_are_set_in_the_inspector_before_they_run() {
     use crate::canvas::Selection;
-    let mut app = SimApp::new(None, None, None, None);
+    let mut app = SimApp::new(None, None, None);
     let e = EXAMPLES
         .iter()
         .find(|e| e.name.contains("Platoon"))
@@ -564,7 +562,7 @@ fn blocks_added_on_the_diagram_are_set_in_the_inspector_before_they_run() {
 #[test]
 fn open_nodes_are_saved_and_inner_values_are_every_uses_default() {
     use simsandbox_session::edit_use::How;
-    let mut app = SimApp::new(None, None, None, None);
+    let mut app = SimApp::new(None, None, None);
     let e = EXAMPLES
         .iter()
         .find(|e| e.name.contains("Platoon"))
@@ -577,7 +575,7 @@ fn open_nodes_are_saved_and_inner_values_are_every_uses_default() {
     let (file, _) = simsandbox_file::ModelFile::from_json(&text).unwrap();
     assert_eq!(file.controls.open, open);
     // Opened again, the diagram opens the same nodes.
-    let mut again = SimApp::new(None, None, None, None);
+    let mut again = SimApp::new(None, None, None);
     again.open_text("again", &text);
     assert_eq!(again.diagram.canvas.open, open.into_iter().collect());
     // Inside the model the cars use, a value changes every use.
@@ -608,7 +606,7 @@ fn open_nodes_are_saved_and_inner_values_are_every_uses_default() {
 
 #[test]
 fn values_take_formulas_and_the_model_declares_parameters() {
-    let mut app = SimApp::new(None, None, None, None);
+    let mut app = SimApp::new(None, None, None);
     let e = EXAMPLES
         .iter()
         .find(|e| e.name.contains("Platoon"))
@@ -675,7 +673,7 @@ fn values_take_formulas_and_the_model_declares_parameters() {
 #[test]
 fn a_clicked_curve_selects_its_block_until_the_diagram_picks_another() {
     use crate::canvas::Selection;
-    let mut app = SimApp::new(None, None, None, None);
+    let mut app = SimApp::new(None, None, None);
     let e = EXAMPLES
         .iter()
         .find(|e| e.name.contains("Platoon"))
@@ -703,7 +701,7 @@ fn a_clicked_curve_selects_its_block_until_the_diagram_picks_another() {
 #[test]
 fn a_block_picked_in_a_model_expanded_in_place_shows_its_values() {
     use crate::canvas::Selection;
-    let mut app = SimApp::new(None, None, None, None);
+    let mut app = SimApp::new(None, None, None);
     let e = EXAMPLES
         .iter()
         .find(|e| e.name.contains("Platoon"))
@@ -759,7 +757,7 @@ fn equations_are_edited_in_place_in_definitions() {
     // ADR 0118 step 3: a block's equations as text in its definition, a
     // mistake shown at its line; not in a window.
     use crate::canvas::Selection;
-    let mut app = SimApp::new(None, None, None, None);
+    let mut app = SimApp::new(None, None, None);
     let (name, text) = (EXAMPLES[2].name, EXAMPLES[2].text);
     app.open_text(name, text);
     app.diagram.canvas.selected = Some(Selection::Block("ecosystem".into()));
@@ -853,7 +851,7 @@ fn find_goes_to_a_blocks_row_or_the_models_own() {
     // ADR 0118 point 5: a block, parameter or input by name; choosing one
     // shows its definition at its row.
     use super::find::{found_id, matches, Found, FoundRow};
-    let mut app = SimApp::new(None, None, None, None);
+    let mut app = SimApp::new(None, None, None);
     let e = EXAMPLES
         .iter()
         .find(|e| e.name.starts_with("Cart-pole"))
@@ -909,7 +907,7 @@ fn find_goes_to_a_blocks_row_or_the_models_own() {
 #[test]
 fn the_overviews_values_have_pins() {
     // ADR 0118 point 5: a pin on every value row, wherever it is drawn.
-    let mut app = SimApp::new(None, None, None, None);
+    let mut app = SimApp::new(None, None, None);
     let e = EXAMPLES
         .iter()
         .find(|e| e.name.starts_with("Cart-pole"))
@@ -924,7 +922,7 @@ fn definitions_shows_the_model_a_view_or_a_draft() {
     // ADR 0118 point 4: nothing selected, the model itself; a view, its
     // layers; a block waiting as a draft, what it waits for.
     use simsandbox_session::diagram::Edit;
-    let mut app = SimApp::new(None, None, None, None);
+    let mut app = SimApp::new(None, None, None);
     let e = EXAMPLES
         .iter()
         .find(|e| e.name.contains("Platoon"))
@@ -988,7 +986,7 @@ fn the_mechanism_editor_shows_the_selected_joint_or_body_or_itself() {
     // ADR 0118 step 4, ADR 0119: beside the sketch, only what is selected.
     use crate::canvas::Selection;
     use simsandbox_session::sketch_paint::Part;
-    let mut app = SimApp::new(None, None, None, None);
+    let mut app = SimApp::new(None, None, None);
     let e = EXAMPLES
         .iter()
         .find(|e| e.name.starts_with("Cart-pole"))
@@ -1035,12 +1033,12 @@ fn the_mechanism_editor_shows_the_selected_joint_or_body_or_itself() {
 }
 
 #[test]
-fn a_selected_block_is_edited_in_definitions_not_the_inspector() {
+fn a_selected_block_is_edited_in_definitions() {
     // ADR 0118 step 2: one block of the model shows what it does, its
-    // editor, then its parameters in Definitions; the Inspector points
-    // there. Several blocks are still the Inspector's.
+    // editor, then its parameters in Definitions; several blocks, each
+    // with its values (step 6).
     use crate::canvas::Selection;
-    let mut app = SimApp::new(None, None, None, None);
+    let mut app = SimApp::new(None, None, None);
     let e = EXAMPLES
         .iter()
         .find(|e| e.name.starts_with("Cart-pole"))
@@ -1060,25 +1058,23 @@ fn a_selected_block_is_edited_in_definitions_not_the_inspector() {
     }
     let at = |s: &str| defined.find(s).unwrap();
     assert!(at("Plot") < at("Equations") && at("Equations") < at("Parameters and inputs"));
-    let inspected = painted(&mut app, |app, ui| app.param_panel(ui));
-    assert!(inspected.contains("Edit in Definitions"), "{inspected}");
 
     // A block with no editor of its own: its parameters alone.
     app.diagram.canvas.selected = Some(Selection::Block("hand".into()));
     let defined = painted(&mut app, |app, ui| app.definitions_tab(ui));
     assert!(defined.contains("Parameters and inputs"), "{defined}");
 
-    // Several: the Inspector's section, as before.
+    // Several: each with its values.
     app.diagram.canvas.selected = Some(Selection::Many(vec!["hand".into(), "control".into()]));
-    let inspected = painted(&mut app, |app, ui| app.param_panel(ui));
-    assert!(inspected.contains("Selected: 2 blocks"), "{inspected}");
-    assert!(!inspected.contains("Edit in Definitions"), "{inspected}");
+    let several = painted(&mut app, |app, ui| app.definitions_tab(ui));
+    assert!(several.contains("Selected: 2 blocks"), "{several}");
+    assert!(several.contains("umax"), "{several}");
 }
 
 #[test]
-fn the_inspector_draws_selection_search_and_computed_values() {
+fn definitions_draws_a_use_and_a_block_inside_one_with_computed_values() {
     use crate::canvas::Selection;
-    let mut app = SimApp::new(None, None, None, None);
+    let mut app = SimApp::new(None, None, None);
     let e = EXAMPLES
         .iter()
         .find(|e| e.name.contains("Platoon"))
@@ -1088,15 +1084,19 @@ fn the_inspector_draws_selection_search_and_computed_values() {
     app.diagram.canvas.selected = Some(Selection::Block("car2".into()));
     inspect(&mut app);
     app.show_computed = true;
-    app.inspect_query = "mass".into();
     inspect(&mut app);
+    // Inside a used model: the block's values in its use.
+    app.diagram.inside = vec!["car1".into()];
+    app.diagram.canvas.selected = Some(Selection::Block("car".into()));
+    let inside = painted(&mut app, |app, ui| app.definitions_tab(ui));
+    assert!(inside.contains("Selected: car in car1"), "{inside}");
     assert!(app.error.is_none(), "{:?}", app.error);
 }
 
 #[test]
 fn data_edits_apply_live_and_canvas_edits_undo() {
     use simsandbox_session::diagram::Edit;
-    let mut app = SimApp::new(None, None, None, None);
+    let mut app = SimApp::new(None, None, None);
     let e = EXAMPLES.iter().find(|e| e.name.contains("Cruise")).unwrap();
     app.open_text(e.name, e.text);
     let live = app.session.as_ref().unwrap();
@@ -1170,9 +1170,100 @@ fn data_edits_apply_live_and_canvas_edits_undo() {
 }
 
 #[test]
+fn a_probe_a_filter_and_the_recorder_are_edited_in_definitions() {
+    // ADR 0118 point 6: their settings where they are defined, not in
+    // windows; a double-click (Open) shows them there.
+    use super::definitions::DataForm;
+    use simsandbox_session::diagram::Edit;
+    let mut app = SimApp::new(None, None, None);
+    let e = EXAMPLES.iter().find(|e| e.name.contains("Cruise")).unwrap();
+    app.open_text(e.name, e.text);
+    canvas_edits(
+        &mut app,
+        vec![
+            Edit::AddProbe { at: [500.0, 300.0] },
+            Edit::AddRecorder { at: [500.0, 400.0] },
+            Edit::AddFilter { at: [500.0, 200.0] },
+        ],
+    );
+    app.session.as_ref().unwrap().sync();
+    assert!(app.error.is_none(), "{:?}", app.error);
+    // The probe: its timing, keep and file, with Apply.
+    app.show_definition("probe:probe1");
+    assert_eq!(app.focus, Some(Focus::Pane(Pane::Definitions)));
+    let probe = painted(&mut app, |app, ui| app.definitions_tab(ui));
+    for said in [
+        "probe1",
+        "probe",
+        "Records nothing yet",
+        "Every",
+        "Keep",
+        "File",
+        "Apply",
+    ] {
+        assert!(probe.contains(said), "{said} not in:\n{probe}");
+    }
+    assert!(matches!(app.data_form, Some(DataForm::Probe(_))));
+    // An edit to it elsewhere shows at once.
+    let mut p = app.session.as_ref().unwrap().model().probes[0].clone();
+    p.to = Some("out.csv".into());
+    app.edit_at(Scope::Model, Edit::SetProbe { probe: p });
+    app.session.as_ref().unwrap().sync();
+    let probe = painted(&mut app, |app, ui| app.definitions_tab(ui));
+    assert!(probe.contains("out"), "{probe}");
+    // The recorder.
+    app.show_definition("recorder");
+    let recorder = painted(&mut app, |app, ui| app.definitions_tab(ui));
+    assert!(
+        recorder.contains("Recorder") && recorder.contains("Memory"),
+        "{recorder}"
+    );
+    // The filter: its formula, applied in its place; then removed.
+    app.show_definition("filter:signal1");
+    let filter = painted(&mut app, |app, ui| app.definitions_tab(ui));
+    assert!(
+        filter.contains("signal1") && filter.contains("Its formula"),
+        "{filter}"
+    );
+    let Some(DataForm::Filter(f)) = app.data_form.as_mut() else {
+        panic!("a filter's form");
+    };
+    assert_eq!(f.expr, "t");
+    f.expr = "2*car.v".into();
+    app.apply_filter(false);
+    let m = app.session.as_ref().unwrap().model();
+    assert_eq!(m.filters[0].expr(), Some("2*car.v"));
+    assert!(m.filters[0].canvas.is_some(), "keeps its place");
+    drop(m);
+    // A mistake is shown, not applied.
+    painted(&mut app, |app, ui| app.definitions_tab(ui));
+    if let Some(DataForm::Filter(f)) = app.data_form.as_mut() {
+        f.expr = "2*nothing.here".into();
+    }
+    app.apply_filter(false);
+    let Some(DataForm::Filter(f)) = &app.data_form else {
+        panic!("the form stays");
+    };
+    assert!(!f.problems.is_empty());
+    assert_eq!(
+        app.session.as_ref().unwrap().model().filters[0].expr(),
+        Some("2*car.v")
+    );
+    app.apply_filter(true);
+    assert!(app.session.as_ref().unwrap().model().filters.is_empty());
+    // Data… adds a signal and opens it in Definitions.
+    let added = app.add_filter(None).unwrap();
+    app.show_definition(&format!("filter:{added}"));
+    assert_eq!(
+        app.diagram.canvas.selected,
+        Some(crate::canvas::Selection::Block(format!("filter:{added}")))
+    );
+}
+
+#[test]
 fn a_promoted_filter_becomes_a_block_feeding_the_model() {
     use simsandbox_session::diagram::Edit;
-    let mut app = SimApp::new(None, None, None, None);
+    let mut app = SimApp::new(None, None, None);
     let e = EXAMPLES.iter().find(|e| e.name.contains("Cruise")).unwrap();
     app.open_text(e.name, e.text);
     canvas_edits(&mut app, vec![Edit::AddFilter { at: [500.0, 300.0] }]);
@@ -1215,7 +1306,7 @@ fn a_promoted_filter_becomes_a_block_feeding_the_model() {
 fn a_dragged_run_is_saved_beside_the_model_and_replayed() {
     let dir = std::env::temp_dir().join(format!("simsandbox-runs-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    let mut app = SimApp::new(None, None, None, None);
+    let mut app = SimApp::new(None, None, None);
     let e = EXAMPLES
         .iter()
         .find(|e| e.name.contains("Drag the bob"))
@@ -1319,7 +1410,7 @@ fn grab_frames(app: &mut SimApp, ctx: &egui::Context, frames: Vec<Vec<egui::Even
 fn a_grabbed_run_is_saved_and_replayed_bit_for_bit_in_the_worker_and_headless() {
     let dir = std::env::temp_dir().join(format!("simsandbox-grab-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    let mut app = SimApp::new(None, None, None, None);
+    let mut app = SimApp::new(None, None, None);
     let e = EXAMPLES
         .iter()
         .find(|e| e.name.contains("Grab the bob"))
@@ -1450,7 +1541,7 @@ fn a_grabbed_run_is_saved_and_replayed_bit_for_bit_in_the_worker_and_headless() 
 #[test]
 fn probes_added_on_the_canvas_record_and_save_their_files() {
     use simsandbox_session::diagram::Edit;
-    let mut app = SimApp::new(None, None, None, None);
+    let mut app = SimApp::new(None, None, None);
     let e = EXAMPLES.iter().find(|e| e.name.contains("Cruise")).unwrap();
     app.open_text(e.name, e.text);
     let dir = std::env::temp_dir().join(format!("simsandbox-app-probe-{}", std::process::id()));
@@ -1508,7 +1599,7 @@ fn probes_added_on_the_canvas_record_and_save_their_files() {
 #[test]
 fn canvas_edits_apply_when_the_model_loads_and_wait_as_a_draft_otherwise() {
     use simsandbox_session::diagram::Edit;
-    let mut app = SimApp::new(None, None, None, None);
+    let mut app = SimApp::new(None, None, None);
     let e = EXAMPLES.iter().find(|e| e.name.contains("Cruise")).unwrap();
     app.open_text(e.name, e.text);
     let live = app.session.as_ref().unwrap();
@@ -1577,7 +1668,7 @@ fn canvas_edits_apply_when_the_model_loads_and_wait_as_a_draft_otherwise() {
 
 #[test]
 fn start_from_here_restarts_at_the_current_state() {
-    let mut app = SimApp::new(None, None, None, None);
+    let mut app = SimApp::new(None, None, None);
     let e = EXAMPLES
         .iter()
         .find(|e| e.name.contains("grazing"))
@@ -1596,7 +1687,7 @@ fn start_from_here_restarts_at_the_current_state() {
 #[test]
 fn models_are_made_opened_and_edited_from_the_canvas() {
     use simsandbox_session::diagram::Edit;
-    let mut app = SimApp::new(None, None, None, None);
+    let mut app = SimApp::new(None, None, None);
     let e = EXAMPLES.iter().find(|e| e.name.contains("Cruise")).unwrap();
     app.open_text(e.name, e.text);
     // Make a model of both blocks: the file now defines and uses it.
@@ -1639,7 +1730,7 @@ fn models_are_made_opened_and_edited_from_the_canvas() {
 
 #[test]
 fn conversions_change_their_units_from_the_panel() {
-    let mut app = SimApp::new(None, None, None, None);
+    let mut app = SimApp::new(None, None, None);
     let k = EXAMPLES
         .iter()
         .position(|e| e.name.starts_with("Units"))
@@ -1688,7 +1779,7 @@ fn a_file_reader_added_on_the_canvas_reads_from_the_models_folder() {
                 "equations": ["y = 1"]}]}"#,
     )
     .unwrap();
-    let mut app = SimApp::new(None, None, None, None);
+    let mut app = SimApp::new(None, None, None);
     app.open_path(&model.to_string_lossy());
     assert!(app.error.is_none(), "{:?}", app.error);
     // Added without a file it waits as a draft; naming one loads it.
@@ -1761,7 +1852,7 @@ fn a_model_using_model_files_opens_and_runs() {
         "connections": [{"from": "probe:p.fast/x", "to": "slow/u"}],
         "controls": {"probes": [{"name": "p", "record": ["fast/x"]}]}}),
     );
-    let mut app = SimApp::new(None, None, None, None);
+    let mut app = SimApp::new(None, None, None);
     app.open_path(&model.to_string_lossy());
     assert!(app.error.is_none(), "{:?}", app.error);
     let live = app.session.as_ref().unwrap();
@@ -1854,7 +1945,7 @@ fn a_used_model_is_edited_from_the_model_using_it() {
         How::Original,
         How::LocalCopy,
     ] {
-        let mut app = SimApp::new(None, None, None, None);
+        let mut app = SimApp::new(None, None, None);
         app.open_path(&model.to_string_lossy());
         assert_eq!(start(&app), 0.0);
         app.diagram.inside = vec!["slow".into()];
@@ -1889,7 +1980,7 @@ fn a_used_model_is_edited_from_the_model_using_it() {
         assert!(app.error.is_none(), "{:?}", app.error);
         assert!(app.diagram.edited.is_empty() && !app.has_unsaved());
         let reopened = {
-            let mut again = SimApp::new(None, None, None, None);
+            let mut again = SimApp::new(None, None, None);
             again.open_path(&model.to_string_lossy());
             start(&again)
         };
@@ -1948,7 +2039,7 @@ fn a_model_defined_in_the_file_is_edited_for_every_use_or_one() {
         assert!(app.error.is_none(), "{:?}", app.error);
     };
     // Used twice: the question is asked; the definition changes both.
-    let mut app = SimApp::new(None, None, None, None);
+    let mut app = SimApp::new(None, None, None);
     app.open_text("defs", &text);
     assert_eq!(starts(&app), (0.0, 0.0));
     app.diagram.inside = vec!["a".into()];
@@ -1960,7 +2051,7 @@ fn a_model_defined_in_the_file_is_edited_for_every_use_or_one() {
     assert_eq!(starts(&app), (2.0, 2.0));
     assert!(app.diagram.edited.is_empty());
     // A local copy for one use: a new definition, the other unchanged.
-    let mut app = SimApp::new(None, None, None, None);
+    let mut app = SimApp::new(None, None, None);
     app.open_text("defs", &text);
     app.diagram.inside = vec!["b".into()];
     edit(&mut app, Some(How::LocalCopy), x0(3.0));
@@ -1997,7 +2088,7 @@ fn a_used_model_moves_into_the_file_and_back_out() {
             .to_string(),
     )
     .unwrap();
-    let mut app = SimApp::new(None, None, None, None);
+    let mut app = SimApp::new(None, None, None);
     app.open_path(&model.to_string_lossy());
     let mv = |app: &mut SimApp, to: Option<std::path::PathBuf>| {
         let live = app.session.as_ref().unwrap();
@@ -2050,7 +2141,7 @@ fn a_used_model_moves_into_the_file_and_back_out() {
 fn edits_inside_an_expanded_use_change_the_model_it_uses() {
     use simsandbox_session::diagram::{Diagram, Edit};
     use simsandbox_session::edit_use::How;
-    let mut app = SimApp::new(None, None, None, None);
+    let mut app = SimApp::new(None, None, None);
     let e = EXAMPLES
         .iter()
         .find(|e| e.name.contains("Platoon"))
@@ -2130,14 +2221,14 @@ fn edits_inside_an_expanded_use_change_the_model_it_uses() {
         .unwrap();
     assert_eq!(at[0], car2.at[0] + 10.0 - pushed[0]);
     // Reopened, it opens expanded.
-    let mut again = SimApp::new(None, None, None, None);
+    let mut again = SimApp::new(None, None, None);
     again.open_text("again", &saved);
     assert_eq!(again.diagram.expanded, ["car1"]);
 }
 
 #[test]
 fn model_parameters_set_every_block_using_them() {
-    let mut app = SimApp::new(None, None, None, None);
+    let mut app = SimApp::new(None, None, None);
     let e = EXAMPLES
         .iter()
         .find(|e| e.name.contains("Platoon"))
@@ -2163,7 +2254,7 @@ fn ctrl_z_undoes_from_any_pane() {
     // ADR 0118: undo is the app's, not the diagram tab's, so it works
     // while Definitions is in front.
     use simsandbox_session::diagram::Edit;
-    let mut app = SimApp::new(None, None, None, None);
+    let mut app = SimApp::new(None, None, None);
     let k = EXAMPLES
         .iter()
         .position(|e| e.name.contains("Cruise"))
@@ -2217,7 +2308,7 @@ fn ctrl_z_undoes_from_any_pane() {
 
 #[test]
 fn the_dock_fitting_itself_to_the_window_is_not_an_edit() {
-    let mut app = SimApp::new(None, None, None, None);
+    let mut app = SimApp::new(None, None, None);
     let k = EXAMPLES
         .iter()
         .position(|e| e.name.contains("Cruise"))
@@ -2249,7 +2340,7 @@ fn the_dock_fitting_itself_to_the_window_is_not_an_edit() {
 
 #[test]
 fn without_a_file_the_app_opens_on_its_landing_page() {
-    let mut app = SimApp::new(None, None, None, None);
+    let mut app = SimApp::new(None, None, None);
     assert!(app.session.is_none());
     let ctx = egui::Context::default();
     let input = egui::RawInput {
@@ -2269,7 +2360,7 @@ fn without_a_file_the_app_opens_on_its_landing_page() {
 fn an_example_that_reads_files_opens_and_saves_with_them() {
     // ADR 0069 step 3: the bridge reads its nodes and wires from CSV
     // files built into the app with it.
-    let mut app = SimApp::new(None, None, None, None);
+    let mut app = SimApp::new(None, None, None);
     let k = EXAMPLES.iter().position(|e| !e.files.is_empty()).unwrap();
     app.open_example(k);
     assert!(app.error.is_none(), "{:?}", app.error);
@@ -2306,7 +2397,7 @@ fn an_example_that_reads_files_opens_and_saves_with_them() {
         assert_eq!(&std::fs::read_to_string(dir.join(name)).unwrap(), text);
     }
     assert!(app.example_folder.is_none());
-    let mut again = SimApp::new(None, None, None, None);
+    let mut again = SimApp::new(None, None, None);
     again.open_path(&path.to_string_lossy());
     assert!(again.error.is_none(), "{:?}", again.error);
     // Another example after it reads no folder of the first's.
@@ -2317,7 +2408,7 @@ fn an_example_that_reads_files_opens_and_saves_with_them() {
 
 #[test]
 fn replacing_a_changed_model_asks_first() {
-    let mut app = SimApp::new(None, None, None, None);
+    let mut app = SimApp::new(None, None, None);
     assert!(!app.has_unsaved(), "a model just opened");
     // Opening something else needs no question yet.
     app.open_example(1);
@@ -2406,7 +2497,7 @@ fn a_modal_holds_dropped_files_and_shortcuts() {
         dropped_files: vec![std::sync::Arc::new(Dropped(file.clone()))],
         ..Default::default()
     };
-    let mut app = SimApp::new(None, None, None, None);
+    let mut app = SimApp::new(None, None, None);
     app.modal = Some(Modal::SaveRun {
         name: "push".into(),
         note: String::new(),
@@ -2450,7 +2541,7 @@ fn a_modal_holds_dropped_files_and_shortcuts() {
 /// frames; a window still open after them asks again.
 #[test]
 fn a_close_that_never_comes_asks_again() {
-    let mut app = SimApp::new(None, None, None, None);
+    let mut app = SimApp::new(None, None, None);
     app.open_example(0);
     app.speed = 2.0;
     assert!(app.has_unsaved());
@@ -2478,7 +2569,6 @@ fn a_view_chosen_on_the_command_line_is_not_an_unsaved_change() {
             Some(example_path("predator-prey.ssbx.json")),
             Some(view),
             None,
-            None,
         );
         assert!(app.error.is_none(), "{view}: {:?}", app.error);
         assert!(!app.has_unsaved(), "{view}");
@@ -2496,12 +2586,7 @@ fn a_screenshot_exits_even_with_unsaved_changes() {
         path: path.clone(),
         after: 0.0,
     };
-    let mut app = SimApp::new(
-        Some(example_path("lorenz.ssbx.json")),
-        None,
-        None,
-        Some(request),
-    );
+    let mut app = SimApp::new(Some(example_path("lorenz.ssbx.json")), None, Some(request));
     app.speed = 2.0;
     assert!(app.has_unsaved());
     let mut shot = egui::RawInput::default();
@@ -2534,7 +2619,7 @@ fn arranging_by_role_is_one_edit_undone_at_once() {
     // The Structure lens (ADR 0108 point 3): "Arrange" moves every node in
     // one edit; Undo puts them all back. Cruise control, as written,
     // saves no places (the cart-pole is arranged already).
-    let mut app = SimApp::new(None, None, None, None);
+    let mut app = SimApp::new(None, None, None);
     let k = simsandbox_session::examples::EXAMPLES
         .iter()
         .position(|e| e.name.starts_with("Cruise control"))
@@ -2574,7 +2659,7 @@ fn arranging_by_role_is_one_edit_undone_at_once() {
 #[test]
 fn choosing_what_a_node_shows_saves_it_without_a_restart() {
     // ADR 0115 point 5: "On the node…" is a layout edit.
-    let mut app = SimApp::new(None, None, None, None);
+    let mut app = SimApp::new(None, None, None);
     let k = simsandbox_session::examples::EXAMPLES
         .iter()
         .position(|e| e.name.starts_with("Cart-pole"))

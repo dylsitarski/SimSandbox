@@ -1065,7 +1065,7 @@ fn apply_model(file: &mut ModelFile, registry: &Registry, edit: &Edit) -> Result
             f.canvas = Some(at.map(tidy));
             file.controls.filters.push(f);
             Ok(format!(
-                "Added the filter {name} (edit its formula in Data…)"
+                "Added the filter {name} (edit its formula in Definitions)"
             ))
         }
         Edit::SetFilterWhen { filter, any } => {
@@ -1305,7 +1305,7 @@ fn scene_input(
                 .is_some_and(|a| a.default == Unbound::Required);
             if required {
                 return Err(format!(
-                    "layer {layer}'s {attr} is required: bind it to a number or another signal in the Inspector"
+                    "layer {layer}'s {attr} is required: bind it to a number or another signal in Definitions"
                 ));
             }
             l.bind.remove(attr);

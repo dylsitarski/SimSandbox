@@ -624,7 +624,9 @@ class Model:
         ``sample``; for a used model its ``model``; else its ``params``.
         With no block, the model's own (ADR 0118): ``{"kind": "own"}`` with
         its ``params``, the ``outputs`` and ``inputs`` it offers and its
-        ``uses``.
+        ``uses``. A node of the data layer by its name, ``probe:NAME``,
+        ``filter:NAME`` or ``recorder``, gives its settings (``{"kind":
+        "probe"}`` with its ``probe`` entry, and so on).
         Raises :class:`ModelError` if the model cannot load or has no such
         block."""
         with _in_folder(self.folder):

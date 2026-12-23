@@ -37,7 +37,7 @@ Everything a person can do in SimSandbox, an AI agent can do without the window,
 
 A model is close to a function: it has an interface (parameters, inputs, outputs) and a body. SimSandbox could have been a library in a programming language, with models written as code and the app built on top. It is not, by choice ([ADR 0111](decisions/0111-a-declarative-modelling-language.md)).
 
-**A model is a description the system reads, not a procedure it calls.** SimSandbox checks units and shapes, orders evaluation, merges equations across models, chooses and labels methods, rewinds and replays bit for bit, and writes the card, the diagram and the Inspector, all from the model itself. Arbitrary code would hide what a model holds, what it depends on and whether it is deterministic.
+**A model is a description the system reads, not a procedure it calls.** SimSandbox checks units and shapes, orders evaluation, merges equations across models, chooses and labels methods, rewinds and replays bit for bit, and writes the card, the diagram and each part's definition, all from the model itself. Arbitrary code would hide what a model holds, what it depends on and whether it is deterministic.
 
 **The app, the files and agents share one form.** The app must read a model, change it and write it back without loss. That works for data, not for loops, conditions and helper functions. A file does nothing when opened, so a model can be shared safely, and a person can review what an agent made from its generated card.
 

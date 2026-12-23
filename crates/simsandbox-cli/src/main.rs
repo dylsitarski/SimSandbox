@@ -112,7 +112,9 @@ reads inside a used model by path; and how far to trust it. Markdown (default) o
                 equations line by line with what each declares, its unit and value at the
                 start; a mechanism's bodies and pictures; a study's design; else its
                 parameters. --definition \"\" gives the model's own (ADR 0118): its
-                parameters, the outputs and inputs it offers, and its uses
+                parameters, the outputs and inputs it offers, and its uses. A probe,
+                a filter or the recorder by its node's name (probe:NAME, filter:NAME,
+                recorder) gives its settings
 
 Exit status 1 if the model cannot load or has no such part.",
     ),

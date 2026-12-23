@@ -934,6 +934,18 @@ fn explain_gives_a_blocks_definition_with_its_values() {
     let own = json(&out);
     assert_eq!(own["kind"], "own");
     assert_eq!(own["outputs"][0]["name"], "x");
+    // A filter by its node's name (ADR 0118 point 6).
+    let osc = example("coupled-oscillators.ssbx.json");
+    let energy = json(&simsandbox(&[
+        "explain",
+        &osc,
+        "--definition",
+        "filter:energy",
+    ]));
+    assert_eq!(
+        (energy["kind"].as_str(), energy["type"].as_str()),
+        (Some("filter"), Some("expression"))
+    );
 }
 
 #[test]

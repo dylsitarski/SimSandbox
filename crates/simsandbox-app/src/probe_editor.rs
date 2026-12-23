@@ -27,10 +27,11 @@ pub struct ProbeEditor {
     pub problem: Option<String>,
 }
 
-/// What the window asks for.
+/// What the form asks for.
 pub enum Done {
     Apply(Box<ProbeEntry>),
-    Close,
+    /// Back to the settings in the file.
+    Revert,
 }
 
 impl ProbeEditor {
@@ -138,93 +139,86 @@ impl ProbeEditor {
         Ok(e)
     }
 
-    /// Draw the window; `Some` when it is applied or closed.
-    pub fn show(&mut self, ctx: &egui::Context) -> Option<Done> {
+    /// The settings it was made from: the file's, until applied.
+    pub fn base(&self) -> &ProbeEntry {
+        &self.entry
+    }
+
+    /// Draw the form; `Some` when it is applied or reverted.
+    pub fn form(&mut self, ui: &mut egui::Ui) -> Option<Done> {
         let mut done = None;
-        let mut open = true;
-        egui::Window::new(format!("Probe {}", self.entry.name))
-            .open(&mut open)
-            .collapsible(false)
-            .resizable(false)
-            .show(ctx, |ui| {
-                ui.weak(if self.entry.record.is_empty() {
-                    "Records nothing yet: wire signals into it on the diagram.".to_string()
-                } else {
-                    format!("Records {}", self.entry.record.join(", "))
-                });
-                egui::Grid::new("probe settings")
-                    .num_columns(3)
-                    .show(ui, |ui| {
-                        ui.label("Every");
-                        ui.add(
-                            egui::TextEdit::singleline(&mut self.every_text).desired_width(120.0),
-                        )
-                        .on_hover_text("Steps or seconds; for times, a list such as 0, 10, 25");
-                        egui::ComboBox::from_id_salt("probe every")
-                            .selected_text(EVERY[self.every])
-                            .show_ui(ui, |ui| {
-                                for (k, l) in EVERY.iter().enumerate() {
-                                    ui.selectable_value(&mut self.every, k, *l);
-                                }
-                            });
-                        ui.end_row();
-                        ui.label("Keep");
-                        ui.add_enabled(
-                            self.keep != 3,
-                            egui::TextEdit::singleline(&mut self.keep_text).desired_width(120.0),
-                        )
-                        .on_hover_text(
-                            "What it keeps in memory, for views and filters. Thinned: every \
-                             other sample dropped past it (grids are thinned sooner unless you \
-                             give a number).",
-                        );
-                        egui::ComboBox::from_id_salt("probe keep")
-                            .selected_text(KEEP[self.keep])
-                            .show_ui(ui, |ui| {
-                                for (k, l) in KEEP.iter().enumerate() {
-                                    ui.selectable_value(&mut self.keep, k, *l);
-                                }
-                            });
-                        ui.end_row();
-                        ui.label("File");
-                        ui.add(egui::TextEdit::singleline(&mut self.to).desired_width(120.0))
-                            .on_hover_text(
-                                "A CSV of its signals written beside the model by Runs › Save \
-                                 probe data; grids and point sets go to .npy files beside it. \
-                                 Empty: memory only.",
-                            );
-                        ui.weak(".csv");
-                        ui.end_row();
-                        ui.label("");
-                        ui.add_enabled(
-                            !self.to.trim().is_empty(),
-                            egui::Checkbox::new(&mut self.stream, "write as it records"),
-                        )
-                        .on_hover_text(
-                            "Append every sample to the file as the run goes, so it holds the \
-                             whole run whatever Keep keeps in memory. Written beside the model \
-                             once it is saved; a rewind cuts the file back too.",
-                        );
-                        ui.end_row();
-                    });
-                if let Some(p) = &self.problem {
-                    ui.colored_label(ui.visuals().error_fg_color, p);
-                }
-                ui.horizontal(|ui| {
-                    if ui.button("Apply").clicked() {
-                        match self.entry() {
-                            Ok(e) => done = Some(Done::Apply(Box::new(e))),
-                            Err(p) => self.problem = Some(p),
+        ui.weak(if self.entry.record.is_empty() {
+            "Records nothing yet: wire signals into it on the diagram.".to_string()
+        } else {
+            format!("Records {}", self.entry.record.join(", "))
+        });
+        egui::Grid::new("probe settings")
+            .num_columns(3)
+            .show(ui, |ui| {
+                ui.label("Every");
+                ui.add(egui::TextEdit::singleline(&mut self.every_text).desired_width(120.0))
+                    .on_hover_text("Steps or seconds; for times, a list such as 0, 10, 25");
+                egui::ComboBox::from_id_salt("probe every")
+                    .selected_text(EVERY[self.every])
+                    .show_ui(ui, |ui| {
+                        for (k, l) in EVERY.iter().enumerate() {
+                            ui.selectable_value(&mut self.every, k, *l);
                         }
-                    }
-                    if ui.button("Cancel").clicked() {
-                        done = Some(Done::Close);
-                    }
-                });
+                    });
+                ui.end_row();
+                ui.label("Keep");
+                ui.add_enabled(
+                    self.keep != 3,
+                    egui::TextEdit::singleline(&mut self.keep_text).desired_width(120.0),
+                )
+                .on_hover_text(
+                    "What it keeps in memory, for views and filters. Thinned: every \
+                     other sample dropped past it (grids are thinned sooner unless you \
+                     give a number).",
+                );
+                egui::ComboBox::from_id_salt("probe keep")
+                    .selected_text(KEEP[self.keep])
+                    .show_ui(ui, |ui| {
+                        for (k, l) in KEEP.iter().enumerate() {
+                            ui.selectable_value(&mut self.keep, k, *l);
+                        }
+                    });
+                ui.end_row();
+                ui.label("File");
+                ui.add(egui::TextEdit::singleline(&mut self.to).desired_width(120.0))
+                    .on_hover_text(
+                        "A CSV of its signals written beside the model by Runs › Save \
+                         probe data; grids and point sets go to .npy files beside it. \
+                         Empty: memory only.",
+                    );
+                ui.weak(".csv");
+                ui.end_row();
+                ui.label("");
+                ui.add_enabled(
+                    !self.to.trim().is_empty(),
+                    egui::Checkbox::new(&mut self.stream, "write as it records"),
+                )
+                .on_hover_text(
+                    "Append every sample to the file as the run goes, so it holds the \
+                     whole run whatever Keep keeps in memory. Written beside the model \
+                     once it is saved; a rewind cuts the file back too.",
+                );
+                ui.end_row();
             });
-        if !open {
-            done = Some(Done::Close);
+        if let Some(p) = &self.problem {
+            ui.colored_label(ui.visuals().error_fg_color, p);
         }
+        ui.horizontal(|ui| {
+            if ui.button("Apply").clicked() {
+                match self.entry() {
+                    Ok(e) => done = Some(Done::Apply(Box::new(e))),
+                    Err(p) => self.problem = Some(p),
+                }
+            }
+            if ui.button("Revert").clicked() {
+                done = Some(Done::Revert);
+            }
+        });
         done
     }
 }

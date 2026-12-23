@@ -639,7 +639,7 @@ mod tests {
     use super::*;
 
     fn cartpole() -> SimApp {
-        let mut app = SimApp::new(None, None, None, None);
+        let mut app = SimApp::new(None, None, None);
         let k = EXAMPLES
             .iter()
             .position(|e| e.name.starts_with("Cart-pole"))
@@ -863,7 +863,7 @@ mod agent_marks {
         for b in &mut file.blocks {
             b.agent = true;
         }
-        let mut app = SimApp::new(None, None, None, None);
+        let mut app = SimApp::new(None, None, None);
         app.open_text("agent-made", &file.to_json());
         assert!(app.error.is_none(), "{:?}", app.error);
         let marked = |app: &SimApp, name: &str| {

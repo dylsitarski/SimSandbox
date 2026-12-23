@@ -168,8 +168,8 @@ impl SimApp {
                     for p in list {
                         let key = text(&p["key"]);
                         if top && key.contains('.') {
-                            if ui.link(key).on_hover_text("Inspect its block").clicked() {
-                                inspect = key.split_once('.').map(|(b, _)| b.to_string());
+                            if ui.link(key).on_hover_text("Its block's definition").clicked() {
+                                define = key.split_once('.').map(|(b, _)| b.to_string());
                             }
                         } else {
                             ui.label(key);
@@ -211,9 +211,6 @@ impl SimApp {
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
                             ui.weak(text(&part["type"]));
-                            if top && ui.small_button("Inspect").on_hover_text("Select it: the Inspector and the diagram follow").clicked() {
-                                inspect = Some(name.to_string());
-                            }
                             if top {
                                 super::wiring::handle(ui, name);
                             }
@@ -598,8 +595,8 @@ fn use_part(
                 }
                 if top
                     && ui
-                        .small_button("Inspect")
-                        .on_hover_text("Select it: the Inspector and the diagram follow")
+                        .small_button("Select")
+                        .on_hover_text("Select it: the diagram and Definitions follow")
                         .clicked()
                 {
                     *inspect = Some(name.to_string());
@@ -714,7 +711,7 @@ mod tests {
     fn every_model_opens_on_its_overview() {
         // ADR 0108: the card is the first tab shown; it is built from the
         // model and follows its file.
-        let mut app = SimApp::new(None, None, None, None);
+        let mut app = SimApp::new(None, None, None);
         let k = EXAMPLES
             .iter()
             .position(|e| e.name.starts_with("Cart-pole"))
@@ -776,7 +773,7 @@ mod tests {
     fn the_overview_opens_a_used_model_in_place() {
         // ADR 0110: one level at a time; Open shows a use's own parts, and
         // a level that is gone falls back to the model.
-        let mut app = SimApp::new(None, None, None, None);
+        let mut app = SimApp::new(None, None, None);
         let k = EXAMPLES
             .iter()
             .position(|e| e.name.starts_with("Platoon"))

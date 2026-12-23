@@ -2,7 +2,6 @@
 //!
 //! ```text
 //! simsandbox-app [FILE] [--view overview|stage|time|phase|3d|diagram|definitions]   (shows only that view)
-//! simsandbox-app [FILE] --window signals (opens that window)
 //! simsandbox-app [FILE] --select NODE   (selects a canvas node: `car`, `view:1`)
 //! simsandbox-app [FILE] --screenshot OUT.ppm [--after SECONDS]
 //! ```
@@ -31,7 +30,6 @@ use std::process::ExitCode;
 struct Args {
     path: Option<String>,
     view: Option<String>,
-    window: Option<String>,
     select: Option<String>,
     screenshot: Option<ScreenshotRequest>,
 }
@@ -39,7 +37,6 @@ struct Args {
 fn parse(args: &[String]) -> Result<Args, String> {
     let mut path = None;
     let mut view = None;
-    let mut window = None;
     let mut select = None;
     let mut shot: Option<std::path::PathBuf> = None;
     let mut after = 3.0;
@@ -68,13 +65,6 @@ fn parse(args: &[String]) -> Result<Args, String> {
                 }
                 view = Some(v.clone());
             }
-            "--window" => {
-                let v = it.next().ok_or("missing value for --window")?;
-                if v != "signals" {
-                    return Err(format!("unknown window '{v}' (expected signals)"));
-                }
-                window = Some(v.clone());
-            }
             "--select" => {
                 select = Some(it.next().ok_or("missing value for --select")?.clone());
             }
@@ -95,7 +85,6 @@ fn parse(args: &[String]) -> Result<Args, String> {
     Ok(Args {
         path,
         view,
-        window,
         select,
         screenshot: shot.map(|path| ScreenshotRequest { path, after }),
     })
@@ -138,7 +127,7 @@ fn main() -> ExitCode {
         Ok(v) => v,
         Err(e) => {
             eprintln!(
-                "error: {e}\nusage: simsandbox-app [FILE] [--view overview|stage|time|phase|3d|diagram|definitions] [--window signals] [--select NODE] [--screenshot OUT.ppm [--after SECONDS]]"
+                "error: {e}\nusage: simsandbox-app [FILE] [--view overview|stage|time|phase|3d|diagram|definitions] [--select NODE] [--screenshot OUT.ppm [--after SECONDS]]"
             );
             return ExitCode::FAILURE;
         }
@@ -168,12 +157,7 @@ fn main() -> ExitCode {
             if let Some(rs) = cc.wgpu_render_state.as_ref() {
                 simsandbox_views::gpu::install(rs);
             }
-            let mut app = SimApp::new(
-                args.path,
-                args.view.as_deref(),
-                args.window.as_deref(),
-                args.screenshot,
-            );
+            let mut app = SimApp::new(args.path, args.view.as_deref(), args.screenshot);
             if let Some(node) = &args.select {
                 app.select(node);
             }

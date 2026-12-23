@@ -300,7 +300,7 @@ mod tests {
     fn the_cart_poles_mechanism_tells_its_key_parameters_first() {
         // ADR 0109 point 5: key parameters first, then by role, drives at
         // 0 counted.
-        let mut app = SimApp::new(None, None, None, None);
+        let mut app = SimApp::new(None, None, None);
         let k = EXAMPLES
             .iter()
             .position(|e| e.name.starts_with("Cart-pole"))

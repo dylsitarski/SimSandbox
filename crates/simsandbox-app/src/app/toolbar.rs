@@ -411,7 +411,8 @@ impl SimApp {
             });
     }
 
-    /// "More views…" and "Data…": add a view, edit the filters.
+    /// "More views…" and "Data…": add a view; add a filter, or open one in
+    /// Definitions (ADR 0118 point 6).
     pub(super) fn view_menus(&mut self, ui: &mut egui::Ui) {
         if self.session.is_none() {
             return;
@@ -423,23 +424,117 @@ impl SimApp {
             self.add_views_asked = false;
             self.add_views_dialog();
         }
+        ui.menu_button("Data…", |ui| self.data_menu(ui))
+            .response
+            .on_hover_text(
+            "Filters: signals computed from others (such as an energy), and cuts through 2D grids",
+        );
+        self.memory_menu(ui);
+        native_status(ui);
+    }
+
+    /// The Data menu: add a signal or a cut filter, then the filters, each
+    /// opening in Definitions.
+    fn data_menu(&mut self, ui: &mut egui::Ui) {
         let Some(live) = &self.session else {
             return;
         };
-        let m = live.model();
-        let history = live.history();
+        let (filters, grids) = {
+            let m = live.model();
+            let filters: Vec<(String, String)> = m
+                .filters
+                .iter()
+                .map(|f| (f.name.clone(), f.type_name.clone()))
+                .collect();
+            (filters, m.cut_inputs.clone())
+        };
+        let mut open = None;
         if ui
-            .button("Data…")
+            .button("Add a signal")
             .on_hover_text(
-                "Filters: signals computed from others (such as an energy), and cuts through 2D grids",
+                "A signal computed from others, such as an energy: its formula in Definitions",
             )
             .clicked()
         {
-            self.signals_editor = Some(SignalsEditor::new(&m));
+            open = self.add_filter(None);
+            ui.close();
         }
+        if ui
+            .add_enabled(!grids.is_empty(), egui::Button::new("Add a cut filter"))
+            .on_hover_text("Cut a 2D grid, such as a study's results, into lines a profile shows")
+            .on_disabled_hover_text("Cuts take a 2D grid, such as the results of a study over two parameters; this model has none")
+            .clicked()
+        {
+            open = self.add_filter(grids.first().cloned());
+            ui.close();
+        }
+        if !filters.is_empty() {
+            ui.separator();
+            for (name, kind) in filters {
+                if ui
+                    .button(format!("{name}  ({kind})"))
+                    .on_hover_text("Edit it in Definitions")
+                    .clicked()
+                {
+                    open = Some(name);
+                    ui.close();
+                }
+            }
+        }
+        if let Some(name) = open {
+            self.show_definition(&simsandbox_session::observers::filter_node(&name));
+        }
+    }
+
+    /// Add an expression filter (`grid` `None`: `signalN = t`) or a cut
+    /// filter through `grid`, and return its name. A new cut filter opens
+    /// a profile of its cuts.
+    pub(super) fn add_filter(&mut self, grid: Option<String>) -> Option<String> {
+        let live = self.session.as_ref()?;
+        let (mut entries, history) = (live.model().filters.clone(), live.history());
+        let stem = if grid.is_some() { "cuts" } else { "signal" };
+        let name = {
+            let m = live.model();
+            let taken = |n: &str| {
+                entries.iter().any(|f| f.name == n) || m.file.blocks.iter().any(|b| b.name == n)
+            };
+            let mut k = 1;
+            while taken(&format!("{stem}{k}")) {
+                k += 1;
+            }
+            format!("{stem}{k}")
+        };
+        let entry = match &grid {
+            Some(g) => simsandbox_session::session::default_cut(&history, &name, g),
+            None => simsandbox_file::FilterEntry::expression(&name, "t", Vec::new()),
+        };
+        let outputs = entry.outputs();
         drop(history);
-        self.memory_menu(ui);
-        native_status(ui);
+        entries.push(entry);
+        match live.call(move |s, _| s.set_filters(entries)) {
+            Ok(Ok(())) => {}
+            Ok(Err(p)) => {
+                self.error = Some(p.join("\n"));
+                return None;
+            }
+            Err(e) => {
+                self.error = Some(e);
+                return None;
+            }
+        }
+        if grid.is_some() {
+            let (m, history) = (live.model(), live.history());
+            let available = m.available(&history);
+            let (lines, coordinate) = outputs.split_at(outputs.len().saturating_sub(1));
+            let bind = [
+                ("y".to_string(), lines.to_vec()),
+                ("x".to_string(), coordinate.to_vec()),
+            ]
+            .into();
+            self.views.add_bound("plot.profile", bind, &available);
+        }
+        self.log.info(format!("Added the filter {name}"));
+        Some(name)
     }
 
     /// The views that can be added: each preset that fits the model, and

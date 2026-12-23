@@ -58,11 +58,61 @@ pub fn declares(line: &str) -> Option<(&'static str, String)> {
     (!name.is_empty()).then_some(("defined", name))
 }
 
+/// The definition of a node of the data layer (ADR 0118 point 6): a
+/// probe (`probe:NAME`), a filter (`filter:NAME`) or the recorder
+/// (`recorder`), as its entry in the file with what it does; `None` for
+/// any other name.
+fn observer_definition(s: &Session, node: &str) -> Option<Result<Value, String>> {
+    let c = &s.file.controls;
+    let as_json = |v: Result<Value, serde_json::Error>| v.map_err(|e| e.to_string());
+    if let Some(name) = node.strip_prefix("probe:") {
+        let Some(p) = c.probes.iter().find(|p| p.name == name) else {
+            return Some(Err(format!("no probe '{name}'")));
+        };
+        return Some(
+            as_json(serde_json::to_value(p))
+                .map(|entry| json!({"block": node, "kind": "probe", "name": name, "probe": entry})),
+        );
+    }
+    if let Some(name) = node.strip_prefix("filter:") {
+        let Some(f) = c.filters.iter().find(|f| f.name == name) else {
+            return Some(Err(format!("no filter '{name}'")));
+        };
+        return Some(as_json(serde_json::to_value(f)).map(|entry| {
+            json!({
+                "block": node,
+                "kind": "filter",
+                "name": name,
+                "type": f.type_name,
+                "filter": entry,
+                "outputs": f.outputs(),
+            })
+        }));
+    }
+    if node == crate::observers::RECORDER {
+        let Some(r) = &c.recorder else {
+            return Some(Err("the model has no recorder".into()));
+        };
+        return Some(Ok(json!({
+            "block": node,
+            "kind": "recorder",
+            "every": r.every(),
+            "mb": r.mb(),
+        })));
+    }
+    None
+}
+
 /// The definition of block `block` of the model's own level, with its
 /// values now; with `block` empty, the model's own (`model_definition`).
 pub fn definition(s: &Session, block: &str) -> Result<Value, String> {
     if block.is_empty() {
         return Ok(model_definition(s));
+    }
+    if !s.file.blocks.iter().any(|b| b.name == block) {
+        if let Some(d) = observer_definition(s, block) {
+            return d;
+        }
     }
     let entry = s
         .file
@@ -345,6 +395,40 @@ pub fn model_definition(s: &Session) -> Value {
 #[cfg(test)]
 mod tests {
     use super::{bodies_graph, declares};
+
+    #[test]
+    fn a_probe_a_filter_and_the_recorder_have_definitions() {
+        use serde_json::{json, Value};
+        // ADR 0118 point 6: the data layer's nodes are edited in
+        // Definitions, and read headless by their node names.
+        let r = crate::examples::registry();
+        let text = include_str!("../../../examples/coupled-oscillators.ssbx.json");
+        let mut file: Value = serde_json::from_str(text).unwrap();
+        file["controls"]["probes"] =
+            json!([{"name": "p", "record": ["a.x"], "every": {"steps": 5}}]);
+        file["controls"]["recorder"] = json!({"every": 4});
+        let s = crate::session::Session::load_in("osc", &file.to_string(), &r, None).unwrap();
+        let d = super::definition(&s, "filter:energy").unwrap();
+        assert_eq!(
+            (d["kind"].as_str(), d["type"].as_str()),
+            (Some("filter"), Some("expression"))
+        );
+        assert_eq!(d["outputs"], json!(["energy"]));
+        assert!(d["filter"]["expr"].as_str().unwrap().starts_with("0.5*"));
+        let d = super::definition(&s, "probe:p").unwrap();
+        assert_eq!(d["kind"], "probe");
+        assert_eq!(d["probe"]["record"], json!(["a.x"]));
+        assert_eq!(d["probe"]["every"]["steps"], 5);
+        let d = super::definition(&s, "recorder").unwrap();
+        assert_eq!(
+            (d["kind"].as_str(), d["every"].as_u64()),
+            (Some("recorder"), Some(4))
+        );
+        assert!(super::definition(&s, "probe:none")
+            .unwrap_err()
+            .contains("no probe"));
+        assert!(super::definition(&s, "filter:none").is_err());
+    }
 
     #[test]
     fn with_no_block_the_definition_is_the_models_own() {

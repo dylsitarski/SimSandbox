@@ -34,7 +34,7 @@ fn inspect(app: &mut SimApp, name: &str) -> simsandbox_session::raster::Image {
         height: 1000.0,
         ..Default::default()
     };
-    let image = simsandbox_session::render::paint(&o, |ui| app.param_panel(ui));
+    let image = simsandbox_session::render::paint(&o, |ui| app.definitions_tab(ui));
     // SIMSANDBOX_SHOT_SCENE=FOLDER writes it there as NAME.png, to look at.
     if let Ok(dir) = std::env::var("SIMSANDBOX_SHOT_SCENE") {
         let path = std::path::Path::new(&dir).join(format!("{name}.png"));
@@ -45,7 +45,7 @@ fn inspect(app: &mut SimApp, name: &str) -> simsandbox_session::raster::Image {
 
 #[test]
 fn the_inspector_edits_a_scenes_layers_live_and_saves_them() {
-    let mut app = SimApp::new(None, None, None, None);
+    let mut app = SimApp::new(None, None, None);
     let e = EXAMPLES
         .iter()
         .find(|e| e.name.contains("Grab the bob"))
@@ -161,7 +161,7 @@ fn pendulum(app: &mut SimApp) -> u64 {
 
 #[test]
 fn a_frame_renamed_in_the_inspector_is_renamed_where_it_is_named() {
-    let mut app = SimApp::new(None, None, None, None);
+    let mut app = SimApp::new(None, None, None);
     let tile = pendulum(&mut app);
     let before = picture(&mut app, tile);
     let scene = |app: &SimApp| saved(app).controls.views[1].scene.clone();
@@ -220,7 +220,7 @@ fn scene_node(app: &SimApp) -> simsandbox_session::diagram::Node {
 
 #[test]
 fn a_draft_scene_marks_its_node_with_its_error() {
-    let mut app = SimApp::new(None, None, None, None);
+    let mut app = SimApp::new(None, None, None);
     // The scene's node is on the data layer, off by default (ADR 0108).
     assert!(!app.diagram.show_data);
     app.diagram.show_data = true;
@@ -255,7 +255,7 @@ fn a_draft_scene_marks_its_node_with_its_error() {
 
 #[test]
 fn a_saved_scene_that_does_not_check_is_kept_and_says_why() {
-    let mut app = SimApp::new(None, None, None, None);
+    let mut app = SimApp::new(None, None, None);
     let e = EXAMPLES
         .iter()
         .find(|e| e.name.starts_with("Pendulum (with its own view)"))
@@ -315,7 +315,7 @@ fn a_saved_scene_that_does_not_check_is_kept_and_says_why() {
 fn the_cart_pole_opens_its_picture_drawn_from_a_template() {
     // ADR 0113 step 1: the scene's template layer is put in place to draw,
     // and saved back as written.
-    let mut app = SimApp::new(None, None, None, None);
+    let mut app = SimApp::new(None, None, None);
     let k = EXAMPLES
         .iter()
         .position(|e| e.name.starts_with("Cart-pole"))
@@ -354,7 +354,7 @@ fn a_components_picture_grabs_its_own_pointer_in_its_own_frame() {
     // ADR 0113: "Two balancing poles" draws the cart-pole's picture twice;
     // each grabs its own use's pointer (`left/hand`), in the frame it is
     // drawn in, so the controller sees the pointer as in its own scene.
-    let mut app = SimApp::new(None, None, None, None);
+    let mut app = SimApp::new(None, None, None);
     let k = EXAMPLES
         .iter()
         .position(|e| e.name.starts_with("Two balancing poles"))
@@ -405,7 +405,7 @@ fn views_come_from_a_view_file_and_a_template_layer_is_replaced() {
     // ADR 0113 step 4: "Add views from…" adds a view file's templates and
     // views; "Replace with…" draws another template its bindings feed, and
     // the scene is saved as written.
-    let mut app = SimApp::new(None, None, None, None);
+    let mut app = SimApp::new(None, None, None);
     let k = EXAMPLES
         .iter()
         .position(|e| e.name.starts_with("Cart-pole"))
@@ -452,7 +452,7 @@ fn a_part_picked_in_the_picture_is_selected_everywhere() {
     // ADR 0108, one selection: what a scene's press picks selects the
     // block it comes from, a use through what it offers (`left/x`), and
     // the Overview marks that part.
-    let mut app = SimApp::new(None, None, None, None);
+    let mut app = SimApp::new(None, None, None);
     let k = EXAMPLES
         .iter()
         .position(|e| e.name.starts_with("Two balancing poles"))
@@ -501,7 +501,7 @@ fn a_part_picked_in_the_picture_is_selected_everywhere() {
 fn views_are_made_on_the_stage_from_where_a_part_is_shown() {
     // ADR 0108 point 4: a use's picture drawn and its outputs plotted, from
     // the Overview, each a view on the Stage, saved as written.
-    let mut app = SimApp::new(None, None, None, None);
+    let mut app = SimApp::new(None, None, None);
     let k = EXAMPLES
         .iter()
         .position(|e| e.name.starts_with("Two balancing poles"))
@@ -542,7 +542,7 @@ fn views_are_made_on_the_stage_from_where_a_part_is_shown() {
 fn a_picture_is_drawn_into_a_new_view_or_an_existing_scene() {
     // ADR 0114 point 4: a block's picture offered where parts are shown,
     // into a scene of its unit as a layer on top, saved as written.
-    let mut app = SimApp::new(None, None, None, None);
+    let mut app = SimApp::new(None, None, None);
     let k = EXAMPLES
         .iter()
         .position(|e| e.name.starts_with("Cart-pole"))
@@ -603,7 +603,7 @@ fn a_picture_is_drawn_into_a_new_view_or_an_existing_scene() {
 #[test]
 fn a_plot_draws_the_selected_blocks_curves_wider() {
     // ADR 0108, one selection: a plot marks the selected block's curves.
-    let mut app = SimApp::new(None, None, None, None);
+    let mut app = SimApp::new(None, None, None);
     let k = EXAMPLES
         .iter()
         .position(|e| e.name.starts_with("Cart-pole"))
@@ -643,7 +643,7 @@ fn a_plot_draws_the_selected_blocks_curves_wider() {
 fn the_stage_offers_the_selected_blocks_definition_and_takes_dropped_signals() {
     // ADR 0108, the Stage: a view drawing the selected block offers its
     // definition; a signal dropped on a view binds where it fits.
-    let mut app = SimApp::new(None, None, None, None);
+    let mut app = SimApp::new(None, None, None);
     let k = EXAMPLES
         .iter()
         .position(|e| e.name.starts_with("Cart-pole"))
@@ -698,7 +698,7 @@ fn the_stage_offers_the_selected_blocks_definition_and_takes_dropped_signals() {
 fn the_definitions_pane_shows_the_selected_block_where_it_is_defined() {
     // ADR 0108: typed equations as a sheet with values; a mechanism's
     // table beside its sketch.
-    let mut app = SimApp::new(None, None, None, None);
+    let mut app = SimApp::new(None, None, None);
     let k = EXAMPLES
         .iter()
         .position(|e| e.name.starts_with("Cart-pole"))

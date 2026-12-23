@@ -58,8 +58,6 @@ pub enum Outcome {
     },
     /// Put every node where this file has it (undoing a move).
     Layout(Box<ModelFile>),
-    /// Edit a filter in the Data window.
-    EditData(String),
     /// Show a view's tile.
     ShowView(usize),
     /// Which nodes show their values, to save (ADR 0055).
@@ -111,10 +109,6 @@ pub struct DiagramTab {
     data_key: String,
     undo: Vec<Snapshot>,
     redo: Vec<Snapshot>,
-    /// A probe's settings, open from its node (ADR 0062).
-    probe: Option<crate::probe_editor::ProbeEditor>,
-    /// The recorder's settings, open from its node (ADR 0064).
-    recorder: Option<crate::recorder_editor::RecorderEditor>,
     /// The saved model's folder, where blocks read the files they name
     /// (ADR 0063); set by the app.
     pub folder: Option<std::path::PathBuf>,
@@ -923,36 +917,12 @@ impl DiagramTab {
         for r in requests {
             let name = match r {
                 Request::Open(name) => name,
-                Request::EditData(name) => {
-                    out.push(Outcome::EditData(name));
-                    continue;
-                }
                 Request::Wire(from, to) => {
                     out.push(Outcome::Wire(from, to));
                     continue;
                 }
                 Request::ShowView(k) => {
                     out.push(Outcome::ShowView(k));
-                    continue;
-                }
-                Request::EditRecorder => {
-                    let recorder = match &self.draft {
-                        Some((f, _)) => f.controls.recorder.clone(),
-                        None => model.recorder.clone(),
-                    };
-                    if let Some(r) = recorder {
-                        self.recorder = Some(crate::recorder_editor::RecorderEditor::new(&r));
-                    }
-                    continue;
-                }
-                Request::EditProbe(name) => {
-                    let probes = match &self.draft {
-                        Some((f, _)) => &f.controls.probes,
-                        None => &model.probes,
-                    };
-                    if let Some(p) = probes.iter().find(|p| p.name == name) {
-                        self.probe = Some(crate::probe_editor::ProbeEditor::new(p));
-                    }
                     continue;
                 }
                 // While edits wait as a draft, values go into it: the
@@ -1054,6 +1024,16 @@ impl DiagramTab {
                     return out;
                 }
                 // A block inside an expanded use: `use/path::block`.
+                // A filter, a probe or the recorder: its settings in
+                // Definitions (ADR 0118 point 6).
+                Some(n)
+                    if matches!(
+                        n.kind,
+                        NodeKind::Filter | NodeKind::Probe | NodeKind::Recorder
+                    ) && self.scope == Scope::Model =>
+                {
+                    out.push(Outcome::Open(name))
+                }
                 Some(n) if n.kind == NodeKind::Block => {
                     out.push(Outcome::Open(match name.rsplit_once('/') {
                         Some((path, block)) => format!("{path}::{block}"),
@@ -1061,28 +1041,6 @@ impl DiagramTab {
                     }))
                 }
                 _ => {}
-            }
-        }
-        if let Some(ed) = &mut self.probe {
-            use crate::probe_editor::Done;
-            match ed.show(ui.ctx()) {
-                Some(Done::Apply(probe)) => {
-                    edits.push(Edit::SetProbe { probe: *probe });
-                    self.probe = None;
-                }
-                Some(Done::Close) => self.probe = None,
-                None => {}
-            }
-        }
-        if let Some(ed) = &mut self.recorder {
-            use crate::recorder_editor::Done;
-            match ed.show(ui.ctx()) {
-                Some(Done::Apply(recorder)) => {
-                    edits.push(Edit::SetRecorder { recorder });
-                    self.recorder = None;
-                }
-                Some(Done::Close) => self.recorder = None,
-                None => {}
             }
         }
         if expand_changed {

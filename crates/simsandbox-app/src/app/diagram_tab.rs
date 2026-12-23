@@ -172,9 +172,6 @@ impl SimApp {
                     }
                     self.apply_data(m, (filters, views, probes), notes)
                 }
-                Outcome::EditData(_) => {
-                    self.signals_editor = Some(SignalsEditor::new(m));
-                }
                 Outcome::SetValue { key, value } => {
                     if let Some(row) = m.params.iter().find(|r| r.key == key) {
                         self.apply_changes(vec![(row.clone(), value)]);

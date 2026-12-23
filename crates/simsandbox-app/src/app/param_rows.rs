@@ -232,33 +232,6 @@ fn inside_menu(
     });
 }
 
-/// A value inside a used model in the Inspector's tree: read-only, with
-/// [`inside_menu`] (ADR 0110 point 6).
-pub(super) fn inside_row(ui: &mut egui::Ui, r: &ParamRow, edits: Edits<'_>) {
-    let Edits {
-        controls,
-        text,
-        error,
-        file,
-        ..
-    } = edits;
-    ui.horizontal(|ui| {
-        ui.label(&r.name)
-            .on_hover_text(inside_hover(r))
-            .context_menu(|ui| {
-                inside_menu(ui, r, text, file, error);
-                let mut c = simsandbox_file::ParamControl::default();
-                if ui.button("Pin to the Controls").clicked() {
-                    c.set_pinned(true);
-                    controls.push((r.key.clone(), c));
-                    ui.close();
-                }
-            });
-        ui.weak(shown_value(r));
-        ui.weak(&r.unit);
-    });
-}
-
 /// Where a parameter row is drawn.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Place {
@@ -440,33 +413,6 @@ pub(super) fn pin_button(ui: &mut egui::Ui, control: &mut simsandbox_file::Param
         .clicked()
     {
         control.set_pinned(!pinned);
-    }
-}
-
-/// Parameter rows nested by path: this level's in a grid, then each
-/// level inside, collapsed, by name (ADR 0066 step 4b).
-pub(super) fn nested_rows(
-    ui: &mut egui::Ui,
-    n: &crate::inspector::Nested,
-    salt: &str,
-    row: &mut dyn FnMut(&mut egui::Ui, &str, &simsandbox_session::session::ParamRow),
-) {
-    if !n.rows.is_empty() {
-        egui::Grid::new(("params", salt))
-            .num_columns(4)
-            .spacing([6.0, 4.0])
-            .show(ui, |ui| {
-                for (name, r) in &n.rows {
-                    row(ui, name, r);
-                }
-            });
-    }
-    for (name, inner) in &n.inner {
-        let salt = format!("{salt}/{name}");
-        egui::CollapsingHeader::new(name)
-            .id_salt(("nested", &salt))
-            .default_open(false)
-            .show(ui, |ui| nested_rows(ui, inner, &salt, row));
     }
 }
 
