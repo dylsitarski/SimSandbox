@@ -590,7 +590,9 @@ fn sources(text: &str, target: &str, from_block: Option<String>) -> PyResult<Str
         None => serde_json::json!(simsandbox_session::wiring::sources(&d, target)
             .map_err(ModelError::new_err)?
             .iter()
-            .map(|s| serde_json::json!({"from": s.signal, "unit": s.unit, "same_name": s.same_name}))
+            .map(
+                |s| serde_json::json!({"from": s.signal, "unit": s.unit, "same_name": s.same_name})
+            )
             .collect::<Vec<_>>()),
     };
     Ok(out.to_string())
@@ -909,9 +911,9 @@ fn scene_problem(text: &str, scene: &str) -> Option<String> {
     }
     // Its template layers put in place, as it draws (ADR 0113).
     let expanded;
-    let view = match serde_json::from_value::<simsandbox_file::ViewEntry>(serde_json::Value::Object(
-        view.clone(),
-    )) {
+    let view = match serde_json::from_value::<simsandbox_file::ViewEntry>(
+        serde_json::Value::Object(view.clone()),
+    ) {
         Ok(entry) if simsandbox_file::templates::uses_templates(&entry) => {
             // Its own and those the models it uses offer (ADR 0113).
             let folder = simsandbox_core::registry::current_folder();

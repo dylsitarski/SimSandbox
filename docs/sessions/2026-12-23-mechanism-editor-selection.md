@@ -21,7 +21,7 @@
 ## Left open
 
 - ADR 0118 step 6 (STATUS, Next up item 4).
-- The Python test of `Model.definition()` was written but not run: the package is not built in this container (`maturin develop` and `pip install ".[test]"` in `python/`).
+- The Python package was then installed in the container (`python3 -m pip install "./python[test]"` from the repository root, as CI does; run `pytest python/tests` from the root, since inside `python/` the source package shadows the installed one). All Python tests pass. `cargo fmt` in `python/` (its own workspace, which the root `cargo fmt --all` does not reach) fixed two formatting differences in `python/src/lib.rs` from earlier commits.
 - No command-line flag selects a body or joint, so a screenshot shows the mechanism with nothing selected; the tests draw each part.
 
 ## Notes for the next session
