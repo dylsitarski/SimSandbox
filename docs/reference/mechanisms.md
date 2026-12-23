@@ -136,10 +136,10 @@ A model that writes no views opens with it. To draw it in a scene of your own an
 
 [ADR 0116](../decisions/0116-mechanism-sketcher.md) points 6–8:
 
-- **Ports from the sketch.** Below the sketch, **Ports of BODY and JOINT** lists the selected body's ports in this order:
-  - its joint's coordinate and rate (outputs) and its torque or force (an input);
-  - the body's `_fx`, `_fy` and `_torque` (inputs);
-  - the pose rows `x`, `y`, `angle`, `vx`, `vy` and `omega`, one checkbox for the six.
+- **Ports from the sketch.** Below the sketch, each part lists its own ports ([ADR 0119](../decisions/0119-mechanism-editor-shows-the-selection.md)):
+  - a selected joint, **Ports of JOINT**: its coordinate and rate (outputs) and its torque or force (an input);
+  - a selected body, **Loads on BODY**: its `_fx`, `_fy` and `_torque` (inputs);
+  - nothing selected, **Every body's pose**: the pose rows `x`, `y`, `angle`, `vx`, `vy` and `omega`, one checkbox for the six.
 
   **On the node** shows a port on the block's diagram node (ADR 0115's `show`, one `Edit::ShowPorts`). A wired port is always shown, so its box is ticked and greyed. Each shown joint port is tagged at its pin and each shown body load at the body's centre of mass (`hinge: angle · rate`); tags at one place stack. A weld has no joint ports. `explain --definition BLOCK` gives them as `ports`, one list per row of `{"names": [...], "input": bool, "joint": bool, "what": "..."}`, and the ports shown as `show`.
 - **Try** runs the mechanism alone for 3 s: under gravity, its inputs at 0 (nothing is wired), its parameters at their values now, with the block's own method at 1/600 s steps. It plays at 60 frames a second, then the sketch returns to the start. **Stop** ends it early. Nothing is recorded: the model's run and history are untouched. A run that fails or blows up plays up to that point and says why. Headless, the same run is `simsandbox_session::definition::trial` (or `simsandbox_mech::trial::trial`), giving each body's pose per frame. `Sketch::moved` draws the sketch at those poses.
@@ -147,9 +147,15 @@ A model that writes no views opens with it. To draw it in a scene of your own an
 
 ## In the app
 
-Double-click the block's node (or select it and open **Definitions**) to edit it there ([ADR 0118](../decisions/0118-definitions-is-the-block-editor.md)): what it does, with Plot, Draw bodies, Wire into it, On the node and Make an input; its sketch; its bodies as a tree; its bodies as a table; then its parameters and inputs, key ones first. The table has one row per body with its name, its joint's name, the joint's kind, its parent (`ground` or a body above it) and its mass, and buttons to move a row up or down or remove it (its children then hang from its parent). `…` opens a row's other columns, its stops (either left empty for none; clearing both removes the restitution too), its shape (with its sizes), **Mass from shape** and an optional density for it. `+ body` adds a body on a turning joint hanging from the last one. Pressing on a body in a scene selects the block and opens that body's row, and a view drawing the selected mechanism offers **definition**, which brings Definitions to the front. With several blocks selected, the Inspector still shows each one's table.
+Double-click the block's node (or select it and open **Definitions**) to edit it there ([ADR 0118](../decisions/0118-definitions-is-the-block-editor.md)): what it does, with Plot, Draw bodies, Wire into it, On the node and Make an input; its sketch; under the sketch, what is selected in it; the table of all bodies, folded; then its parameters and inputs, key ones first.
 
-The tree runs from the ground, each joint labelled with its name and kind. One body is selected across the sketch, the tree and the table: pressing a body in the sketch or the tree, or in a scene, opens its row, and the sketch marks it. `explain --definition BLOCK` gives the tree as `graph`. The live picture stays on the Stage's scenes.
+Under the sketch is only what is selected ([ADR 0119](../decisions/0119-mechanism-editor-shows-the-selection.md)). Bodies and joints are selected apart: press a joint's pin (a slider's block, a weld's square) for the joint, and a body's shape for the body. A child's pin over its parent's is the child's. The sketch marks the selected part and shows only its handles.
+
+- **A joint:** its name and the body it carries; its kind; the body it joins it to (`ground` or a body above); `at` and `turn`; and for a joint that moves, its `start`, damping, stiffness, spring's rest and stops (either left empty for none; clearing both removes the restitution too). Then its ports.
+- **A body:** its name, the joint it hangs by, and ↑ ↓ to move its row; its mass, centre and inertia; its shape with its sizes, **Mass from shape** and an optional density for it. Then its loads. Remove and Repeat (above the sketch) act on a selected body.
+- **Nothing:** the mechanism's own parameters (`g`, `track`), each applied as it is typed, and the pose rows' **On the node**.
+
+**All bodies** is the table of every body: its name, its joint's name, the joint's kind and its parent. `…` selects that body; `+ body` adds a body on a turning joint hanging from the last one. Pressing on a body in a scene selects the block and that body (a joint's port, such as `slider_position`, selects the joint), and a view drawing the selected mechanism offers **definition**, which brings Definitions to the front. `explain --definition BLOCK` still gives every row, and the bodies and joints as a tree from the ground as `graph`. The live picture stays on the Stage's scenes.
 
 Each change is one edit of the model (`Edit::SetMechanism`), undone like any other. Renaming a body or a joint renames the ports and parameters it makes, and the wires, sliders, scheduled inputs and views that name them. A port or parameter that goes (a body removed) takes its wires with it. A change that `check` refuses (a body moved above its parent, a welded joint that still has damping) waits as a draft with the error at its row and column; the running model stays. The numbers are also parameters, so a slider on `pole_mass` changes the value while the model runs, without editing the row.
 

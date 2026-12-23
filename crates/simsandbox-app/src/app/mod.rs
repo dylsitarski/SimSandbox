@@ -155,9 +155,9 @@ pub struct SimApp {
     example_folder: Option<(PathBuf, usize)>,
     /// Text being typed into parameter fields, keyed by `"block.param"`.
     param_edits: HashMap<String, String>,
-    /// The mechanism row opened in the Inspector's table: its block and
-    /// row (ADR 0105).
-    mech_open: Option<(String, usize)>,
+    /// What is selected in a mechanism's editor: its block, and the body
+    /// or joint (ADR 0105, ADR 0119).
+    mech_open: Option<(String, simsandbox_session::sketch_paint::Part)>,
     /// A handle of a mechanism's sketch being dragged: its block, the
     /// handle and where to (ADR 0116 point 4).
     sketch_drag: Option<(String, definitions::SketchDrag)>,

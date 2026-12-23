@@ -849,6 +849,57 @@ fn a_mistake_is_found_at_its_line_and_column() {
 }
 
 #[test]
+fn the_mechanism_editor_shows_the_selected_joint_or_body_or_itself() {
+    // ADR 0118 step 4, ADR 0119: beside the sketch, only what is selected.
+    use crate::canvas::Selection;
+    use simsandbox_session::sketch_paint::Part;
+    let mut app = SimApp::new(None, None, None, None);
+    let e = EXAMPLES
+        .iter()
+        .find(|e| e.name.starts_with("Cart-pole"))
+        .unwrap();
+    app.open_text(e.name, e.text);
+    app.diagram.canvas.selected = Some(Selection::Block("cartpole".into()));
+    let shows = |app: &mut SimApp, part: Option<Part>| {
+        app.mech_open = part.map(|p| ("cartpole".to_string(), p));
+        painted(app, |app, ui| app.definitions_tab(ui))
+    };
+    let joint = shows(&mut app, Some(Part::Joint(1)));
+    for said in [
+        "Joint",
+        "carries pole",
+        "joins it to",
+        "stops (lower, upper), rad",
+        "Ports of hinge",
+        "hinge_angle",
+    ] {
+        assert!(joint.contains(said), "{said} not in:\n{joint}");
+    }
+    assert!(!joint.contains("Mass from shape"), "{joint}");
+    let body = shows(&mut app, Some(Part::Body(1)));
+    for said in [
+        "Body",
+        "on hinge",
+        "mass, kg",
+        "inertia, kg·m²",
+        "Mass from shape",
+        "Loads on pole",
+        "pole_fx",
+    ] {
+        assert!(body.contains(said), "{said} not in:\n{body}");
+    }
+    assert!(!body.contains("stops (lower, upper)"), "{body}");
+    assert!(!body.contains("Ports of hinge"), "{body}");
+    let itself = shows(&mut app, None);
+    for said in ["Press a body or a joint", "g, m/s^2", "Every body's pose"] {
+        assert!(itself.contains(said), "{said} not in:\n{itself}");
+    }
+    assert!(!itself.contains("Loads on"), "{itself}");
+    // The table of every body stays, folded.
+    assert!(itself.contains("All bodies"), "{itself}");
+}
+
+#[test]
 fn a_selected_block_is_edited_in_definitions_not_the_inspector() {
     // ADR 0118 step 2: one block of the model shows what it does, its
     // editor, then its parameters in Definitions; the Inspector points

@@ -9,7 +9,7 @@
 use super::*;
 use serde_json::Value;
 use simsandbox_session::sketch_paint::drawing::{self, Draw, Join};
-use simsandbox_session::sketch_paint::{Fit, Handle, Sketch};
+use simsandbox_session::sketch_paint::{Fit, Handle, Part, Sketch};
 use std::collections::HashMap;
 
 impl SimApp {
@@ -178,7 +178,9 @@ impl SimApp {
             });
     }
 
-    /// A mechanism: its bodies as their table, beside the picture it offers.
+    /// A mechanism (ADR 0116, ADR 0119): its sketch, the selected body's or
+    /// joint's settings and ports under it (the mechanism's own with
+    /// nothing selected), then the table of every body.
     fn bodies_definition(&mut self, ui: &mut egui::Ui, block: &str, d: &Value) {
         let open = self
             .mech_open
@@ -278,7 +280,7 @@ impl SimApp {
                     Some(SketchAct::Drew(draw)) => {
                         // The new body selected, at the row it goes to.
                         let mut r = rows.clone();
-                        let row = sk.draw(&mut r, &draw).ok().map(|d| d.row);
+                        let row = sk.draw(&mut r, &draw).ok().map(|d| Part::Body(d.row));
                         self.sketcher.track = None;
                         self.edit_at(
                             Scope::Model,
@@ -338,13 +340,10 @@ impl SimApp {
                     }
                     Some(SketchAct::Delete(_)) | None => {}
                 }
-                // The selected body's ports and its joint's, each with
-                // "On the node".
-                if let Some(row) = open.filter(|r| *r < sk.bodies.len()) {
-                    if let Some(e) = body_ports(ui, block, &sk, row, ports.get(row), &states) {
-                        self.edit_at(Scope::Model, e);
-                    }
-                }
+                // What is selected, or the mechanism itself (ADR 0119).
+                let part = open.filter(|p| p.row() < sk.bodies.len());
+                ui.separator();
+                self.part_panel(ui, block, part, &sk, &ports, &states);
             }
             Err(_) => {
                 if let Some(e) = d["sketch_error"].as_str() {
@@ -360,11 +359,6 @@ impl SimApp {
                 }
             }
         }
-        // Its bodies and joints as a tree (ADR 0115 step 5), one selection
-        // with the sketch and the table.
-        if let Some(row) = bodies_graph(ui, &d["graph"], open) {
-            self.mech_open = Some((block.to_string(), row));
-        }
         let entry = self.session.as_ref().and_then(|l| {
             l.model()
                 .file
@@ -378,6 +372,102 @@ impl SimApp {
                 self.edit_at(Scope::Model, e);
             }
         }
+    }
+
+    /// Under the sketch (ADR 0119): a selected joint's or body's settings
+    /// and its ports with "On the node"; with nothing selected, the
+    /// mechanism's own parameters and the pose rows every body is in.
+    fn part_panel(
+        &mut self,
+        ui: &mut egui::Ui,
+        block: &str,
+        part: Option<Part>,
+        sk: &Sketch,
+        ports: &[Vec<drawing::BodyPort>],
+        states: &[super::interface::PortState],
+    ) {
+        let Some(entry) = self.session.as_ref().and_then(|l| {
+            let m = l.model();
+            m.file.blocks.iter().find(|b| b.name == block).cloned()
+        }) else {
+            return;
+        };
+        let mine =
+            |keep: &dyn Fn(&drawing::BodyPort) -> bool, row: usize| -> Vec<drawing::BodyPort> {
+                ports
+                    .get(row)
+                    .map(|p| p.iter().filter(|p| keep(p)).cloned().collect())
+                    .unwrap_or_default()
+            };
+        let shown = match part {
+            Some(part) => {
+                for e in self.part_details(ui, &entry, part) {
+                    if let Some(e) = super::mechanism::mechanism_edit(&entry, &e) {
+                        self.edit_at(Scope::Model, e);
+                    }
+                }
+                match part {
+                    Part::Joint(k) => mine(&|p| p.joint, k),
+                    Part::Body(k) => mine(&|p| !p.joint && p.names.len() == 1, k),
+                }
+            }
+            None => {
+                ui.weak("Press a body or a joint in the sketch to edit it.");
+                self.mechanism_own(ui, block, &entry);
+                mine(&|p| p.names.len() > 1, 0)
+            }
+        };
+        let whose = match part {
+            Some(Part::Joint(k)) => format!("Ports of {}", sk.joints[k].name),
+            Some(Part::Body(k)) => format!("Loads on {}", sk.bodies[k].name),
+            None => "Every body's pose".to_string(),
+        };
+        if let Some(e) = port_checks(ui, block, &whose, &shown, states) {
+            self.edit_at(Scope::Model, e);
+        }
+    }
+
+    /// A mechanism's own parameters (gravity and the like): those that are
+    /// no body's or joint's.
+    fn mechanism_own(
+        &mut self,
+        ui: &mut egui::Ui,
+        block: &str,
+        entry: &simsandbox_file::BlockEntry,
+    ) {
+        let Some(live) = &self.session else {
+            return;
+        };
+        let own: Vec<simsandbox_session::session::ParamRow> = live
+            .model()
+            .params
+            .iter()
+            .filter(|r| r.owner == block && !r.input && r.formula.is_none())
+            .filter(|r| super::definition::part_of(&entry.bodies, &r.name).is_none())
+            .cloned()
+            .collect();
+        if own.is_empty() {
+            return;
+        }
+        let mut changes = Vec::new();
+        egui::Grid::new(("mechanism own", block))
+            .num_columns(2)
+            .show(ui, |ui| {
+                for r in own {
+                    let label = if r.unit.is_empty() {
+                        r.name.clone()
+                    } else {
+                        format!("{}, {}", r.name, r.unit)
+                    };
+                    ui.label(label).on_hover_text(&r.description);
+                    let id = format!("mech:{block}:own:{}", r.name);
+                    if let Some(v) = self.mech_number(ui, &id, r.value) {
+                        changes.push((r, v));
+                    }
+                    ui.end_row();
+                }
+            });
+        self.apply_changes(changes);
     }
 
     /// The picture a block offers, drawn in a scene of its own.
@@ -538,7 +628,7 @@ fn sketch_tools(
     st: &mut Sketcher,
     sk: &Sketch,
     rows: &[serde_json::Map<String, Value>],
-    open: Option<usize>,
+    open: Option<Part>,
 ) -> Option<SketchAct> {
     let mut act = None;
     ui.horizontal(|ui| {
@@ -552,7 +642,7 @@ fn sketch_tools(
                 st.track = None;
             }
         }
-        if let Some(row) = open.filter(|r| *r < sk.bodies.len()) {
+        if let Some(Part::Body(row)) = open.filter(|p| p.row() < sk.bodies.len()) {
             ui.separator();
             if ui
                 .button("Remove")
@@ -657,8 +747,8 @@ pub(super) struct SketchDrag {
 /// What a person did in a sketch.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum SketchAct {
-    /// Pressed a body, or started dragging one: open its row.
-    Open(usize),
+    /// Pressed a body or a joint, or started dragging one: select it.
+    Open(Part),
     /// Let go of a handle dragged to a point in the world.
     Drop(Handle, [f64; 2]),
     /// Drew a body (ADR 0116 point 5).
@@ -676,14 +766,15 @@ enum SketchAct {
 /// How near a handle a press must be, in points.
 const GRAB: f64 = 7.0;
 
-/// A mechanism's sketch (ADR 0116 points 3 and 4), the body whose row is
-/// `open` marked with its handles. A press opens a body's row; a drag
-/// moves the selected body's handle, or a body itself, shown as
-/// `preview` draws it, and Ctrl snaps it to points and the grid.
+/// A mechanism's sketch (ADR 0116 points 3 and 4), the `open` body or
+/// joint marked with its handles (ADR 0119). A press selects a joint at its
+/// pin, else a body; a drag moves a handle of the selected part, or a body
+/// itself, shown as `preview` draws it, and Ctrl snaps it to points and
+/// the grid.
 fn sketch(
     ui: &mut egui::Ui,
     sk: &Sketch,
-    open: Option<usize>,
+    open: Option<Part>,
     drag: &mut Option<SketchDrag>,
     st: &mut Sketcher,
     tags: &[([f64; 2], String)],
@@ -742,7 +833,9 @@ fn sketch(
             st.drawing = None;
             st.tool = Tool::Select;
         }
-        if let Some(row) = open.filter(|_| ui.input(|i| i.key_pressed(egui::Key::Delete))) {
+        if let Some(Part::Body(row)) =
+            open.filter(|_| ui.input(|i| i.key_pressed(egui::Key::Delete)))
+        {
             act = Some(SketchAct::Delete(row));
         }
     }
@@ -800,8 +893,8 @@ fn sketch(
             let handle = sk.grab(q, tolerance, open)?;
             Some(SketchDrag { handle, to: q })
         });
-        if let Some(d) = drag.filter(|d| Some(d.handle.row()) != open) {
-            act = Some(SketchAct::Open(d.handle.row()));
+        if let Some(d) = drag.filter(|d| Some(d.handle.part()) != open) {
+            act = Some(SketchAct::Open(d.handle.part()));
         }
     }
     if let Some(d) = drag.as_mut() {
@@ -832,7 +925,7 @@ fn sketch(
                 .clone()
                 .on_hover_cursor(egui::CursorIcon::Grab)
                 .on_hover_text(format!(
-                    "{}: press to open, drag to move its start",
+                    "{}: press to select, drag to move its start",
                     sk.bodies[row].name
                 ));
         }
@@ -850,7 +943,7 @@ fn sketch(
         _ => None,
     };
     let shown = shown.as_ref().unwrap_or(sk);
-    let selected = drag.map(|d| d.handle.row()).or(open);
+    let selected = drag.map(|d| d.handle.part()).or(open);
     let painter = ui.painter_at(rect);
     simsandbox_session::sketch_paint::paint(&painter, ui.visuals(), rect, shown, &fit, selected);
     // A track waiting for its body, a track or a refused body being
@@ -873,14 +966,14 @@ fn sketch(
             line([from, to]);
         }
     }
-    if let Some(row) = selected.filter(|_| st.drawing.is_none()) {
+    if let Some(part) = selected.filter(|_| st.drawing.is_none()) {
         let hot = drag.map(|d| d.handle).or(hovered);
         simsandbox_session::sketch_paint::paint_handles(
             &painter,
             ui.visuals(),
             shown,
             &fit,
-            row,
+            part,
             hot,
         );
     }
@@ -914,11 +1007,11 @@ fn sketch(
         }
     }
     if response.clicked() && st.tool == Tool::Select {
-        let row = response
+        let part = response
             .interact_pointer_pos()
-            .and_then(|p| sk.body_at(world(p), tolerance));
-        if let Some(row) = row {
-            act = Some(SketchAct::Open(row));
+            .and_then(|p| sk.part_at(world(p), tolerance));
+        if let Some(part) = part {
+            act = Some(SketchAct::Open(part));
         }
     }
     act
@@ -938,108 +1031,6 @@ fn handle_tip(sk: &Sketch, h: Handle) -> String {
         Handle::Upper { .. } => format!("{joint}: drag to move its upper stop (limits)"),
         Handle::Body { .. } => format!("{body}: drag to move its start"),
     }
-}
-
-/// A mechanism's bodies and joints drawn as a tree from the ground, from
-/// `definition`'s `graph`: each body a box (the one whose row is open
-/// outlined), each joint a line from parent to body labelled with its name
-/// and kind. The row of a body pressed, if one was.
-fn bodies_graph(ui: &mut egui::Ui, graph: &Value, open: Option<usize>) -> Option<usize> {
-    let nodes = graph["nodes"].as_array()?;
-    let (w, h, gx, gy) = (118.0_f32, 34.0_f32, 74.0_f32, 12.0_f32);
-    let depth = |n: &Value| n["depth"].as_u64().unwrap_or(0) as f32;
-    let slot = |n: &Value| n["slot"].as_u64().unwrap_or(0) as f32;
-    let rows = nodes
-        .iter()
-        .map(|n| slot(n) as usize + 1)
-        .max()
-        .unwrap_or(1) as f32;
-    let (rect, response) = ui.allocate_exact_size(
-        // Room above the first row for the joints' labels.
-        egui::vec2(ui.available_width(), rows * (h + gy) + gy + 14.0),
-        egui::Sense::click(),
-    );
-    let painter = ui.painter_at(rect);
-    let at = |n: &Value| {
-        egui::Rect::from_min_size(
-            rect.min
-                + egui::vec2(
-                    6.0 + depth(n) * (w + gx),
-                    14.0 + gy / 2.0 + slot(n) * (h + gy),
-                ),
-            egui::vec2(w, h),
-        )
-    };
-    let find = |name: &str| nodes.iter().find(|n| n["name"] == name);
-    let visuals = ui.visuals().clone();
-    let line = egui::Stroke::new(1.5, visuals.widgets.inactive.fg_stroke.color);
-    for e in graph["edges"].as_array().into_iter().flatten() {
-        let (Some(a), Some(b)) = (
-            e["from"].as_str().and_then(find),
-            e["to"].as_str().and_then(find),
-        ) else {
-            continue;
-        };
-        let (p, q) = (at(a).right_center(), at(b).left_center());
-        painter.line_segment([p, q], line);
-        painter.text(
-            p.lerp(q, 0.5) - egui::vec2(0.0, 7.0),
-            egui::Align2::CENTER_BOTTOM,
-            format!(
-                "{} · {}",
-                e["joint"].as_str().unwrap_or(""),
-                e["kind"].as_str().unwrap_or("")
-            ),
-            egui::FontId::proportional(10.5),
-            visuals.weak_text_color(),
-        );
-    }
-    let mut pressed = None;
-    for n in nodes {
-        let r = at(n);
-        let row = n["row"].as_u64().map(|k| k as usize);
-        let fill = if row.is_none() {
-            visuals.extreme_bg_color
-        } else {
-            visuals.widgets.inactive.bg_fill
-        };
-        painter.rect_filled(r, egui::CornerRadius::same(5), fill);
-        let stroke = if row.is_some() && row == open {
-            egui::Stroke::new(2.0, visuals.selection.stroke.color)
-        } else {
-            visuals.window_stroke
-        };
-        painter.rect_stroke(
-            r,
-            egui::CornerRadius::same(5),
-            stroke,
-            egui::StrokeKind::Inside,
-        );
-        let name = n["name"].as_str().unwrap_or("");
-        let label = match n["mass"].as_f64() {
-            Some(m) => format!(
-                "{name}  {} kg",
-                simsandbox_session::diagram_paint::format_number(m)
-            ),
-            None => name.to_string(),
-        };
-        painter.text(
-            r.center(),
-            egui::Align2::CENTER_CENTER,
-            label,
-            egui::FontId::proportional(12.0),
-            visuals.text_color(),
-        );
-        if let (Some(p), Some(row)) = (response.interact_pointer_pos(), row) {
-            if response.clicked() && r.contains(p) {
-                pressed = Some(row);
-            }
-        }
-    }
-    response.on_hover_text(
-        "The bodies, each hanging from its parent by its joint: press one to open its row",
-    );
-    pressed
 }
 
 /// The tags of the ports a node shows, at what they belong to: a joint's
@@ -1078,24 +1069,24 @@ fn port_tags(
     out
 }
 
-/// The ports of the body in `row` and its joint, each with "On the node"
-/// (ADR 0116 point 6): the edit a change makes.
-fn body_ports(
+/// Ports of a mechanism's part (ADR 0116 point 6, ADR 0119), each with
+/// "On the node": the edit a change makes.
+fn port_checks(
     ui: &mut egui::Ui,
     block: &str,
-    sk: &Sketch,
-    row: usize,
-    ports: Option<&Vec<drawing::BodyPort>>,
+    title: &str,
+    ports: &[drawing::BodyPort],
     states: &[super::interface::PortState],
 ) -> Option<Edit> {
-    let ports = ports?;
+    if ports.is_empty() {
+        return None;
+    }
     let mut edit = None;
-    let (b, j) = (&sk.bodies[row].name, &sk.joints[row].name);
-    egui::CollapsingHeader::new(format!("Ports of {b} and {j}"))
-        .id_salt(("body ports", block, row))
+    egui::CollapsingHeader::new(title)
+        .id_salt(("part ports", block))
         .default_open(true)
         .show(ui, |ui| {
-            egui::Grid::new(("body ports grid", block, row))
+            egui::Grid::new(("part ports grid", block))
                 .num_columns(3)
                 .show(ui, |ui| {
                     for p in ports {
@@ -1131,54 +1122,13 @@ fn body_ports(
 mod tests {
     use super::*;
 
-    #[test]
-    fn pressing_a_body_in_the_tree_gives_its_row() {
-        let rows: Vec<serde_json::Map<String, Value>> = serde_json::from_value(serde_json::json!([
-            {"name": "cart", "parent": "ground", "joint": "slider", "kind": "prismatic", "mass": 1},
-            {"name": "pole", "parent": "cart", "joint": "hinge", "kind": "revolute", "mass": 0.1}
-        ]))
-        .unwrap();
-        let graph = simsandbox_session::definition::bodies_graph(&rows);
-        let ctx = egui::Context::default();
-        let mut origin = egui::Pos2::ZERO;
-        let frame = |events: Vec<egui::Event>, origin: &mut egui::Pos2| {
-            let input = egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(
-                    egui::Pos2::ZERO,
-                    egui::vec2(800.0, 400.0),
-                )),
-                events,
-                ..Default::default()
-            };
-            let mut pressed = None;
-            let mut out = ctx.run_ui(input, |ui| {
-                *origin = ui.next_widget_position();
-                pressed = bodies_graph(ui, &graph, None);
-            });
-            out.textures_delta.clear();
-            pressed
-        };
-        frame(vec![], &mut origin);
-        // The pole: depth 2, the first of its depth.
-        let at = origin + egui::vec2(6.0 + 2.0 * (118.0 + 74.0) + 59.0, 14.0 + 6.0 + 17.0);
-        let press = |down: bool| egui::Event::PointerButton {
-            pos: at,
-            button: egui::PointerButton::Primary,
-            pressed: down,
-            modifiers: Default::default(),
-        };
-        frame(vec![egui::Event::PointerMoved(at)], &mut origin);
-        frame(vec![press(true)], &mut origin);
-        assert_eq!(frame(vec![press(false)], &mut origin), Some(1));
-    }
-
     /// The cart-pole's sketch in a window, driven by pointer events: each
     /// frame's act, with the open row and the drag kept between frames.
     struct Harness {
         sk: Sketch,
         ctx: egui::Context,
         rect: egui::Rect,
-        open: Option<usize>,
+        open: Option<Part>,
         drag: Option<SketchDrag>,
         st: Sketcher,
     }
@@ -1236,8 +1186,8 @@ mod tests {
                 act = sketch(ui, sk, open, drag, st, &[], |_| None);
             });
             out.textures_delta.clear();
-            if let Some(SketchAct::Open(row)) = act {
-                self.open = Some(row);
+            if let Some(SketchAct::Open(part)) = act {
+                self.open = Some(part);
             }
             act
         }
@@ -1363,7 +1313,7 @@ mod tests {
     #[test]
     fn delete_on_the_sketch_removes_the_selected_body_or_asks() {
         let mut h = Harness::new();
-        h.open = Some(0);
+        h.open = Some(Part::Body(0));
         let at = h.at([0.0, -0.05]);
         h.frame(vec![egui::Event::PointerMoved(at)], Default::default());
         let act = h.frame(
@@ -1411,7 +1361,7 @@ mod tests {
         });
         h.frame(vec![], Default::default());
         assert!(h.st.trial.is_none());
-        assert_eq!(h.press([0.15, -0.05]), Some(SketchAct::Open(0)));
+        assert_eq!(h.press([0.15, -0.05]), Some(SketchAct::Open(Part::Body(0))));
     }
 
     #[test]
@@ -1465,12 +1415,16 @@ mod tests {
     }
 
     #[test]
-    fn pressing_a_body_in_the_sketch_gives_its_row() {
-        // ADR 0116 point 3: one selection with the table and the tree.
+    fn pressing_a_body_or_a_joint_in_the_sketch_selects_it() {
+        // ADR 0116 point 3, ADR 0119: a body by its shape, a joint by its
+        // pin, apart.
         let mut h = Harness::new();
         let pole = h.sk.bodies[1].centre;
-        assert_eq!(h.press(pole), Some(SketchAct::Open(1)));
-        assert_eq!(h.press([0.15, -0.05]), Some(SketchAct::Open(0)));
+        assert_eq!(h.press(pole), Some(SketchAct::Open(Part::Body(1))));
+        let hinge = h.sk.joints[1].at;
+        assert_eq!(h.press(hinge), Some(SketchAct::Open(Part::Joint(1))));
+        assert_eq!(h.open, Some(Part::Joint(1)));
+        assert_eq!(h.press([0.15, -0.05]), Some(SketchAct::Open(Part::Body(0))));
         assert_eq!(h.press([0.6, 0.9]), None);
     }
 
@@ -1478,7 +1432,7 @@ mod tests {
     fn dragging_a_handle_of_the_selected_body_drops_it_where_let_go() {
         // ADR 0116 point 4: the pole selected, its end dragged up.
         let mut h = Harness::new();
-        h.open = Some(1);
+        h.open = Some(Part::Body(1));
         let end =
             h.sk.handles
                 .iter()
@@ -1513,11 +1467,42 @@ mod tests {
     fn dragging_a_body_selects_it_and_moves_its_start() {
         let mut h = Harness::new();
         let acts = h.drag([0.15, -0.05], [0.45, -0.05], Default::default());
-        assert_eq!(acts.first(), Some(&SketchAct::Open(0)));
+        assert_eq!(acts.first(), Some(&SketchAct::Open(Part::Body(0))));
         let Some(SketchAct::Drop(Handle::Body { row: 0, from }, to)) = acts.last().copied() else {
             panic!("{acts:?}");
         };
         assert!((to[0] - from[0] - 0.3).abs() < 0.01, "{from:?} {to:?}");
-        assert_eq!(h.open, Some(0));
+        assert_eq!(h.open, Some(Part::Body(0)));
+    }
+
+    #[test]
+    fn a_selected_joint_s_pin_is_dragged_and_its_body_s_handles_are_not() {
+        // ADR 0119: a joint's handles with the joint, a body's with the
+        // body.
+        let mut h = Harness::new();
+        h.open = Some(Part::Joint(1));
+        let end =
+            h.sk.handles
+                .iter()
+                .find(|x| x.handle == Handle::End { row: 1 })
+                .unwrap()
+                .at;
+        let acts = h.drag(end, [end[0], end[1] + 0.2], Default::default());
+        assert!(
+            !acts
+                .iter()
+                .any(|a| matches!(a, SketchAct::Drop(Handle::End { .. }, _))),
+            "{acts:?}"
+        );
+        h.open = Some(Part::Joint(1));
+        let pin = h.sk.joints[1].at;
+        let acts = h.drag(pin, [pin[0] + 0.1, pin[1]], Default::default());
+        assert!(
+            matches!(
+                acts.last(),
+                Some(SketchAct::Drop(Handle::Pin { row: 1 }, _))
+            ),
+            "{acts:?}"
+        );
     }
 }

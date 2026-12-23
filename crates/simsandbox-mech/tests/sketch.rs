@@ -114,7 +114,7 @@ fn the_ground_is_beside_a_slider_s_track_and_under_a_pin() {
 
 mod handles {
     use super::*;
-    use simsandbox_mech::sketch::Handle;
+    use simsandbox_mech::sketch::{Handle, Part};
 
     fn maps(lines: &[&str]) -> Vec<Map<String, Value>> {
         lines
@@ -151,22 +151,37 @@ mod handles {
             .unwrap();
         let (s1, c1) = 0.1f64.sin_cos();
         assert!(close(end.at, [-s1, c1]));
-        // A press grabs the nearest handle of the selected body, else the
-        // body under it.
+        // A press grabs the nearest handle of the selected part, else the
+        // body under it: a body's shape, a joint's pin (ADR 0119).
         assert_eq!(
-            s.grab([-s1, c1 + 0.01], 0.02, Some(1)),
+            s.grab([-s1, c1 + 0.01], 0.02, Some(Part::Body(1))),
             Some(Handle::End { row: 1 })
         );
         assert_eq!(
-            s.grab([0.0, 0.0], 0.02, Some(1)),
+            s.grab([0.0, 0.0], 0.02, Some(Part::Joint(1))),
             Some(Handle::Pin { row: 1 })
         );
         assert_eq!(
-            s.grab([0.0, 0.0], 0.02, Some(0)),
+            s.grab([0.0, 0.0], 0.02, Some(Part::Joint(0))),
             Some(Handle::Pin { row: 0 })
         );
+        // The body selected: its joint's pin is not grabbed.
+        assert!(!matches!(
+            s.grab([0.0, 0.0], 0.02, Some(Part::Body(1))),
+            Some(Handle::Pin { .. })
+        ));
+        // The joint selected: the body's end is not grabbed.
+        assert_ne!(
+            s.grab([-s1, c1 + 0.01], 0.02, Some(Part::Joint(1))),
+            Some(Handle::End { row: 1 })
+        );
+        // A press on a pin selects the joint; on the shape, the body; a
+        // child's pin over its parent's.
+        assert_eq!(s.part_at([0.0, 0.0], 0.02), Some(Part::Joint(1)));
+        assert_eq!(s.part_at([-s1 / 2.0, c1 / 2.0], 0.02), Some(Part::Body(1)));
+        assert_eq!(s.part_at([0.9, 0.9], 0.02), None);
         assert_eq!(
-            s.grab([-s1, c1 - 0.01], 0.02, Some(0)),
+            s.grab([-s1, c1 - 0.01], 0.02, Some(Part::Body(0))),
             Some(Handle::Body {
                 row: 1,
                 from: [-s1, c1 - 0.01]
@@ -179,7 +194,7 @@ mod handles {
                 from: [0.1, -0.05]
             })
         );
-        assert_eq!(s.grab([0.9, 0.9], 0.02, Some(1)), None);
+        assert_eq!(s.grab([0.9, 0.9], 0.02, Some(Part::Body(1))), None);
         // As JSON, each handle names itself.
         let v = serde_json::to_value(s.handles[0]).unwrap();
         assert_eq!(v["handle"], "pin");
@@ -260,7 +275,7 @@ mod handles {
         assert_eq!(d.params, ["wheel_radius"]);
         // The welded tag is grabbed by its corners, never as a body.
         assert!(s
-            .grab([0.2, 0.0], 0.001, Some(1))
+            .grab([0.2, 0.0], 0.001, Some(Part::Joint(1)))
             .is_some_and(|h| !matches!(h, Handle::Body { .. })));
         assert_eq!(s.grab([0.21, 0.01], 0.001, None), None);
         let e = s

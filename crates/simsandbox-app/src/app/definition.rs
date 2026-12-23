@@ -7,6 +7,7 @@
 use super::{Focus, SimApp};
 use crate::dock::Pane;
 use serde_json::{Map, Value};
+use simsandbox_session::sketch_paint::Part;
 
 /// Where a definition was shown.
 #[derive(Debug, Clone, PartialEq)]
@@ -23,19 +24,24 @@ pub(super) enum Shown {
     Parameters,
 }
 
-/// The row of a mechanism's bodies that a name read from it belongs to:
-/// `pole_centre_x` to the body `pole`, `hinge_angle` to the body on the
-/// joint `hinge`. The longest name that fits wins.
-pub(super) fn body_row(rows: &[Map<String, Value>], key: &str) -> Option<usize> {
+/// The part of a mechanism that a name read from it belongs to (ADR
+/// 0119): `pole_centre_x` to the body `pole`, `hinge_angle` to the joint
+/// `hinge`. The longest name that fits wins.
+pub(super) fn part_of(rows: &[Map<String, Value>], key: &str) -> Option<Part> {
     let name = |r: &Map<String, Value>, k: &str| {
         r.get(k).and_then(Value::as_str).unwrap_or("").to_string()
     };
     rows.iter()
         .enumerate()
-        .flat_map(|(k, r)| [(k, name(r, "name")), (k, name(r, "joint"))])
+        .flat_map(|(k, r)| {
+            [
+                (Part::Body(k), name(r, "name")),
+                (Part::Joint(k), name(r, "joint")),
+            ]
+        })
         .filter(|(_, n)| !n.is_empty() && key.starts_with(&format!("{n}_")))
         .max_by_key(|(_, n)| n.len())
-        .map(|(k, _)| k)
+        .map(|(p, _)| p)
 }
 
 /// Whether a view reads from `block` (its ports or parameters, or what a
@@ -105,11 +111,11 @@ mod tests {
             {"name": "pole_top", "joint": "weld"}
         ]))
         .unwrap();
-        assert_eq!(body_row(&rows, "slider_position"), Some(0));
-        assert_eq!(body_row(&rows, "pole_centre_x"), Some(1));
-        assert_eq!(body_row(&rows, "pole_top_mass"), Some(2));
-        assert_eq!(body_row(&rows, "weld_at_x"), Some(2));
-        assert_eq!(body_row(&rows, "g"), None);
+        assert_eq!(part_of(&rows, "slider_position"), Some(Part::Joint(0)));
+        assert_eq!(part_of(&rows, "pole_centre_x"), Some(Part::Body(1)));
+        assert_eq!(part_of(&rows, "pole_top_mass"), Some(Part::Body(2)));
+        assert_eq!(part_of(&rows, "weld_at_x"), Some(Part::Joint(2)));
+        assert_eq!(part_of(&rows, "g"), None);
     }
 
     #[test]
@@ -118,9 +124,9 @@ mod tests {
         // "Show definition" goes to where each kind of part is defined.
         let mut app = open("Cart-pole");
         app.inspect_signal("cartpole.pole_centre_x");
-        assert_eq!(app.mech_open, Some(("cartpole".into(), 1)));
+        assert_eq!(app.mech_open, Some(("cartpole".into(), Part::Body(1))));
         app.inspect_signal("cartpole.slider_position");
-        assert_eq!(app.mech_open, Some(("cartpole".into(), 0)));
+        assert_eq!(app.mech_open, Some(("cartpole".into(), Part::Joint(0))));
         // The cart-pole's scene draws it; the definition button shows.
         assert!(draws(&app.views.tiles[0], "cartpole"));
         assert!(!draws(&app.views.tiles[0], "cart"));

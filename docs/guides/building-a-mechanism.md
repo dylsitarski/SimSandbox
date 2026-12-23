@@ -10,24 +10,22 @@ Add a block of type `mech.planar` on the diagram and double-click it: its sketch
 simsandbox-app FILE --view definitions --select BLOCK
 ```
 
-The sketch is the mechanism at its start pose, true to size, y up, on a grid with a scale bar. A mechanism with no bodies shows the ground, ready for the first body. Below the sketch are the bodies as a tree from the ground, the selected body's ports, and the bodies table.
+The sketch is the mechanism at its start pose, true to size, y up, on a grid with a scale bar. A mechanism with no bodies shows the ground, ready for the first body. Below the sketch is what is selected in it: a body's settings and loads, or a joint's settings and ports, or with nothing selected the mechanism's own parameters ([ADR 0119](../decisions/0119-mechanism-editor-shows-the-selection.md)). Press a body's shape to select the body, a joint's pin (a slider's block, a weld's square) to select the joint. **All bodies**, folded, is the table of every body.
 
 ## Example: a cart and a pole
 
 1. **The track.** Choose **Track** and drag along x where the cart should run. The track waits, dashed, for the body that slides on it. Esc drops it.
 2. **The cart.** Choose **Box** and drag from the cart's centre to a corner. The box slides on the track. Its stops are at the track's ends, and it starts where you pressed.
 3. **The pole.** Choose **Rod**, press on the cart where the pole is hinged, and drag to the pole's tip. Pressed on a body, the rod is pinned to that body; pressed on empty space, it is pinned to the ground.
-4. **Names and masses.** A drawn body is named from its shape (`box1`, `rod1`) and its joint from its kind (`slide1`, `pin1`). It weighs 1 kg, with a uniform body's centre and inertia. Rename it and type its mass in the table. **Mass from shape** in its `…` writes its centre and inertia again from the new mass. The renamed ports, parameters and wires follow.
-5. **Adjust by handles.** Select a body to show its handles:
-   - its pin moves where it joins;
-   - the arrow at the track's end turns the track;
-   - a rod's tip, a box's corners and a disc's rim resize it;
-   - a stop's square moves the stop;
-   - dragging the body itself sets where it starts.
+4. **Names and masses.** A drawn body is named from its shape (`box1`, `rod1`) and its joint from its kind (`slide1`, `pin1`). It weighs 1 kg, with a uniform body's centre and inertia. Select it, then rename it and type its mass below the sketch. **Mass from shape** there writes its centre and inertia again from the new mass. Its joint's name is the joint's: press the pin. The renamed ports, parameters and wires follow.
+5. **Adjust by handles.** Each part shows its own handles when it is selected:
+   - a body: a rod's tip, a box's corners and a disc's rim resize it;
+   - a joint: its pin moves where it joins (dropped on another body, it hangs from that one), the arrow at its track's end turns the track, and a stop's square moves the stop;
+   - dragging a body itself, selected or not, sets where it starts.
 
    Hold Ctrl to snap onto other points and the grid.
 6. **Try it.** Press **Try**. The mechanism falls under gravity for 3 s, alone, with nothing wired, and then returns to the start. Nothing is recorded. If it stops early, the line under the tools says why.
-7. **Choose its ports.** With the pole selected, **Ports of pole and pin1** lists the joint's angle, rate and torque, the body's loads and the pose rows. Tick **On the node** for each port the diagram node should show, such as the cart's position and force or the pole's angle and rate. The sketch tags the ports shown. Then wire them on the diagram: a controller reading the angle, its output into the cart's force.
+7. **Choose its ports.** Select the pole's joint: **Ports of pin1** lists its angle, rate and torque. Select the pole: **Loads on rod1** lists its forces and torque. With nothing selected, **Every body's pose** is the pose rows. Tick **On the node** for each port the diagram node should show, such as the cart's slider's position and force or the pole's joint's angle and rate. The sketch tags the ports shown. Then wire them on the diagram: a controller reading the angle, its output into the cart's force.
 
 Hold Shift while drawing to make a body slide along x rather than turn, and Alt to weld it to what it is drawn on. Every drawing, drag, Repeat and Remove is one edit of the model, undone as one: Ctrl+Z (⌘Z), from any pane.
 

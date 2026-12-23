@@ -1,6 +1,6 @@
 # 0119 — The mechanism editor shows the selection; bodies and joints are selected apart; the file form is kept
 
-- **Status:** Accepted (owner, 2026-12-11)
+- **Status:** Accepted (owner, 2026-12-11); built 2026-12-23 as [ADR 0118](0118-definitions-is-the-block-editor.md) step 4 (its Built section)
 - **Date:** 2026-12-11
 
 ## Context

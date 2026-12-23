@@ -1,14 +1,14 @@
 //! A mechanism's sketch painted (ADR 0116 point 3): its bodies' shapes at
 //! the start pose on a grid with a scale bar, the ground hatched under the
 //! joints on it, sliders' tracks, pins and welds, centres of mass, gravity's
-//! arrow and the bodies' names; one body marked as selected. The app's
+//! arrow and the bodies' names; one body or joint marked as selected (ADR 0119). The app's
 //! sketcher paints through this and handles the mouse; headless rendering
 //! calls [`show`].
 
 use egui::{Align2, Color32, FontId, Painter, Pos2, Rect, Sense, Shape, Stroke, Vec2, Visuals};
 pub use simsandbox_mech::drawing;
 pub use simsandbox_mech::sketch::Sketch;
-pub use simsandbox_mech::sketch::{Handle, HandleAt};
+pub use simsandbox_mech::sketch::{Handle, HandleAt, Part};
 
 /// The margin around the sketch, in points.
 const MARGIN: f32 = 28.0;
@@ -88,7 +88,7 @@ pub fn tint(row: usize, dark: bool) -> Color32 {
     Color32::from_rgba_unmultiplied(r, g, b, if dark { 110 } else { 90 })
 }
 
-/// Paint the sketch into `rect` at `fit`; `selected` is the body (by row)
+/// Paint the sketch into `rect` at `fit`; `selected` is the body or joint
 /// drawn marked.
 pub fn paint(
     painter: &Painter,
@@ -96,8 +96,9 @@ pub fn paint(
     rect: Rect,
     sk: &Sketch,
     fit: &Fit,
-    selected: Option<usize>,
+    selected: Option<Part>,
 ) {
+    let body = |row: usize| selected == Some(Part::Body(row));
     let ink = visuals.text_color();
     let faint = visuals.weak_text_color().gamma_multiply(0.12);
     let accent = visuals.selection.stroke.color;
@@ -138,7 +139,7 @@ pub fn paint(
     }
     // The bodies, in order: each a shape, or a line to a point.
     for b in &sk.bodies {
-        let on = selected == Some(b.row);
+        let on = body(b.row);
         let line = if on {
             Stroke::new(2.5, accent)
         } else {
@@ -160,21 +161,26 @@ pub fn paint(
         centre_mark(painter, to(b.centre), ink);
     }
     // The joints over the bodies: a pin, a weld, or a slider's block.
-    for j in &sk.joints {
+    for (k, j) in sk.joints.iter().enumerate() {
         let p = to(j.at);
+        let (colour, width) = if selected == Some(Part::Joint(k)) {
+            (accent, 2.5)
+        } else {
+            (ink, 1.5)
+        };
         match j.kind.as_str() {
             "revolute" => {
                 painter.circle_filled(p, 4.5, visuals.extreme_bg_color);
-                painter.circle_stroke(p, 4.5, Stroke::new(1.5, ink));
+                painter.circle_stroke(p, 4.5, Stroke::new(width, colour));
             }
             "fixed" => {
-                painter.rect_filled(Rect::from_center_size(p, Vec2::splat(7.0)), 0.0, ink);
+                painter.rect_filled(Rect::from_center_size(p, Vec2::splat(7.0)), 0.0, colour);
             }
             _ => {
                 painter.rect_stroke(
                     Rect::from_center_size(p, Vec2::new(10.0, 6.0)),
                     1.0,
-                    Stroke::new(1.5, ink),
+                    Stroke::new(width, colour),
                     egui::StrokeKind::Middle,
                 );
             }
@@ -182,7 +188,7 @@ pub fn paint(
     }
     // The names, beside each body's centre.
     for b in &sk.bodies {
-        let colour = if selected == Some(b.row) { accent } else { ink };
+        let colour = if body(b.row) { accent } else { ink };
         painter.text(
             to(b.centre) + Vec2::new(9.0, -9.0),
             Align2::LEFT_BOTTOM,
@@ -291,20 +297,21 @@ fn centre_mark(painter: &Painter, c: Pos2, ink: Color32) {
     painter.circle_stroke(c, r, Stroke::new(1.0, ink));
 }
 
-/// The handles of the body in `row` and its joint (ADR 0116 point 4): a
-/// ring on its pin, an arrow at its track's end, a square on each of its
-/// stops' and its shape's; `hot` (under the pointer or dragged) filled.
+/// The handles of `part` (ADR 0116 point 4, ADR 0119): a joint's ring on
+/// its pin, arrow at its track's end and a square on each stop; a body's
+/// squares on its shape; `hot` (under the pointer or dragged) filled.
 pub fn paint_handles(
     painter: &Painter,
     visuals: &Visuals,
     sk: &Sketch,
     fit: &Fit,
-    row: usize,
+    part: Part,
     hot: Option<Handle>,
 ) {
+    let row = part.row();
     let accent = visuals.selection.stroke.color;
     let bg = visuals.extreme_bg_color;
-    for h in sk.handles.iter().filter(|h| h.handle.row() == row) {
+    for h in sk.handles.iter().filter(|h| h.handle.part() == part) {
         let p = fit.to_screen(h.at);
         let fill = if Some(h.handle) == hot { accent } else { bg };
         let stroke = Stroke::new(1.5, accent);

@@ -1,12 +1,13 @@
-//! The Inspector's table of a mechanism's bodies (ADR 0105): one row per
-//! body and its joint (name, joint, kind, parent); a row opened (`…`)
-//! shows its numbers, its inputs and buttons to move or remove it below
-//! the table; `+ body` adds one. Each change is one [`Edit::SetMechanism`], so a
+//! A mechanism's bodies and joints edited (ADR 0105, ADR 0119): the table
+//! of every body and its joint (name, joint, kind, parent; `…` selects the
+//! body, `+ body` adds one), and the settings of the part selected in the
+//! sketch, a body or a joint apart (`part_details`). Each change is one [`Edit::SetMechanism`], so a
 //! rename carries the wires, sliders and views along, and a change that
 //! does not load waits as a draft with its error, as other edits do.
 
 use super::*;
 use serde_json::{Map, Value};
+use simsandbox_session::sketch_paint::Part;
 
 /// One change the table makes.
 #[derive(Debug, Clone, PartialEq)]
@@ -21,8 +22,6 @@ pub(super) enum RowsEdit {
     Rename { row: usize, key: String, to: String },
     /// A new body hanging from the last one.
     Add,
-    /// Remove a row; its children hang from its parent instead.
-    Remove(usize),
     /// Move a row up (or down) one place.
     Move { row: usize, up: bool },
     /// Give a row a shape (`point`, `rod`, `box`, `disc`, ADR 0116): the
@@ -48,18 +47,22 @@ const SHAPES: [(&str, Columns); 4] = [
     ("disc", &[("radius", "radius, m", false)]),
 ];
 
-/// The columns opened below the table for a row: each with its label and
-/// whether it is a pair; units by the joint's kind.
-const MORE: [(&str, &str, bool); 9] = [
-    ("mass", "mass, kg", false),
-    ("at", "joint at (x, y), m", true),
-    ("turn", "joint turned, rad", false),
-    ("centre", "centre of mass (x, y), m", true),
-    ("inertia", "inertia, kg·m²", false),
+/// A joint's numbers (ADR 0119): each column with its label and whether it
+/// is a pair. The last four only for a joint that moves.
+const JOINT_NUMBERS: [(&str, &str, bool); 6] = [
+    ("at", "at (x, y) in its parent, m", true),
+    ("turn", "turned, rad", false),
+    ("start", "start (coordinate, rate)", true),
     ("damping", "damping", false),
     ("stiffness", "stiffness", false),
     ("rest", "spring's rest", false),
-    ("start", "start (coordinate, rate)", true),
+];
+
+/// A body's numbers besides its shape's.
+const BODY_NUMBERS: [(&str, &str, bool); 3] = [
+    ("mass", "mass, kg", false),
+    ("centre", "centre of mass (x, y), m", true),
+    ("inertia", "inertia, kg·m²", false),
 ];
 
 const KINDS: [&str; 3] = ["revolute", "prismatic", "fixed"];
@@ -137,16 +140,6 @@ pub(super) fn mechanism_edit(entry: &simsandbox_file::BlockEntry, e: &RowsEdit) 
                 .clone(),
             );
         }
-        RowsEdit::Remove(row) => {
-            let gone = rows.get(*row)?.clone();
-            rows.remove(*row);
-            let (name, parent) = (text(&gone, "name"), text(&gone, "parent"));
-            for r in &mut rows {
-                if text(r, "parent") == name {
-                    r.insert("parent".into(), parent.clone().into());
-                }
-            }
-        }
         RowsEdit::Shape { row, shape } => {
             let r = rows.get_mut(*row)?;
             for key in ["shape", "end", "width", "size", "radius"] {
@@ -208,9 +201,8 @@ impl SimApp {
         let block = entry.name.clone();
         let rows = &entry.bodies;
         let names: Vec<String> = rows.iter().map(|r| text(r, "name")).collect();
-        egui::CollapsingHeader::new("Bodies")
+        egui::CollapsingHeader::new("All bodies")
             .id_salt(("bodies", &block))
-            .default_open(true)
             .show(ui, |ui| {
                 // A change waiting as a draft: why it does not load.
                 if let Some(p) = self.diagram.draft_problem().filter(|_| {
@@ -230,13 +222,6 @@ impl SimApp {
                                 self.bodies_grid(ui, &block, rows, &names, &mut out)
                             });
                     });
-                if let Some((_, k)) = self
-                    .mech_open
-                    .clone()
-                    .filter(|(b, k)| *b == block && *k < rows.len())
-                {
-                    out.extend(self.row_details(ui, entry, k));
-                }
                 if ui
                     .small_button("+ body")
                     .on_hover_text("A body on a turning joint, hanging from the last one")
@@ -309,217 +294,312 @@ impl SimApp {
             let open = self
                 .mech_open
                 .as_ref()
-                .is_some_and(|(b, r)| b == block && *r == k);
+                .is_some_and(|(b, p)| b == block && *p == Part::Body(k));
             if ui
                 .selectable_label(open, "…")
-                .on_hover_text("This body's numbers, its inputs, and moving or removing it")
+                .on_hover_text("Select this body: its settings show under the sketch")
                 .clicked()
             {
-                self.mech_open = (!open).then(|| (block.to_string(), k));
+                self.mech_open = (!open).then(|| (block.to_string(), Part::Body(k)));
             }
             ui.end_row();
         }
     }
 
-    /// Row `k`'s other numbers and its inputs.
-    fn row_details(
+    /// The settings of the part selected in the sketch (ADR 0119): a
+    /// joint's kind, parent, place, start, spring and stops; a body's name,
+    /// mass, centre, inertia and shape. The edits they make.
+    pub(super) fn part_details(
         &mut self,
         ui: &mut egui::Ui,
         entry: &simsandbox_file::BlockEntry,
-        k: usize,
+        part: Part,
     ) -> Vec<RowsEdit> {
         let mut out = Vec::new();
+        let k = part.row();
+        let Some(r) = entry.bodies.get(k) else {
+            return out;
+        };
         let block = &entry.name;
-        let r = &entry.bodies[k];
-        let (name, joint) = (text(r, "name"), text(r, "joint"));
-        let moving = text(r, "kind") != "fixed";
-        ui.group(|ui| {
-            ui.horizontal(|ui| {
-                ui.label(egui::RichText::new(format!("{name} on {joint}")).strong());
-                if ui.small_button("↑").on_hover_text("Move up").clicked() {
-                    out.push(RowsEdit::Move { row: k, up: true });
-                }
-                if ui.small_button("↓").on_hover_text("Move down").clicked() {
-                    out.push(RowsEdit::Move { row: k, up: false });
-                }
-                if ui
-                    .small_button("✕")
-                    .on_hover_text("Remove this body; its children hang from its parent")
-                    .clicked()
-                {
-                    out.push(RowsEdit::Remove(k));
-                }
-            });
-            egui::Grid::new(("body details", block, k))
-                .num_columns(2)
-                .show(ui, |ui| {
-                    for (key, label, pair) in MORE {
-                        let joint_only = matches!(key, "damping" | "stiffness" | "rest" | "start");
-                        if joint_only && !moving {
-                            continue;
-                        }
-                        ui.label(label);
-                        ui.horizontal(|ui| {
-                            let at = |i: usize| match r.get(key) {
-                                Some(Value::Array(a)) => {
-                                    a.get(i).and_then(Value::as_f64).unwrap_or(0.0)
-                                }
-                                Some(v) if !pair => v.as_f64().unwrap_or(0.0),
-                                _ => 0.0,
-                            };
-                            let parts = if pair { 2 } else { 1 };
-                            for i in 0..parts {
-                                let id = format!("mech:{block}:{k}:{key}:{i}");
-                                if let Some(v) = self.mech_number(ui, &id, at(i)) {
-                                    let value = if pair {
-                                        let mut both = [at(0), at(1)];
-                                        both[i] = v;
-                                        serde_json::json!(both)
-                                    } else {
-                                        v.into()
-                                    };
-                                    out.push(RowsEdit::Set {
-                                        row: k,
-                                        key: key.into(),
-                                        value,
-                                    });
-                                }
-                            }
+        let names: Vec<String> = entry.bodies.iter().map(|r| text(r, "name")).collect();
+        let (name, joint, kind) = (text(r, "name"), text(r, "joint"), text(r, "kind"));
+        let moving = kind != "fixed";
+        match part {
+            Part::Joint(_) => {
+                ui.horizontal(|ui| {
+                    ui.strong("Joint");
+                    let id = format!("mech:{block}:{k}:joint");
+                    if let Some(to) = self.mech_text(ui, &id, &joint, 80.0) {
+                        out.push(RowsEdit::Rename {
+                            row: k,
+                            key: "joint".into(),
+                            to,
                         });
-                        ui.end_row();
                     }
-                    // Its stops (ADR 0117): either may be left empty for
-                    // none; the restitution empty for a dead stop.
-                    if moving {
-                        let unit = if text(r, "kind") == "prismatic" { "m" } else { "rad" };
-                        let limit = |i: usize| match r.get("limits") {
-                            Some(Value::Array(a)) => a.get(i).and_then(Value::as_f64),
-                            _ => None,
-                        };
-                        ui.label(format!("stops (lower, upper), {unit}"))
-                            .on_hover_text("Hard stops the joint cannot pass; leave one empty for none");
-                        ui.horizontal(|ui| {
-                            for i in 0..2 {
-                                let id = format!("mech:{block}:{k}:limits:{i}");
-                                let now = limit(i).map(|v| v.to_string()).unwrap_or_default();
-                                let Some(t) = self.mech_text(ui, &id, &now, 52.0) else {
-                                    continue;
-                                };
-                                let v = t.trim().parse::<f64>().ok().filter(|v| v.is_finite());
-                                if v.is_none() && !t.trim().is_empty() {
-                                    continue;
-                                }
-                                let mut both = [limit(0), limit(1)];
-                                both[i] = v;
-                                let value = if both == [None, None] {
-                                    Value::Null
-                                } else {
-                                    serde_json::json!(both)
-                                };
-                                out.push(RowsEdit::Set {
-                                    row: k,
-                                    key: "limits".into(),
-                                    value,
-                                });
-                            }
-                        });
-                        ui.end_row();
-                        if r.contains_key("limits") {
-                            ui.label("restitution")
-                                .on_hover_text("The speed a stop gives back, from 0 to 1; empty for none (it stops dead)");
-                            let id = format!("mech:{block}:{k}:restitution");
-                            let now = r.get("restitution").and_then(Value::as_f64).map(|v| v.to_string()).unwrap_or_default();
-                            if let Some(t) = self.mech_text(ui, &id, &now, 52.0) {
-                                let v = t.trim().parse::<f64>().ok().filter(|v| v.is_finite());
-                                if v.is_some() || t.trim().is_empty() {
-                                    out.push(RowsEdit::Set {
-                                        row: k,
-                                        key: "restitution".into(),
-                                        value: v.map_or(Value::Null, Value::from),
-                                    });
-                                }
-                            }
-                            ui.end_row();
-                        }
-                    }
-                    // Its shape (ADR 0116 point 2): drawn, never simulated.
-                    let shape = r.get("shape").and_then(Value::as_str).unwrap_or("point").to_string();
-                    ui.label("shape");
-                    ui.horizontal(|ui| {
-                        egui::ComboBox::from_id_salt(("body shape", block, k))
-                            .selected_text(&shape)
+                    ui.weak(format!("carries {name}"));
+                });
+                egui::Grid::new(("joint details", block, k))
+                    .num_columns(2)
+                    .show(ui, |ui| {
+                        ui.label("kind");
+                        egui::ComboBox::from_id_salt(("joint kind", block, k))
+                            .selected_text(&kind)
                             .show_ui(ui, |ui| {
-                                for (s, _) in SHAPES {
-                                    if ui.selectable_label(s == shape, s).clicked() && s != shape {
-                                        out.push(RowsEdit::Shape {
+                                for c in KINDS {
+                                    if ui.selectable_label(c == kind, c).clicked() && c != kind {
+                                        out.push(RowsEdit::Set {
                                             row: k,
-                                            shape: s.into(),
+                                            key: "kind".into(),
+                                            value: c.into(),
                                         });
                                     }
                                 }
                             });
-                        if shape != "point"
-                            && ui
-                                .small_button("Mass from shape")
-                                .on_hover_text(
-                                    "Set the centre of mass and the inertia of a uniform body of this \
-                                     shape and mass, once; with a density (kg/m², below), the mass too",
-                                )
-                                .clicked()
-                        {
-                            let id = format!("mech:{block}:{k}:density");
-                            let density = self
-                                .param_edits
-                                .get(&id)
-                                .and_then(|t| t.trim().parse::<f64>().ok())
-                                .filter(|d| d.is_finite() && *d > 0.0);
-                            out.push(RowsEdit::MassFromShape { row: k, density });
+                        ui.end_row();
+                        let parent = text(r, "parent");
+                        ui.label("joins it to");
+                        egui::ComboBox::from_id_salt(("joint parent", block, k))
+                            .selected_text(&parent)
+                            .show_ui(ui, |ui| {
+                                let earlier = names[..k].iter().map(String::as_str);
+                                for p in std::iter::once("ground").chain(earlier) {
+                                    if ui.selectable_label(p == parent, p).clicked() && p != parent
+                                    {
+                                        out.push(RowsEdit::Set {
+                                            row: k,
+                                            key: "parent".into(),
+                                            value: p.into(),
+                                        });
+                                    }
+                                }
+                            });
+                        ui.end_row();
+                        let shown = if moving {
+                            &JOINT_NUMBERS[..]
+                        } else {
+                            &JOINT_NUMBERS[..2]
+                        };
+                        self.number_rows(ui, block, k, r, shown, &mut out);
+                        if moving {
+                            self.stop_rows(ui, block, k, r, &mut out);
                         }
                     });
-                    ui.end_row();
-                    let columns = SHAPES.iter().find(|(s, _)| *s == shape).map_or(&[][..], |(_, c)| c);
-                    for &(key, label, pair) in columns {
-                        ui.label(label);
-                        ui.horizontal(|ui| {
-                            let at = |i: usize| match r.get(key) {
-                                Some(Value::Array(a)) => a.get(i).and_then(Value::as_f64).unwrap_or(0.0),
-                                Some(v) if !pair => v.as_f64().unwrap_or(0.0),
-                                _ => 0.0,
-                            };
-                            for i in 0..if pair { 2 } else { 1 } {
-                                let id = format!("mech:{block}:{k}:{key}:{i}");
-                                if let Some(v) = self.mech_number(ui, &id, at(i)) {
-                                    let value = if pair {
-                                        let mut both = [at(0), at(1)];
-                                        both[i] = v;
-                                        serde_json::json!(both)
-                                    } else {
-                                        v.into()
-                                    };
-                                    out.push(RowsEdit::Set {
-                                        row: k,
-                                        key: key.into(),
-                                        value,
-                                    });
-                                }
-                            }
+            }
+            Part::Body(_) => {
+                ui.horizontal(|ui| {
+                    ui.strong("Body");
+                    let id = format!("mech:{block}:{k}:name");
+                    if let Some(to) = self.mech_text(ui, &id, &name, 80.0) {
+                        out.push(RowsEdit::Rename {
+                            row: k,
+                            key: "name".into(),
+                            to,
                         });
-                        ui.end_row();
                     }
-                    if shape != "point" {
-                        ui.label("density, kg/m²").on_hover_text(
-                            "Optional: Mass from shape then sets the mass as density × area",
-                        );
-                        let id = format!("mech:{block}:{k}:density");
-                        let mut t = self.param_edits.get(&id).cloned().unwrap_or_default();
-                        if ui.add(egui::TextEdit::singleline(&mut t).desired_width(52.0)).changed() {
-                            self.param_edits.insert(id, t);
-                        }
-                        ui.end_row();
+                    ui.weak(format!("on {joint}"));
+                    if ui
+                        .small_button("↑")
+                        .on_hover_text("Move up the list")
+                        .clicked()
+                    {
+                        out.push(RowsEdit::Move { row: k, up: true });
+                    }
+                    if ui
+                        .small_button("↓")
+                        .on_hover_text("Move down the list")
+                        .clicked()
+                    {
+                        out.push(RowsEdit::Move { row: k, up: false });
                     }
                 });
-        });
+                egui::Grid::new(("body details", block, k))
+                    .num_columns(2)
+                    .show(ui, |ui| {
+                        self.number_rows(ui, block, k, r, &BODY_NUMBERS, &mut out);
+                        self.shape_rows(ui, block, k, r, &mut out);
+                    });
+            }
+        }
         out
+    }
+
+    /// Rows of numbers of row `k`, each a label and its field or two.
+    fn number_rows(
+        &mut self,
+        ui: &mut egui::Ui,
+        block: &str,
+        k: usize,
+        r: &Map<String, Value>,
+        columns: &[(&str, &str, bool)],
+        out: &mut Vec<RowsEdit>,
+    ) {
+        for &(key, label, pair) in columns {
+            ui.label(label);
+            ui.horizontal(|ui| {
+                let at = |i: usize| match r.get(key) {
+                    Some(Value::Array(a)) => a.get(i).and_then(Value::as_f64).unwrap_or(0.0),
+                    Some(v) if !pair => v.as_f64().unwrap_or(0.0),
+                    _ => 0.0,
+                };
+                for i in 0..if pair { 2 } else { 1 } {
+                    let id = format!("mech:{block}:{k}:{key}:{i}");
+                    if let Some(v) = self.mech_number(ui, &id, at(i)) {
+                        let value = if pair {
+                            let mut both = [at(0), at(1)];
+                            both[i] = v;
+                            serde_json::json!(both)
+                        } else {
+                            v.into()
+                        };
+                        out.push(RowsEdit::Set {
+                            row: k,
+                            key: key.into(),
+                            value,
+                        });
+                    }
+                }
+            });
+            ui.end_row();
+        }
+    }
+
+    /// A joint's stops (ADR 0117): either may be left empty for none; the
+    /// restitution empty for a dead stop.
+    fn stop_rows(
+        &mut self,
+        ui: &mut egui::Ui,
+        block: &str,
+        k: usize,
+        r: &Map<String, Value>,
+        out: &mut Vec<RowsEdit>,
+    ) {
+        let unit = if text(r, "kind") == "prismatic" {
+            "m"
+        } else {
+            "rad"
+        };
+        let limit = |i: usize| match r.get("limits") {
+            Some(Value::Array(a)) => a.get(i).and_then(Value::as_f64),
+            _ => None,
+        };
+        ui.label(format!("stops (lower, upper), {unit}"))
+            .on_hover_text("Hard stops the joint cannot pass; leave one empty for none");
+        ui.horizontal(|ui| {
+            for i in 0..2 {
+                let id = format!("mech:{block}:{k}:limits:{i}");
+                let now = limit(i).map(|v| v.to_string()).unwrap_or_default();
+                let Some(t) = self.mech_text(ui, &id, &now, 52.0) else {
+                    continue;
+                };
+                let v = t.trim().parse::<f64>().ok().filter(|v| v.is_finite());
+                if v.is_none() && !t.trim().is_empty() {
+                    continue;
+                }
+                let mut both = [limit(0), limit(1)];
+                both[i] = v;
+                let value = if both == [None, None] {
+                    Value::Null
+                } else {
+                    serde_json::json!(both)
+                };
+                out.push(RowsEdit::Set {
+                    row: k,
+                    key: "limits".into(),
+                    value,
+                });
+            }
+        });
+        ui.end_row();
+        if r.contains_key("limits") {
+            ui.label("restitution").on_hover_text(
+                "The speed a stop gives back, from 0 to 1; empty for none (it stops dead)",
+            );
+            let id = format!("mech:{block}:{k}:restitution");
+            let now = r
+                .get("restitution")
+                .and_then(Value::as_f64)
+                .map(|v| v.to_string())
+                .unwrap_or_default();
+            if let Some(t) = self.mech_text(ui, &id, &now, 52.0) {
+                let v = t.trim().parse::<f64>().ok().filter(|v| v.is_finite());
+                if v.is_some() || t.trim().is_empty() {
+                    out.push(RowsEdit::Set {
+                        row: k,
+                        key: "restitution".into(),
+                        value: v.map_or(Value::Null, Value::from),
+                    });
+                }
+            }
+            ui.end_row();
+        }
+    }
+
+    /// A body's shape (ADR 0116 point 2), drawn, never simulated: its
+    /// kind, sizes, Mass from shape and the density that uses.
+    fn shape_rows(
+        &mut self,
+        ui: &mut egui::Ui,
+        block: &str,
+        k: usize,
+        r: &Map<String, Value>,
+        out: &mut Vec<RowsEdit>,
+    ) {
+        let shape = r
+            .get("shape")
+            .and_then(Value::as_str)
+            .unwrap_or("point")
+            .to_string();
+        ui.label("shape");
+        ui.horizontal(|ui| {
+            egui::ComboBox::from_id_salt(("body shape", block, k))
+                .selected_text(&shape)
+                .show_ui(ui, |ui| {
+                    for (s, _) in SHAPES {
+                        if ui.selectable_label(s == shape, s).clicked() && s != shape {
+                            out.push(RowsEdit::Shape {
+                                row: k,
+                                shape: s.into(),
+                            });
+                        }
+                    }
+                });
+            if shape != "point"
+                && ui
+                    .small_button("Mass from shape")
+                    .on_hover_text(
+                        "Set the centre of mass and the inertia of a uniform body of this \
+                         shape and mass, once; with a density (kg/m², below), the mass too",
+                    )
+                    .clicked()
+            {
+                let id = format!("mech:{block}:{k}:density");
+                let density = self
+                    .param_edits
+                    .get(&id)
+                    .and_then(|t| t.trim().parse::<f64>().ok())
+                    .filter(|d| d.is_finite() && *d > 0.0);
+                out.push(RowsEdit::MassFromShape { row: k, density });
+            }
+        });
+        ui.end_row();
+        let columns = SHAPES
+            .iter()
+            .find(|(s, _)| *s == shape)
+            .map_or(&[][..], |(_, c)| c);
+        self.number_rows(ui, block, k, r, columns, out);
+        if shape != "point" {
+            ui.label("density, kg/m²")
+                .on_hover_text("Optional: Mass from shape then sets the mass as density × area");
+            let id = format!("mech:{block}:{k}:density");
+            let mut t = self.param_edits.get(&id).cloned().unwrap_or_default();
+            if ui
+                .add(egui::TextEdit::singleline(&mut t).desired_width(52.0))
+                .changed()
+            {
+                self.param_edits.insert(id, t);
+            }
+            ui.end_row();
+        }
     }
 
     /// A text field that gives its text when it loses focus changed.
@@ -544,7 +624,7 @@ impl SimApp {
 
     /// A number field that gives its number when it loses focus changed
     /// (text that is not a finite number is dropped).
-    fn mech_number(&mut self, ui: &mut egui::Ui, id: &str, now: f64) -> Option<f64> {
+    pub(super) fn mech_number(&mut self, ui: &mut egui::Ui, id: &str, now: f64) -> Option<f64> {
         let shown = format!("{now}");
         let t = self.mech_text(ui, id, &shown, 52.0)?;
         t.trim()
@@ -708,7 +788,15 @@ mod tests {
         assert_eq!(e.bodies.len(), 3);
         assert_eq!(text(&e.bodies[2], "parent"), "pole");
         assert!(params(&app).contains(&"cartpole.joint1_angle0".to_string()));
-        edit(&mut app, RowsEdit::Remove(2));
+        // Removed as the sketch's Remove does.
+        super::super::tests::canvas_edits(
+            &mut app,
+            vec![Edit::RemoveBody {
+                block: "cartpole".into(),
+                body: text(&e.bodies[2], "name"),
+                children: false,
+            }],
+        );
         assert_eq!(entry(&app).bodies.len(), 2);
         assert!(
             app.diagram.draft_problem().is_none(),

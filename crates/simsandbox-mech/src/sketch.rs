@@ -70,7 +70,49 @@ pub enum Handle {
     },
 }
 
+/// What is selected in a sketch (ADR 0119): a body, or the joint it hangs
+/// by, each by its row. They are selected apart: a body's handles change
+/// its shape, a joint's where and how it joins.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(tag = "part", content = "row", rename_all = "lowercase")]
+pub enum Part {
+    Body(usize),
+    Joint(usize),
+}
+
+impl Part {
+    /// The row of the body, or of the body the joint carries.
+    pub fn row(&self) -> usize {
+        match *self {
+            Part::Body(r) | Part::Joint(r) => r,
+        }
+    }
+
+    /// The same part, in another row.
+    pub fn at_row(&self, row: usize) -> Part {
+        match self {
+            Part::Body(_) => Part::Body(row),
+            Part::Joint(_) => Part::Joint(row),
+        }
+    }
+}
+
 impl Handle {
+    /// The part it belongs to: the joint's for its pin, track and stops,
+    /// the body's for its shape and the body itself.
+    pub fn part(&self) -> Part {
+        match *self {
+            Handle::Pin { row }
+            | Handle::Track { row }
+            | Handle::Lower { row }
+            | Handle::Upper { row } => Part::Joint(row),
+            Handle::End { row }
+            | Handle::Corner { row, .. }
+            | Handle::Rim { row }
+            | Handle::Body { row, .. } => Part::Body(row),
+        }
+    }
+
     /// The row of the body or joint it belongs to.
     pub fn row(&self) -> usize {
         match *self {
@@ -433,16 +475,17 @@ impl Sketch {
     }
 
     /// What a press at the world point `q` grabs: the nearest handle of
-    /// the `selected` body (its own and its joint's) within `tolerance`,
-    /// else the body on top there if its joint moves.
-    pub fn grab(&self, q: [f64; 2], tolerance: f64, selected: Option<usize>) -> Option<Handle> {
-        // The last of equals: a shape's handle over a pin, a child's pin
-        // over its parent's at the same point.
+    /// the `selected` part (a body's shape, or a joint's pin, track and
+    /// stops, ADR 0119) within `tolerance`, else the body on top there if
+    /// its joint moves.
+    pub fn grab(&self, q: [f64; 2], tolerance: f64, selected: Option<Part>) -> Option<Handle> {
+        // The last of equals: a child's pin over its parent's at the same
+        // point.
         let near = self
             .handles
             .iter()
             .rev()
-            .filter(|h| Some(h.handle.row()) == selected)
+            .filter(|h| Some(h.handle.part()) == selected)
             .map(|h| (dist(h.at, q), h.handle))
             .filter(|(d, _)| *d <= tolerance)
             .min_by(|a, b| a.0.total_cmp(&b.0));
@@ -627,6 +670,28 @@ impl Sketch {
             }
         };
         Ok(Dragged { params, note })
+    }
+
+    /// The joint at the world point `q`, within `tolerance` of where it is
+    /// drawn (a pin, a weld's square, a slider's block): the last, so a
+    /// child's over its parent's at the same point.
+    pub fn joint_at(&self, q: [f64; 2], tolerance: f64) -> Option<usize> {
+        self.joints
+            .iter()
+            .enumerate()
+            .rev()
+            .map(|(k, j)| (dist(j.at, q), k))
+            .filter(|(d, _)| *d <= tolerance)
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|(_, k)| k)
+    }
+
+    /// What a press at `q` selects (ADR 0119): a joint where one is drawn,
+    /// else the body on top there.
+    pub fn part_at(&self, q: [f64; 2], tolerance: f64) -> Option<Part> {
+        self.joint_at(q, tolerance)
+            .map(Part::Joint)
+            .or_else(|| self.body_at(q, tolerance).map(Part::Body))
     }
 
     /// The body at the world point `q`, within `tolerance` of its outline

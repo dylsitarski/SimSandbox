@@ -348,8 +348,8 @@ impl SimApp {
         if !m.file.blocks.iter().any(|b| b.name == top) {
             return;
         }
-        // A body picked: its row of the mechanism's table opens (the
-        // interface report, section 6: "a body selects its mechanism row").
+        // A body or joint picked: it is selected in the mechanism's editor
+        // (the interface report, section 6; ADR 0119).
         if let (Some(entry), Some((_, key))) = (
             m.file
                 .blocks
@@ -357,8 +357,8 @@ impl SimApp {
                 .find(|b| b.name == top && !b.bodies.is_empty()),
             signal.split_once('.'),
         ) {
-            if let Some(k) = super::definition::body_row(&entry.bodies, key) {
-                self.mech_open = Some((top.to_string(), k));
+            if let Some(p) = super::definition::part_of(&entry.bodies, key) {
+                self.mech_open = Some((top.to_string(), p));
             }
         }
         self.picked = vec![(None, top.to_string())];
