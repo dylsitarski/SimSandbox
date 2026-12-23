@@ -32,6 +32,7 @@ mod definitions;
 mod diagram_tab;
 mod editors;
 mod files;
+mod find;
 mod forms;
 mod inspector;
 mod interface;
@@ -205,6 +206,8 @@ pub struct SimApp {
     focus: Option<Focus>,
     /// The inspector's search text.
     inspect_query: String,
+    /// The top bar's Find text (ADR 0118 point 5).
+    find_query: String,
     /// What the inspector shows as selected: for each block, the subsystem
     /// it is inside (`None` on the model level) and its name; picked on the
     /// diagram or by clicking a curve.
@@ -307,6 +310,7 @@ impl SimApp {
             dock: Dock::standard(&[]),
             focus: None,
             inspect_query: String::new(),
+            find_query: String::new(),
             picked: Vec::new(),
             last_canvas: None,
             inspected_view: None,

@@ -320,6 +320,10 @@ def test_a_scene_is_added_checked_saved_and_drawn(tmp_path):
         assert cp.definition("cartpole")["pictures"] == ["cartpole/bodies"]
         with pytest.raises(ss.ModelError):
             cp.definition("nothing")
+        # With no block, the model's own (ADR 0118): what it offers.
+        own = cp.definition()
+        assert own["kind"] == "own"
+        assert [o["name"] for o in own["outputs"]] == ["x", "theta"]
 
 
 def test_a_scenes_form_and_names_are_refused_at_once():

@@ -43,15 +43,47 @@ impl SimApp {
     }
 
     pub(super) fn definitions_tab(&mut self, ui: &mut egui::Ui) {
+        // What is selected: a block, a view, or nothing, which shows the
+        // model itself (ADR 0118 point 4).
+        self.follow_canvas();
+        let top = self.diagram.inside.is_empty();
+        let selected = self.diagram.canvas.selected.clone();
+        let view = self.inspected_view.filter(|_| {
+            top && match &selected {
+                None => true,
+                Some(crate::canvas::Selection::Block(b)) => b.starts_with("view:"),
+                _ => false,
+            }
+        });
+        if let Some(tile) = view {
+            egui::ScrollArea::vertical()
+                .id_salt("definitions")
+                .show(ui, |ui| self.view_definition(ui, tile));
+            return;
+        }
+        if selected.is_none() && top {
+            egui::ScrollArea::vertical()
+                .id_salt("definitions")
+                .show(ui, |ui| self.model_definition(ui));
+            return;
+        }
         let Some(block) = self.defined_block() else {
-            ui.weak(
-                "Select a block (on the diagram, the Overview, or by pressing on a picture) to see \
-                 where it is defined",
-            );
+            ui.weak(if top {
+                "Several things are selected: select one block, a view, or nothing for the model"
+            } else {
+                "Inside a used model: its blocks are edited where it is defined, or at the top \
+                 level as its uses' values"
+            });
             return;
         };
         let Some(d) = self.definition_of(&block) else {
-            ui.weak(format!("{block} is not in the running model"));
+            let shown = egui::ScrollArea::vertical()
+                .id_salt("definitions")
+                .show(ui, |ui| self.draft_definition(ui, &block))
+                .inner;
+            if !shown {
+                ui.weak(format!("{block} is not in the running model"));
+            }
             return;
         };
         // ADR 0118 point 2: what it does, its type's editor, then its
@@ -84,6 +116,47 @@ impl SimApp {
                 ui.add_space(6.0);
                 self.block_parameters(ui, &block);
             });
+    }
+
+    /// A selected view (ADR 0118 point 4): a scene's layers and bindings,
+    /// any other view's kind and what it reads.
+    fn view_definition(&mut self, ui: &mut egui::Ui, tile: u64) {
+        let Some(t) = self.views.tiles.iter().find(|t| t.id == tile) else {
+            return;
+        };
+        let type_name = t.state.type_name.clone();
+        let label = self
+            .views
+            .registry
+            .get(&type_name)
+            .map_or(type_name.clone(), |v| v.label.to_string());
+        let reads =
+            simsandbox_session::session::view_reads(&[simsandbox_session::views::shown_entry(t)]);
+        ui.horizontal(|ui| {
+            ui.heading(&label);
+            ui.weak(format!("{type_name}, a view"));
+            if ui
+                .small_button("The model")
+                .on_hover_text("Leave the view: show the model's own settings")
+                .clicked()
+            {
+                self.inspected_view = None;
+                self.views.selected = None;
+            }
+        });
+        ui.separator();
+        if self.inspected_scene() == Some(tile) {
+            self.scene_section(ui, tile);
+            return;
+        }
+        if reads.is_empty() {
+            ui.weak("It shows nothing yet: drag a signal onto it to bind one.");
+        } else {
+            ui.label("It shows:");
+            for r in reads {
+                ui.monospace(r);
+            }
+        }
     }
 
     /// A value now, as the sheet shows it: a parameter's, else the signal's
@@ -450,8 +523,10 @@ impl SimApp {
             return;
         }
         let mut changes = Vec::new();
+        let mut pins = Vec::new();
+        let controls = live.model().file.controls.params.clone();
         egui::Grid::new(("mechanism own", block))
-            .num_columns(2)
+            .num_columns(3)
             .show(ui, |ui| {
                 for r in own {
                     let label = if r.unit.is_empty() {
@@ -461,13 +536,20 @@ impl SimApp {
                     };
                     ui.label(label).on_hover_text(&r.description);
                     let id = format!("mech:{block}:own:{}", r.name);
+                    let now = controls.get(&r.key).cloned().unwrap_or_default();
+                    let mut control = now.clone();
+                    let key = r.key.clone();
                     if let Some(v) = self.mech_number(ui, &id, r.value) {
                         changes.push((r, v));
+                    }
+                    super::param_rows::pin_button(ui, &mut control);
+                    if control != now {
+                        pins.push((key, control));
                     }
                     ui.end_row();
                 }
             });
-        self.apply_changes(changes);
+        self.apply_edits(changes, pins);
     }
 
     /// The picture a block offers, drawn in a scene of its own.

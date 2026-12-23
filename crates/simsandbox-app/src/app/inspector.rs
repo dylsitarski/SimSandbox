@@ -281,23 +281,8 @@ impl SimApp {
             } else if !picked.is_empty() {
                 self.selected_section(ui, &m, &picked, &keys, folder, &mut c);
             }
-            let small = m.params.len() <= 16;
             self.model_section(ui, &m, &o, &mut c);
-            for t in &o.tables {
-                let title = format!("{} × {}", t.subsystem, t.uses.len());
-                egui::CollapsingHeader::new(egui::RichText::new(title).strong())
-                    .id_salt(("uses", &t.subsystem))
-                    .default_open(small || t.rows.len() <= 6)
-                    .show(ui, |ui| {
-                        uses_table(ui, t, &m.file.controls.params, edits!(self, c));
-                    })
-                    .header_response
-                    .on_hover_text(format!(
-                        "The subsystem {} is used {} times: a column per use",
-                        t.subsystem,
-                        t.uses.len()
-                    ));
-            }
+            self.uses_tables(ui, &m, &o, &mut c);
             for g in &o.groups {
                 self.group_section(ui, &m, &o, g, &studies, &mut c);
             }
@@ -317,7 +302,7 @@ impl SimApp {
 
     /// The blocks picked on the diagram, when its selection changed since
     /// last looked at.
-    fn follow_canvas(&mut self) {
+    pub(super) fn follow_canvas(&mut self) {
         let canvas = self.diagram.canvas.selected.clone();
         // A view picked alone on the canvas (`view:K`): its tile, for a
         // scene's editor; anything else picked leaves it. A canvas edit
@@ -513,36 +498,130 @@ impl SimApp {
         egui::CollapsingHeader::new(egui::RichText::new("Model").strong())
             .id_salt("model-params")
             .default_open(true)
-            .show(ui, |ui| {
-                if m.file.agent {
-                    if let Some(e) =
-                        agent_mark(ui, "the model's settings, views or declarations", "")
-                    {
-                        c.canvas.push((Scope::Model, e));
-                    }
-                }
-                egui::Grid::new("model")
-                    .num_columns(4)
-                    .spacing([6.0, 4.0])
-                    .show(ui, |ui| {
-                        for row in &o.model {
-                            let used = o.used_by.get(&row.key);
-                            param_row(ui, m, row, Place::Tree, used, edits!(self, c));
-                        }
-                    });
-                if let Some(e) = declare_form(ui, &mut self.new_param, &mut self.error) {
-                    c.canvas.push((Scope::Model, e));
-                }
-                // What models using this one see of it (ADR 0073).
-                for e in offered_outputs(ui, m) {
-                    c.canvas.push((Scope::Model, e));
-                }
-            })
+            .show(ui, |ui| self.model_rows(ui, m, o, c))
             .header_response
             .on_hover_text(
                 "Parameters of the model itself: block values read them with \
                  '= expression'",
             );
+    }
+
+    /// The model's own: an agent's mark until reviewed, its parameters, a
+    /// form to declare one, and the outputs it offers (ADR 0073).
+    fn model_rows(
+        &mut self,
+        ui: &mut egui::Ui,
+        m: &Model,
+        o: &crate::inspector::Organised,
+        c: &mut Collected,
+    ) {
+        if m.file.agent {
+            if let Some(e) = agent_mark(ui, "the model's settings, views or declarations", "") {
+                c.canvas.push((Scope::Model, e));
+            }
+        }
+        egui::Grid::new("model")
+            .num_columns(4)
+            .spacing([6.0, 4.0])
+            .show(ui, |ui| {
+                for row in &o.model {
+                    let used = o.used_by.get(&row.key);
+                    param_row(ui, m, row, Place::Tree, used, edits!(self, c));
+                }
+            });
+        if let Some(e) = declare_form(ui, &mut self.new_param, &mut self.error) {
+            c.canvas.push((Scope::Model, e));
+        }
+        // What models using this one see of it (ADR 0073).
+        for e in offered_outputs(ui, m) {
+            c.canvas.push((Scope::Model, e));
+        }
+    }
+
+    /// The uses tables: a model used more than once, a column per use.
+    fn uses_tables(
+        &mut self,
+        ui: &mut egui::Ui,
+        m: &Model,
+        o: &crate::inspector::Organised,
+        c: &mut Collected,
+    ) {
+        let small = m.params.len() <= 16;
+        for t in &o.tables {
+            let title = format!("{} × {}", t.subsystem, t.uses.len());
+            egui::CollapsingHeader::new(egui::RichText::new(title).strong())
+                .id_salt(("uses", &t.subsystem))
+                .default_open(small || t.rows.len() <= 6)
+                .show(ui, |ui| {
+                    uses_table(ui, t, &m.file.controls.params, edits!(self, c));
+                })
+                .header_response
+                .on_hover_text(format!(
+                    "The subsystem {} is used {} times: a column per use",
+                    t.subsystem,
+                    t.uses.len()
+                ));
+        }
+    }
+
+    /// Definitions with nothing selected (ADR 0118 point 4): the model
+    /// itself, its own parameters, the outputs it offers and its uses.
+    pub(super) fn model_definition(&mut self, ui: &mut egui::Ui) {
+        let Some(live) = self.session.as_ref() else {
+            return;
+        };
+        let m = live.model();
+        let o = crate::inspector::organise(&m.params, &m.file, self.show_computed);
+        let mut c = Collected::default();
+        ui.horizontal(|ui| {
+            ui.heading(&m.title);
+            ui.weak("the model");
+        });
+        ui.weak(
+            "Nothing is selected: the model's own settings. Select a block or a view to edit it.",
+        );
+        ui.separator();
+        ui.strong("Its parameters");
+        self.model_rows(ui, &m, &o, &mut c);
+        if !o.tables.is_empty() {
+            ui.add_space(6.0);
+            ui.strong("Models it uses more than once");
+            self.uses_tables(ui, &m, &o, &mut c);
+        }
+        drop(m);
+        self.apply_collected(c);
+    }
+
+    /// A block added on the diagram that waits, as a draft, for the model
+    /// to load (ADR 0118 point 4): why, and its values.
+    pub(super) fn draft_definition(&mut self, ui: &mut egui::Ui, name: &str) -> bool {
+        let Some(f) = self.diagram.draft_file().cloned() else {
+            return false;
+        };
+        let d = Diagram::of(&f, &Scope::Model, &self.registry);
+        let Some(n) = d.nodes.iter().find(|n| n.is_block() && n.name == name) else {
+            return false;
+        };
+        let mut c = Collected::default();
+        ui.horizontal(|ui| {
+            ui.heading(name);
+            ui.weak(format!("{}, not running yet", n.type_name));
+        });
+        if let Some(p) = self.diagram.draft_problem() {
+            ui.label("It joins the run once the model loads, which waits for:");
+            ui.colored_label(ui.visuals().warn_fg_color, p);
+        }
+        ui.separator();
+        for e in draft_rows(ui, n, &mut self.param_edits, &mut self.error) {
+            c.canvas.push((Scope::Model, e));
+        }
+        if let Some(b) = f.blocks.iter().find(|b| b.name == n.name) {
+            for e in unit_fields(ui, b, &mut self.param_edits) {
+                c.canvas.push((Scope::Model, e));
+            }
+        }
+        self.apply_collected(c);
+        true
     }
 
     /// One block or use with its parameters: its update order or

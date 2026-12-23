@@ -111,7 +111,8 @@ reads inside a used model by path; and how far to trust it. Markdown (default) o
   --definition BLOCK  instead, as JSON, the block where it is defined (ADR 0108): typed
                 equations line by line with what each declares, its unit and value at the
                 start; a mechanism's bodies and pictures; a study's design; else its
-                parameters
+                parameters. --definition \"\" gives the model's own (ADR 0118): its
+                parameters, the outputs and inputs it offers, and its uses
 
 Exit status 1 if the model cannot load or has no such part.",
     ),

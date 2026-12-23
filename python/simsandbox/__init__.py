@@ -614,7 +614,7 @@ class Model:
         """See :func:`explain`."""
         return cast("str | dict[str, Any]", explain(self, format, part, depth))  # type: ignore[call-overload]
 
-    def definition(self, block: str) -> dict[str, Any]:
+    def definition(self, block: str = "") -> dict[str, Any]:
         """Block ``block`` where it is defined, with its values at the start
         (the Definitions projection, ADR 0108): for typed equations
         ``{"kind": "equations", "lines": [...]}``, each line with ``what``
@@ -622,6 +622,9 @@ class Model:
         ``defined``, ``note``), its ``name``, ``unit`` and ``value``; for a
         mechanism its ``bodies`` and ``pictures``; for a study its
         ``sample``; for a used model its ``model``; else its ``params``.
+        With no block, the model's own (ADR 0118): ``{"kind": "own"}`` with
+        its ``params``, the ``outputs`` and ``inputs`` it offers and its
+        ``uses``.
         Raises :class:`ModelError` if the model cannot load or has no such
         block."""
         with _in_folder(self.folder):

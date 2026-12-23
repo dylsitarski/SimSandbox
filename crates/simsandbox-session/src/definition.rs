@@ -59,8 +59,11 @@ pub fn declares(line: &str) -> Option<(&'static str, String)> {
 }
 
 /// The definition of block `block` of the model's own level, with its
-/// values now.
+/// values now; with `block` empty, the model's own (`model_definition`).
 pub fn definition(s: &Session, block: &str) -> Result<Value, String> {
+    if block.is_empty() {
+        return Ok(model_definition(s));
+    }
     let entry = s
         .file
         .blocks
@@ -277,9 +280,105 @@ pub fn trial(
     )
 }
 
+/// The model's own definition (ADR 0118 point 4), as Definitions shows it
+/// with nothing selected: `{"kind": "own"}` with its `title`, its own
+/// `params` (each `name`, `value`, `unit`, `description` and `formula`
+/// when one sets it), the `outputs` and `inputs` it offers to models using
+/// it (ADR 0073, ADR 0074), and its `uses`: each model it defines with the
+/// blocks that use it.
+pub fn model_definition(s: &Session) -> Value {
+    let params: Vec<Value> = s
+        .params()
+        .iter()
+        .filter(|r| r.owner.is_empty())
+        .map(|r| {
+            let mut p = json!({
+                "name": r.name,
+                "value": r.value,
+                "unit": r.unit,
+                "description": r.description,
+            });
+            if let Some(f) = &r.formula {
+                p["formula"] = f.clone().into();
+            }
+            p
+        })
+        .collect();
+    let outputs: Vec<Value> = s
+        .file
+        .outputs
+        .iter()
+        .map(|o| json!({"name": o.name, "from": o.from}))
+        .collect();
+    let inputs: Vec<Value> = s
+        .file
+        .inputs
+        .iter()
+        .map(|i| json!({"name": i.name, "to": i.to, "unit": i.unit}))
+        .collect();
+    let uses: Vec<Value> = s
+        .file
+        .models
+        .keys()
+        .map(|m| {
+            let by: Vec<&str> = s
+                .file
+                .blocks
+                .iter()
+                .filter(|b| b.model.as_deref() == Some(m.as_str()))
+                .map(|b| b.name.as_str())
+                .collect();
+            json!({"model": m, "uses": by})
+        })
+        .collect();
+    json!({
+        "block": "",
+        "kind": "own",
+        "title": s.title,
+        "params": params,
+        "outputs": outputs,
+        "inputs": inputs,
+        "uses": uses,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::{bodies_graph, declares};
+
+    #[test]
+    fn with_no_block_the_definition_is_the_models_own() {
+        // ADR 0118 point 4: its own parameters, what it offers and its uses.
+        let r = crate::examples::registry();
+        let platoon = include_str!("../../../examples/platoon.ssbx.json");
+        let s = crate::session::Session::load_in("platoon", platoon, &r, None).unwrap();
+        let d = super::definition(&s, "").unwrap();
+        assert_eq!(d["kind"], "own");
+        let names: Vec<&str> = d["params"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|p| p["name"].as_str())
+            .collect();
+        assert!(names.contains(&"kp") && names.contains(&"ki"), "{names:?}");
+        let follower = d["uses"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|u| u["model"] == "follower")
+            .unwrap();
+        assert_eq!(follower["uses"].as_array().unwrap().len(), 3);
+        let cartpole = include_str!("../../../examples/cartpole.ssbx.json");
+        let s = crate::session::Session::load_in("cartpole", cartpole, &r, None).unwrap();
+        let d = super::definition(&s, "").unwrap();
+        let offered: Vec<&str> = d["outputs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|o| o["name"].as_str())
+            .collect();
+        assert_eq!(offered, ["x", "theta"]);
+    }
 
     #[test]
     fn a_mechanisms_bodies_are_a_tree_from_the_ground() {

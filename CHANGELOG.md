@@ -6,6 +6,9 @@ All notable user-visible changes are recorded here. The format follows [Keep a C
 
 ### Changed
 
+- With nothing selected, **Definitions** shows the model itself: its own parameters (and the form to declare one), the outputs it offers to models using it, and the models it uses more than once ([ADR 0118](docs/decisions/0118-definitions-is-the-block-editor.md), step 5). A selected view shows its layers and bindings there, and a block waiting as a draft shows what it waits for.
+- **Find** in the top bar finds any block, parameter or input by name and shows it in Definitions, scrolled to its row.
+- The Overview's value rows have pins, as Definitions' do.
 - A mechanism's editor shows only what is selected ([ADR 0119](docs/decisions/0119-mechanism-editor-shows-the-selection.md), ADR 0118 step 4). Press a joint's pin to select the joint, a body's shape to select the body; each shows only its own handles. Under the sketch are the selected joint's settings and ports, or the body's settings and loads, or with nothing selected the mechanism's gravity and the pose rows. The tree of bodies and the combined ports list are gone from Definitions; the table of all bodies stays, folded, and its `…` selects a body. Picking a joint's signal in a scene selects the joint.
 - A block's equations are edited in place in **Definitions** ([ADR 0118](docs/decisions/0118-definitions-is-the-block-editor.md), step 3): **Edit text** on the equation sheet shows them as text with Apply (or Ctrl+Enter) and Cancel, and a mistake is shown at its line with a mark under its column. The equation window now opens only for blocks inside a used model.
 - **New model** opens an empty, untitled model on the Diagram to add blocks to, instead of a window for typing equations; `simsandbox-app --window equations` is gone. An equations block added on its own now runs: its default input reads `input u = 0`.
@@ -142,6 +145,7 @@ All notable user-visible changes are recorded here. The format follows [Keep a C
 
 ### Added
 
+- `simsandbox explain FILE --definition ""` and Python `Model.definition()` give the model's own definition: its parameters, the outputs and inputs it offers, and its uses.
 - The app opens every model on its **Overview** tab: the model's card (what it is, how far to trust it, its key parameters live, its parts by role with their equations, methods and parameters by role, how they connect, what the views show), with **Inspect** on each part ([ADR 0108](docs/decisions/0108-interface-synchronized-projections.md)). `--view overview` shows it; layouts save it.
 - Notes and agent marks ([ADR 0107](docs/decisions/0107-model-cards-and-agent-notes.md)): blocks may carry `notes` (`purpose`, `assumptions`, `reasons` for their values) and the model `notes` (its purpose is its description); `"agent": true` marks a model, block or wire an AI agent made or last changed. `simsandbox check FILE --agent` (Python: `check(model, agent=True)`) fails where a marked part does not explain itself. Python's `agent_mode()` marks what a `Model` adds or changes, and `Model.note()` writes notes. The card shows both. In the app the Inspector shows "Made by an AI agent" with **Mark as reviewed**, and a person's edit of a block clears its mark.
 - `simsandbox explain FILE` and Python's `explain` / `Model.explain()`: a model's card, generated from the file (its parts by role, their equations, methods, labels and parameters by role, how they connect, key parameters, what the views show), as Markdown or JSON ([ADR 0107](docs/decisions/0107-model-cards-and-agent-notes.md)).

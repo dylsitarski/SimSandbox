@@ -101,6 +101,8 @@ impl SimApp {
             }
         };
         let mut edits: Vec<Edit> = Vec::new();
+        // Pins pressed on value rows (ADR 0118 point 5).
+        let mut pins: Vec<(String, simsandbox_file::ParamControl)> = Vec::new();
         let mut inspect: Option<String> = None;
         let mut open: Option<String> = None;
         let mut define: Option<String> = None;
@@ -173,6 +175,7 @@ impl SimApp {
                             ui.label(key);
                         }
                         ui.label(value(key, text(&p["unit"])));
+                        pin(ui, key, &m, &mut pins);
                         ui.weak(text(&p["role"]));
                         ui.label(text(&p["description"]));
                         ui.end_row();
@@ -195,6 +198,7 @@ impl SimApp {
                         &mut inspect,
                         &mut edits,
                         (&mut plot, &mut draw, &targets, &mut wire),
+                        (&m, &mut pins),
                     );
                     continue;
                 }
@@ -321,8 +325,10 @@ impl SimApp {
                                     .show(ui, |ui| {
                                         egui::Grid::new(("overview params", name, role)).striped(true).show(ui, |ui| {
                                             for p in &shown {
+                                                let key = format!("{path}.{}", text(&p["name"]));
                                                 ui.label(text(&p["name"]));
-                                                ui.label(value(&format!("{path}.{}", text(&p["name"])), text(&p["unit"])));
+                                                ui.label(value(&key, text(&p["unit"])));
+                                                pin(ui, &key, &m, &mut pins);
                                                 ui.label(text(&p["description"]));
                                                 ui.end_row();
                                             }
@@ -479,6 +485,8 @@ impl SimApp {
                 }
             }
         });
+        drop(m);
+        self.apply_edits(Vec::new(), pins);
         for e in edits {
             self.edit_at(Scope::Model, e);
         }
@@ -500,6 +508,27 @@ impl SimApp {
         if let Some((template, into)) = draw {
             self.stage_draw(&template, into);
         }
+    }
+}
+
+/// The pin of the value row of `key` (ADR 0118 point 5): a parameter or an
+/// input with a default puts it in the Controls; a value a formula sets
+/// has none (an empty cell keeps the grid's columns).
+fn pin(
+    ui: &mut egui::Ui,
+    key: &str,
+    m: &crate::live::Model,
+    pins: &mut Vec<(String, simsandbox_file::ParamControl)>,
+) {
+    if !m.params.iter().any(|r| r.key == key && r.formula.is_none()) {
+        ui.label("");
+        return;
+    }
+    let now = m.file.controls.params.get(key).cloned().unwrap_or_default();
+    let mut control = now.clone();
+    super::param_rows::pin_button(ui, &mut control);
+    if control != now {
+        pins.push((key.to_string(), control));
     }
 }
 
@@ -543,6 +572,10 @@ fn use_part(
         &mut Option<Drawn>,
         &PictureTargets,
         &mut Option<Wiring>,
+    ),
+    (m, pins): (
+        &crate::live::Model,
+        &mut Vec<(String, simsandbox_file::ParamControl)>,
     ),
 ) {
     let name = text(&part["name"]);
@@ -634,6 +667,7 @@ fn use_part(
                                 Some(f) => ui.label(format!("{shown}  (= {f})")),
                                 None => ui.label(shown),
                             };
+                            pin(ui, &format!("{path}.{n}"), m, pins);
                             ui.label(text(&p["description"]));
                             ui.end_row();
                         }

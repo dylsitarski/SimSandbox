@@ -88,6 +88,8 @@ impl SimApp {
                 ui.separator();
                 self.view_menus(ui);
                 self.solving_menu(ui);
+                ui.separator();
+                self.find_field(ui);
             }
             ui.separator();
             match &self.path {

@@ -301,7 +301,17 @@ pub(super) fn param_row(
     if let Some(v) = used_by {
         hover.push_str(&format!("\nRead by formulas: {}", v.join(", ")));
     }
-    ui.label(&row.name).on_hover_text(hover).context_menu(|ui| {
+    // A row a search went to is marked, and scrolled to (ADR 0118).
+    let name = ui.label(&row.name);
+    if super::find::is_found(ui, &row.key, &name) {
+        ui.painter().rect_stroke(
+            name.rect.expand(2.0),
+            2.0,
+            egui::Stroke::new(2.0, ui.visuals().selection.stroke.color),
+            egui::StrokeKind::Outside,
+        );
+    }
+    name.on_hover_text(hover).context_menu(|ui| {
         let label = if control.pinned() {
             "Unpin from the Controls"
         } else {

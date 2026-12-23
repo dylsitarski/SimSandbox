@@ -929,6 +929,11 @@ fn explain_gives_a_blocks_definition_with_its_values() {
     assert_eq!(json(&out)["kind"], "bodies");
     let out = simsandbox(&["explain", &cartpole, "--definition", "nothing"]);
     assert_eq!(out.status.code(), Some(1));
+    // No block: the model's own (ADR 0118 point 4).
+    let out = simsandbox(&["explain", &cartpole, "--definition", ""]);
+    let own = json(&out);
+    assert_eq!(own["kind"], "own");
+    assert_eq!(own["outputs"][0]["name"], "x");
 }
 
 #[test]

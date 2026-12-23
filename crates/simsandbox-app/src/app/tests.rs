@@ -849,6 +849,141 @@ fn a_mistake_is_found_at_its_line_and_column() {
 }
 
 #[test]
+fn find_goes_to_a_blocks_row_or_the_models_own() {
+    // ADR 0118 point 5: a block, parameter or input by name; choosing one
+    // shows its definition at its row.
+    use super::find::{found_id, matches, Found, FoundRow};
+    let mut app = SimApp::new(None, None, None, None);
+    let e = EXAMPLES
+        .iter()
+        .find(|e| e.name.starts_with("Cart-pole"))
+        .unwrap();
+    app.open_text(e.name, e.text);
+    let m = app.session.as_ref().unwrap().model();
+    let found = matches(&m, "POLE_MASS");
+    assert_eq!(
+        found.first(),
+        Some(&Found::Row("cartpole.pole_mass".into()))
+    );
+    assert_eq!(
+        matches(&m, "contr").first(),
+        Some(&Found::Block("control".into()))
+    );
+    assert!(matches(&m, "  ").is_empty());
+    drop(m);
+    let ctx = egui::Context::default();
+    app.go_to(&ctx, &Found::Row("cartpole.pole_mass".into()));
+    assert_eq!(
+        app.diagram.canvas.selected,
+        Some(crate::canvas::Selection::Block("cartpole".into()))
+    );
+    assert_eq!(app.focus, Some(Focus::Pane(crate::dock::Pane::Definitions)));
+    // Its row is drawn there, scrolled to and marked.
+    for _ in 0..2 {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(500.0, 900.0),
+            )),
+            ..Default::default()
+        };
+        ctx.run_ui(input, |ui| app.definitions_tab(ui))
+            .textures_delta
+            .clear();
+    }
+    let row: FoundRow = ctx.data(|d| d.get_temp(found_id())).unwrap();
+    assert!(row.scrolled, "{row:?}");
+    // A parameter of the model's own: the model's definition.
+    let e = EXAMPLES
+        .iter()
+        .find(|e| e.name.contains("Platoon"))
+        .unwrap();
+    app.open_text(e.name, e.text);
+    app.select("car1");
+    app.go_to(&ctx, &Found::Row("kp".into()));
+    assert_eq!(app.diagram.canvas.selected, None);
+    let shown = painted(&mut app, |app, ui| app.definitions_tab(ui));
+    assert!(shown.contains("Its parameters"), "{shown}");
+}
+
+#[test]
+fn the_overviews_values_have_pins() {
+    // ADR 0118 point 5: a pin on every value row, wherever it is drawn.
+    let mut app = SimApp::new(None, None, None, None);
+    let e = EXAMPLES
+        .iter()
+        .find(|e| e.name.starts_with("Cart-pole"))
+        .unwrap();
+    app.open_text(e.name, e.text);
+    let shown = painted(&mut app, |app, ui| app.overview_tab(ui));
+    assert!(shown.matches('📌').count() >= 2, "{shown}");
+}
+
+#[test]
+fn definitions_shows_the_model_a_view_or_a_draft() {
+    // ADR 0118 point 4: nothing selected, the model itself; a view, its
+    // layers; a block waiting as a draft, what it waits for.
+    use simsandbox_session::diagram::Edit;
+    let mut app = SimApp::new(None, None, None, None);
+    let e = EXAMPLES
+        .iter()
+        .find(|e| e.name.contains("Platoon"))
+        .unwrap();
+    app.open_text(e.name, e.text);
+    app.diagram.canvas.selected = None;
+    let model = painted(&mut app, |app, ui| app.definitions_tab(ui));
+    for said in [
+        "the model",
+        "Its parameters",
+        "kp",
+        "ki",
+        "Models it uses more than once",
+        "follower × 3",
+    ] {
+        assert!(model.contains(said), "{said} not in:\n{model}");
+    }
+    // A scene, selected on the diagram.
+    let e = EXAMPLES
+        .iter()
+        .find(|e| e.name.contains("Grab the bob"))
+        .unwrap();
+    app.open_text(e.name, e.text);
+    app.select("view:0");
+    let view = painted(&mut app, |app, ui| app.definitions_tab(ui));
+    assert!(view.contains("a view") && view.contains("Layers"), "{view}");
+    assert!(!view.contains("Its parameters"), "{view}");
+    // Leaving it shows the model again.
+    app.diagram.canvas.selected = None;
+    app.inspected_view = None;
+    let model = painted(&mut app, |app, ui| app.definitions_tab(ui));
+    assert!(model.contains("Its parameters"), "{model}");
+    // A conversion added alone waits for its input: a draft.
+    canvas_edits(
+        &mut app,
+        vec![Edit::Add {
+            type_name: simsandbox_eq::convert::CONVERT.into(),
+            at: [0.0, 0.0],
+        }],
+    );
+    let name = app
+        .diagram
+        .draft_file()
+        .and_then(|f| {
+            f.blocks
+                .iter()
+                .find(|b| b.type_name == simsandbox_eq::convert::CONVERT)
+        })
+        .map(|b| b.name.clone())
+        .expect("a draft with the conversion");
+    app.select(&name);
+    let draft = painted(&mut app, |app, ui| app.definitions_tab(ui));
+    assert!(
+        draft.contains("not running yet") && draft.contains("waits for"),
+        "{draft}"
+    );
+}
+
+#[test]
 fn the_mechanism_editor_shows_the_selected_joint_or_body_or_itself() {
     // ADR 0118 step 4, ADR 0119: beside the sketch, only what is selected.
     use crate::canvas::Selection;
