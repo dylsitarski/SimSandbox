@@ -114,7 +114,7 @@ impl SimApp {
     /// Typed equations as an equation sheet, or as text while they are
     /// edited, in place (ADR 0118 point 2).
     fn equation_sheet(&mut self, ui: &mut egui::Ui, block: &str, d: &Value) {
-        if self.editor.as_ref().and_then(|e| e.block.as_deref()) == Some(block) {
+        if self.editor.as_ref().is_some_and(|e| e.block == block) {
             self.equation_text(ui);
             return;
         }
@@ -129,7 +129,7 @@ impl SimApp {
                     let m = live.model();
                     if let Some(b) = m.file.blocks.iter().find(|b| b.name == block) {
                         self.editor = Some(super::editors::Editor {
-                            block: Some(block.to_string()),
+                            block: block.to_string(),
                             text: b.equations.join("\n"),
                             error: None,
                         });

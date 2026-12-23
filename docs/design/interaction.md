@@ -2,7 +2,7 @@
 
 _Last updated: 2026-10-26_
 
-Because parameters, ports and state are declared metadata, most of the interface can be generated rather than hand-built. The desktop app implements run, pause, restart, rewind with branching, paced playback, live time-series, phase-portrait and 3D trajectory views, and the parameter panel and typed equations ([ADR 0017](../decisions/0017-typed-equations.md): a new model typed in a window from "New model…"; a block's equations edited as text in place in Definitions with **Edit text**, [ADR 0118](../decisions/0118-definitions-is-the-block-editor.md)), including discrete maps and formulas explored by sweeping a parameter ([ADR 0021](../decisions/0021-maps-formulas-and-sweeps.md)); everything else here is planned, in the order given in [STATUS.md](../STATUS.md).
+Because parameters, ports and state are declared metadata, most of the interface can be generated rather than hand-built. The desktop app implements run, pause, restart, rewind with branching, paced playback, live time-series, phase-portrait and 3D trajectory views, and the parameter panel and typed equations ([ADR 0017](../decisions/0017-typed-equations.md): "New model" opens an empty model to add blocks to; a block's equations edited as text in place in Definitions with **Edit text**, [ADR 0118](../decisions/0118-definitions-is-the-block-editor.md)), including discrete maps and formulas explored by sweeping a parameter ([ADR 0021](../decisions/0021-maps-formulas-and-sweeps.md)); everything else here is planned, in the order given in [STATUS.md](../STATUS.md).
 
 ## For fun
 

@@ -2,7 +2,7 @@
 //!
 //! ```text
 //! simsandbox-app [FILE] [--view overview|stage|time|phase|3d|diagram|definitions]   (shows only that view)
-//! simsandbox-app [FILE] --window signals|equations (opens that window)
+//! simsandbox-app [FILE] --window signals (opens that window)
 //! simsandbox-app [FILE] --select NODE   (selects a canvas node: `car`, `view:1`)
 //! simsandbox-app [FILE] --screenshot OUT.ppm [--after SECONDS]
 //! ```
@@ -70,10 +70,8 @@ fn parse(args: &[String]) -> Result<Args, String> {
             }
             "--window" => {
                 let v = it.next().ok_or("missing value for --window")?;
-                if !["signals", "equations"].contains(&v.as_str()) {
-                    return Err(format!(
-                        "unknown window '{v}' (expected signals or equations)"
-                    ));
+                if v != "signals" {
+                    return Err(format!("unknown window '{v}' (expected signals)"));
                 }
                 window = Some(v.clone());
             }
@@ -140,7 +138,7 @@ fn main() -> ExitCode {
         Ok(v) => v,
         Err(e) => {
             eprintln!(
-                "error: {e}\nusage: simsandbox-app [FILE] [--view overview|stage|time|phase|3d|diagram|definitions] [--window signals|equations] [--select NODE] [--screenshot OUT.ppm [--after SECONDS]]"
+                "error: {e}\nusage: simsandbox-app [FILE] [--view overview|stage|time|phase|3d|diagram|definitions] [--window signals] [--select NODE] [--screenshot OUT.ppm [--after SECONDS]]"
             );
             return ExitCode::FAILURE;
         }

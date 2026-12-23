@@ -52,15 +52,11 @@ impl SimApp {
                 }
             });
             if ui
-                .button("New model…")
-                .on_hover_text("Type equations and run them")
+                .button("New model")
+                .on_hover_text("An empty model: add blocks on the diagram")
                 .clicked()
             {
-                self.editor = Some(Editor {
-                    block: None,
-                    text: NEW_MODEL.into(),
-                    error: None,
-                });
+                self.new_model();
             }
             ui.separator();
             if ui

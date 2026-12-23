@@ -1,25 +1,22 @@
 //! The equation editor (ADR 0017) and the Data window (ADR 0030): what
 //! edits the model's equations and its filters, and what they apply. A
 //! block's equations are edited in place in Definitions (ADR 0118 step 3);
-//! the window is for a new model and for a block inside a used model.
+//! the window is for a block inside a used model.
 
 use super::*;
 
 impl SimApp {
-    /// The equation editor window (ADR 0017): a new model's equations, or
-    /// a block's inside a used model (`use::block`). A block of the model
-    /// itself is edited in Definitions (`equation_text`).
+    /// The equation editor window (ADR 0017): a block's equations inside a
+    /// used model (`use::block`). A block of the model itself is edited in
+    /// Definitions (`equation_text`).
     pub(super) fn equation_editor(&mut self, ctx: &egui::Context) {
         let Some(editor) = self.editor.as_mut() else {
             return;
         };
-        if editor.block.as_deref().is_some_and(|b| !b.contains("::")) {
+        if !editor.block.contains("::") {
             return;
         }
-        let title = match &editor.block {
-            Some(b) => format!("Equations of '{b}'"),
-            None => "New model".into(),
-        };
+        let title = format!("Equations of '{}'", editor.block);
         let mut open = true;
         let mut apply = false;
         let mut cancel = false;
@@ -188,22 +185,17 @@ impl SimApp {
         }
     }
 
-    /// Run the editor's equations: as a new model, or as the new equations
-    /// of a block of the open model, keeping the values of parameters that
-    /// still exist.
+    /// Run the editor's equations as the new equations of its block,
+    /// keeping the values of parameters that still exist.
     pub(super) fn apply_equations(&mut self) {
         let Some(editor) = self.editor.as_ref() else {
             return;
         };
         let lines: Vec<String> = editor.text.lines().map(str::to_string).collect();
         let block = editor.block.clone();
-        // A new model replaces the open one.
-        if block.is_none() && self.ask_first(Discard::NewModel) {
-            return;
-        }
         // Inside a used model: an edit there, which may ask where it goes
         // (ADR 0068).
-        if let Some((path, inner)) = block.as_deref().and_then(|b| b.split_once("::")) {
+        if let Some((path, inner)) = block.split_once("::") {
             let Some(live) = &self.session else {
                 return;
             };
@@ -237,25 +229,7 @@ impl SimApp {
             }
             return;
         }
-        let result = match &block {
-            None => {
-                let mut file = simsandbox_file::ModelFile::new();
-                file.blocks.push(simsandbox_file::BlockEntry {
-                    name: "model".into(),
-                    type_name: simsandbox_eq::registry::EQUATIONS.into(),
-                    method: simsandbox_eq::EquationSet::parse("model", &lines)
-                        .map_or(simsandbox_eq::Kind::Continuous, |s| s.kind())
-                        .default_method()
-                        .into(),
-                    update: None,
-                    equations: lines,
-                    params: Default::default(),
-                    ..Default::default()
-                });
-                Ok(("Untitled".to_string(), file.to_json()))
-            }
-            Some(name) => self.edited_model(name, lines),
-        };
+        let result = self.edited_model(&block, lines);
         let (title, text) = match result {
             Ok(v) => v,
             Err(e) => {
@@ -275,11 +249,6 @@ impl SimApp {
                 }
             }
             None => {
-                if block.is_none() {
-                    self.path = None;
-                    self.example_folder = None;
-                    self.mark_saved();
-                }
                 self.editor = None;
                 self.log.info("Equations applied");
             }
@@ -406,22 +375,12 @@ impl SignalsEditor {
 /// The equation editor: for a new model (`block` is `None`) or for a block
 /// of the open model.
 pub(super) struct Editor {
-    pub(super) block: Option<String>,
+    /// The block whose equations these are: `use/path::block` inside a
+    /// used model (the window), else a block of the model (Definitions).
+    pub(super) block: String,
     pub(super) text: String,
     pub(super) error: Option<String>,
 }
-
-/// What "New model…" starts with: a damped oscillator that moves at once.
-pub(super) const NEW_MODEL: &str = "\
-# A spring with friction. Change anything, then press Apply.
-# x and v are states: where they start, then how they change.
-state x = 1
-state v = 0
-dx/dt = v
-dv/dt = -k*x - c*v
-# a quantity computed from the states, plotted like them
-energy = 0.5*v^2 + 0.5*k*x^2
-";
 
 /// The id of the equation text in Definitions: one at a time.
 pub(super) const EQUATION_TEXT: &str = "equation text";

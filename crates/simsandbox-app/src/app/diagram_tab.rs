@@ -296,7 +296,7 @@ impl SimApp {
         };
         if b.type_name == simsandbox_eq::registry::EQUATIONS {
             self.editor = Some(Editor {
-                block: Some(name.to_string()),
+                block: name.to_string(),
                 text: b.equations.join("\n"),
                 error: None,
             });

@@ -13,7 +13,8 @@
 
 - The Inspector keeps its selected section for what Definitions cannot show yet (several blocks, blocks inside used models or studies, drafts), so nothing becomes unreachable before steps 5–6.
 - The interface buttons stay with what the block does, at the top (recorded as a deviation in ADR 0118).
-- The equation window stays for New model and for blocks inside a used model (a deviation in ADR 0118 step 3).
+- The equation window stays for blocks inside a used model (a deviation in ADR 0118 step 3).
+- The owner decided New model should not type equations: it opens an empty model, built on the diagram like any other. The equations block's default input became `input u = 0`, since a block added alone otherwise stayed a draft and Definitions could not show it.
 
 ## Left open
 

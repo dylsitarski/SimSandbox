@@ -367,18 +367,8 @@ impl SimApp {
             app.mark_saved();
         }
         // A --window flag opens a window at once (for headless checks).
-        match (window, &app.session) {
-            (Some("signals"), Some(live)) => {
-                app.signals_editor = Some(SignalsEditor::new(&live.model()));
-            }
-            (Some("equations"), _) => {
-                app.editor = Some(Editor {
-                    block: None,
-                    text: NEW_MODEL.into(),
-                    error: None,
-                });
-            }
-            _ => {}
+        if let (Some("signals"), Some(live)) = (window, &app.session) {
+            app.signals_editor = Some(SignalsEditor::new(&live.model()));
         }
         app
     }

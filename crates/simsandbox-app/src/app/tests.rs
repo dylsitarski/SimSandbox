@@ -54,27 +54,55 @@ fn saving_an_example_then_reopening_it_keeps_the_path() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-fn editor(block: Option<&str>, text: &str) -> Option<Editor> {
+fn editor(block: &str, text: &str) -> Option<Editor> {
     Some(Editor {
-        block: block.map(str::to_string),
+        block: block.to_string(),
         text: text.into(),
         error: None,
     })
 }
 
+/// A new, empty model with one equations block added, as the diagram adds
+/// it: named `equations1`.
+fn new_model_with_equations(app: &mut SimApp) {
+    app.new_model();
+    canvas_edits(
+        app,
+        vec![simsandbox_session::diagram::Edit::Add {
+            type_name: simsandbox_eq::registry::EQUATIONS.into(),
+            at: [0.0, 0.0],
+        }],
+    );
+}
+
 #[test]
-fn new_models_run_from_typed_equations() {
+fn a_new_model_is_empty_and_built_by_adding_blocks() {
     let mut app = SimApp::new(None, None, None, None);
-    app.editor = editor(None, NEW_MODEL);
-    app.apply_equations();
-    assert!(app.editor.is_none(), "applied editors close");
+    app.new_model();
     let live = app.session.as_ref().unwrap();
     assert_eq!(live.model().title, "Untitled");
-    assert_eq!(
-        live.history().names(),
-        ["model.x", "model.v", "model.energy"]
-    );
+    assert!(live.model().file.blocks.is_empty());
     assert!(app.path.is_none());
+    assert!(!app.has_unsaved());
+    assert_eq!(
+        app.focus,
+        Some(Focus::Pane(crate::dock::Pane::Diagram)),
+        "blocks are added on the diagram"
+    );
+    // An equations block, then its equations edited in place.
+    new_model_with_equations(&mut app);
+    app.editor = editor(
+        "equations1",
+        "state x = 1\nstate v = 0\ndx/dt = v\ndv/dt = -k*x",
+    );
+    app.apply_equations();
+    assert!(
+        app.editor.is_none(),
+        "{:?}",
+        app.editor.as_ref().map(|e| &e.error)
+    );
+    let live = app.session.as_ref().unwrap();
+    assert_eq!(live.history().names(), ["equations1.x", "equations1.v"]);
 }
 
 #[test]
@@ -108,7 +136,8 @@ fn fusion_can_be_switched_off_and_on_keeping_parameters() {
 #[test]
 fn new_maps_and_formulas_get_the_right_method() {
     let mut app = SimApp::new(None, None, None, None);
-    app.editor = editor(None, "x[n+1] = r*x*(1 - x)");
+    new_model_with_equations(&mut app);
+    app.editor = editor("equations1", "x[n+1] = r*x*(1 - x)");
     app.apply_equations();
     assert!(app.editor.is_none());
     let method = |app: &SimApp| {
@@ -119,12 +148,12 @@ fn new_maps_and_formulas_get_the_right_method() {
     };
     assert_eq!(method(&app), "iterate");
 
-    app.editor = editor(None, "y = a*x^2");
+    app.editor = editor("equations1", "y = a*x^2");
     app.apply_equations();
     assert_eq!(method(&app), "evaluate");
 
     // Editing a formula block into a continuous one switches the method.
-    app.editor = editor(Some("model"), "dy/dt = -a*y");
+    app.editor = editor("equations1", "dy/dt = -a*y");
     app.apply_equations();
     assert_eq!(method(&app), "rk4");
 }
@@ -135,7 +164,7 @@ fn mistakes_keep_the_editor_open_and_the_model_running() {
     // Without a file the app opens on its landing page.
     app.open_example(0);
     app.mark_saved();
-    app.editor = editor(None, "dx/dt = -k*");
+    app.editor = editor("lorenz", "dx/dt = -k*");
     app.apply_equations();
     let e = app.editor.as_ref().unwrap().error.as_deref().unwrap();
     assert!(e.contains("line 1, column 12"), "{e}");
@@ -156,7 +185,7 @@ fn editing_a_block_keeps_parameter_values_that_still_exist() {
 
     let edited = "dprey/dt = alpha*prey - beta*prey*predators\n\
                   dpredators/dt = delta*prey*predators - gamma*predators";
-    app.editor = editor(Some("ecosystem"), edited);
+    app.editor = editor("ecosystem", edited);
     app.apply_equations();
     assert!(
         app.editor.is_none(),
@@ -728,7 +757,7 @@ fn painted(app: &mut SimApp, draw: impl Fn(&mut SimApp, &mut egui::Ui)) -> Strin
 #[test]
 fn equations_are_edited_in_place_in_definitions() {
     // ADR 0118 step 3: a block's equations as text in its definition, a
-    // mistake shown at its line; the window only for a new model.
+    // mistake shown at its line; not in a window.
     use crate::canvas::Selection;
     let mut app = SimApp::new(None, None, None, None);
     let (name, text) = (EXAMPLES[2].name, EXAMPLES[2].text);
@@ -736,7 +765,7 @@ fn equations_are_edited_in_place_in_definitions() {
     app.diagram.canvas.selected = Some(Selection::Block("ecosystem".into()));
     let sheet = painted(&mut app, |app, ui| app.definitions_tab(ui));
     assert!(sheet.contains("Edit text"), "{sheet}");
-    app.editor = editor(Some("ecosystem"), "dprey/dt = alpha*prey -");
+    app.editor = editor("ecosystem", "dprey/dt = alpha*prey -");
     let shown = painted(&mut app, |app, ui| app.definitions_tab(ui));
     for said in [
         "Apply",
@@ -768,7 +797,7 @@ fn equations_are_edited_in_place_in_definitions() {
     );
     // Ctrl+Enter in the text applies it.
     app.editor = editor(
-        Some("ecosystem"),
+        "ecosystem",
         "dprey/dt = alpha*prey - beta*prey*predators\n\
                                             dpredators/dt = delta*prey*predators - gamma*predators",
     );
@@ -806,10 +835,6 @@ fn equations_are_edited_in_place_in_definitions() {
         "{:?}",
         app.editor.as_ref().map(|e| (&e.text, &e.error))
     );
-    // A new model is still typed in its window.
-    app.editor = editor(None, NEW_MODEL);
-    let windows = painted(&mut app, |app, ui| app.equation_editor(ui.ctx()));
-    assert!(windows.contains("New model"), "{windows}");
 }
 
 #[test]
@@ -2154,11 +2179,10 @@ fn replacing_a_changed_model_asks_first() {
     // The speed is saved with the model, so changing it counts.
     app.speed = 2.0;
     assert!(app.has_unsaved());
-    // A new model from the equation editor asks too.
-    app.editor = editor(None, NEW_MODEL);
-    app.apply_equations();
+    // A new model asks too, and keeps the open one until answered.
+    app.new_model();
     assert_eq!(app.modal, Some(Modal::Unsaved(Discard::NewModel)));
-    assert!(app.editor.is_some());
+    assert!(!app.session.as_ref().unwrap().model().file.blocks.is_empty());
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

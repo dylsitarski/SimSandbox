@@ -169,7 +169,7 @@ fn describe(r: &mut Registry) -> Result<()> {
         .method("trbdf2", &["substeps"])
         .method(crate::symbolic::ITERATE, &[])
         .method(crate::symbolic::EVALUATE, &[])
-        .definition(&["input u", "dx/dt = -k*x + u", "E = x^2/2"]),
+        .definition(&["input u = 0", "dx/dt = -k*x + u", "E = x^2/2"]),
     )?;
     r.describe(
         crate::convert::CONVERT,

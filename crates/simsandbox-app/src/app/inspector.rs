@@ -786,7 +786,7 @@ impl SimApp {
                 self.focus = Some(Focus::Pane(crate::dock::Pane::Definitions));
             }
             self.editor = Some(Editor {
-                block: Some(block),
+                block,
                 text,
                 error: None,
             });

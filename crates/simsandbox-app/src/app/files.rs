@@ -98,6 +98,22 @@ impl SimApp {
         true
     }
 
+    /// A new, empty, untitled model, opened on the diagram to add blocks
+    /// to; asking first about unsaved changes.
+    pub(super) fn new_model(&mut self) {
+        if self.ask_first(Discard::NewModel) {
+            return;
+        }
+        let empty = simsandbox_file::ModelFile::new().to_json();
+        self.open_text("Untitled", &empty);
+        if self.error.is_none() {
+            self.path = None;
+            self.example_folder = None;
+            self.mark_saved();
+            self.focus = Some(Focus::Pane(crate::dock::Pane::Diagram));
+        }
+    }
+
     /// Do what was asked about, the changes saved or let go.
     pub(super) fn proceed(&mut self, ctx: &egui::Context, action: Discard) {
         self.modal = Some(Modal::Discarding);
@@ -105,7 +121,7 @@ impl SimApp {
             Discard::OpenPath(p) => self.open_path(&p),
             Discard::OpenDialog => self.open_dialog(),
             Discard::Example(k) => self.open_example(k),
-            Discard::NewModel => self.apply_equations(),
+            Discard::NewModel => self.new_model(),
             Discard::Close => {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                 // Let the close through, for a few frames.
@@ -383,15 +399,11 @@ impl SimApp {
                         ui.horizontal(|ui| {
                             ui.add_space(((width - 300.0 - gap) / 2.0).max(0.0));
                             if ui
-                                .add(button("New model…"))
-                                .on_hover_text("Type equations and run them")
+                                .add(button("New model"))
+                                .on_hover_text("An empty model: add blocks on the diagram")
                                 .clicked()
                             {
-                                self.editor = Some(Editor {
-                                    block: None,
-                                    text: NEW_MODEL.into(),
-                                    error: None,
-                                });
+                                self.new_model();
                             }
                             if ui
                                 .add(button("Open…"))
