@@ -1,6 +1,6 @@
 # 0075 — Parameters are inputs with defaults
 
-- **Status:** Accepted
+- **Status:** Accepted; points 1, 2 and 5 (every parameter may be wired, value rows with ports) superseded by [0115](0115-parameters-are-set-inputs-are-wired.md) (how a driven value is read and feedthrough stand, for inputs with defaults)
 - **Date:** 2026-11-05
 - **Amends:** [ADR 0074](0074-model-interfaces.md) decision 1 ("a parameter is never wired") and [ADR 0040](0040-feedthrough-and-algebraic-loops.md) (feedthrough is declared for inputs only)
 

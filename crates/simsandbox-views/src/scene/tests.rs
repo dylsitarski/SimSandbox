@@ -154,14 +154,14 @@ fn check_reports_each_problem_at_its_path() {
         (layer(json!({"draw": "points", "bind": {"x": 0, "y": 0, "size": "cart.x"}})), "layers[1].bind.size: 'cart.x' is in m; it is in screen points"),
         (layer(json!({"draw": "points", "bind": {"x": 0, "y": 0}, "in": "cart"})), "layers[1].in: no frame 'cart'"),
         (layer(json!({"draw": "points", "bind": {"x": "rb.x", "y": "w.x"}})), "layers[1].bind.y: over the rows of 'w.wheels', but layers[1].bind.x is over the rows of 'rb.bodies'"),
-        (layer(json!({"draw": "points", "bind": {"x": 0, "y": 0}, "fill": 1})), "layers[1].fill: a layer takes draw, in, bind and grab"),
+        (layer(json!({"draw": "points", "bind": {"x": 0, "y": 0}, "fill": 1})), "layers[1].fill: a layer takes draw, in, bind, grab and grab_in"),
         (json!({"unit": "mm", "layers": [{"draw": "points", "bind": {"x": "cart.x", "y": 0}}]}), "layers[0].bind.x: 'cart.x' is in m; the scene's lengths are in mm"),
         (json!({"frames": {"a": {"in": "b"}, "b": {"in": "a"}}}), "frames.a.in: the frames a in b in a form a cycle"),
         (json!({"frames": {"a": {"in": "a"}}}), "frames.a.in: the frames a in a form a cycle"),
         (json!({"frames": {"a": {"in": "nowhere"}}}), "frames.a.in: no frame 'nowhere'"),
         (json!({"frames": {"a": {"x": "car.v"}}}), "frames.a.x: 'car.v' is in m/s"),
         (json!({"frames": {"a": {"z": 1}}}), "frames.a.z: a frame takes in, x, y and angle"),
-        (json!({"frames": {"body": {"x": "rb.x"}, "wheel": {"in": "body"}}}), "frames.wheel.in: 'body' is over a table's rows, so it cannot hold another frame yet"),
+        (json!({"frames": {"body": {"x": "rb.x"}, "wheel": {"in": "body", "x": "w.x"}}}), "frames.wheel: over the rows of 'w.wheels' (by wheel), but its frame 'body' is over the rows of 'rb.bodies'"),
         (json!({"frames": {"body": {"x": "rb.x"}}, "view_from": "body"}), "view_from: 'body' is over a table's rows"),
         (json!({"view_from": "cart"}), "view_from: no frame 'cart'"),
         (json!({"frames": {"wheel": {"x": "w.x"}}, "layers": [{"draw": "points", "in": "wheel", "bind": {"x": "rb.x", "y": 0}}]}), "layers[0].bind.x: over the rows of 'rb.bodies', but layers[0].in is over the rows of 'w.wheels'"),
@@ -289,6 +289,42 @@ fn rows_pair_by_id_and_a_frame_over_rows_places_each_row() {
     let placed = s.place(&Recorded::single(&h));
     let ids: Vec<_> = placed.iter().map(|p| (p.layer, p.id)).collect();
     assert_eq!(ids, [(0, Some(7)), (1, Some(7))]);
+}
+
+#[test]
+fn a_frame_in_a_frame_over_rows_is_placed_once_a_row() {
+    // ADR 0093 after the gate, for ADR 0113 step 3: `tip` in `body` is
+    // over `body`'s rows; a layer in it is drawn once a row, each at its
+    // row's body. Body 7 is at (1, 10) unturned, body 3 at (2, 20) turned
+    // a quarter: the tip's (1, 0) is (2, 10) and (2, 21).
+    let mut h = history();
+    let o = offer();
+    push(&mut h, 0.0, 0.25, 7.0);
+    let s = Scene::check(
+        &settings(json!({
+            "frames": {
+                "body": {"x": "rb.x", "y": "rb.y", "angle": "rb.angle"},
+                "tip": {"in": "body", "x": 1}
+            },
+            "layers": [{"draw": "points", "in": "tip", "bind": {"x": 0, "y": 0}}]
+        })),
+        &available(&o, &h),
+    )
+    .unwrap();
+    assert_eq!(s.frames[1].table.as_deref(), Some("rb.bodies"));
+    let placed = s.place(&Recorded::single(&h));
+    let at: Vec<(Option<u64>, [f64; 2])> = placed
+        .iter()
+        .map(|p| match p.shape {
+            Instance::Point { at, .. } => (p.id, at),
+            _ => unreachable!(),
+        })
+        .collect();
+    assert_eq!(at.len(), 2, "{at:?}");
+    assert_eq!(at[0].0, Some(7));
+    assert!(close(at[0].1, [2.0, 10.0]), "{at:?}");
+    assert_eq!(at[1].0, Some(3));
+    assert!(close(at[1].1, [2.0, 21.0]), "{at:?}");
 }
 
 #[test]
@@ -477,8 +513,8 @@ fn the_scene_type_is_registered_without_slots_and_described() {
         .iter()
         .map(|p| p["name"].as_str().unwrap())
         .collect();
-    assert_eq!(names, ["points", "segments", "boxes", "discs"]);
-    let radius = &d["primitives"][3]["attributes"][2];
+    assert_eq!(names, ["points", "segments", "boxes", "rods", "discs"]);
+    let radius = &d["primitives"][4]["attributes"][2];
     assert_eq!(radius["name"], "radius");
     assert_eq!(radius["kind"], "length");
     assert_eq!(radius["required"], true);
@@ -738,6 +774,80 @@ fn grabbing_sends_the_scene_frame_under_view_from_and_in_a_turned_frame() {
 }
 
 #[test]
+fn a_layer_grabbing_in_a_frame_sends_the_pointer_in_that_frame() {
+    // ADR 0113: a template drawn in a frame grabs in it (`grab_in`), so its
+    // model's pointer means what it does in its own scene. `pole` stands at
+    // (0.5, 0) turned a quarter: the scene's (0.5, 1) is its (1, 0).
+    let mut d = Driven::new(json!({"extent": extent(),
+    "frames": {
+        "cart": {"x": "cart.x"},
+        "pole": {"in": "cart", "angle": "pole.theta"}
+    },
+    "layers": [
+        {"draw": "discs", "in": "pole", "bind": {"x": 1, "y": 0, "radius": 0.2},
+         "grab": "hand", "grab_in": "pole"},
+        {"draw": "boxes", "bind": {"x": -1, "y": -1, "width": 0.4, "height": 0.4},
+         "grab": "hand", "grab_in": "cart"}
+    ]}));
+    let sent = d.press(d.screen([0.5, 1.0]));
+    assert!(near(&sent[0], "hand", [1.0, 0.0, 1.0, 0.0]), "{sent:?}");
+    let sent = d.frame(vec![egui::Event::PointerMoved(d.screen([0.5, 1.2]))]);
+    assert!(near(&sent[0], "hand", [1.2, 0.0, 1.0, 0.0]), "{sent:?}");
+    let sent = d.release(d.screen([0.5, 1.2]));
+    assert!(near(&sent[0], "hand", [1.2, 0.0, 0.0, -1.0]), "{sent:?}");
+    // In the cart's frame, moved by 0.5 only.
+    let sent = d.press(d.screen([-1.1, -0.9]));
+    assert!(near(&sent[0], "hand", [-1.6, -0.9, 1.0, 0.0]), "{sent:?}");
+}
+
+#[test]
+fn grab_in_names_a_frame_of_one_pose_on_a_grabbing_layer() {
+    let (h, o) = (history(), offer());
+    let a = available(&o, &h);
+    for (layer, says) in [
+        (
+            json!({"draw": "discs", "bind": {"x": 0, "y": 0, "radius": 1}, "grab": "hand", "grab_in": "nope"}),
+            "layers[0].grab_in: no frame 'nope'",
+        ),
+        (
+            json!({"draw": "discs", "bind": {"x": 0, "y": 0, "radius": 1}, "grab_in": "cart"}),
+            "layers[0].grab_in: the layer does not grab",
+        ),
+    ] {
+        let s = settings(json!({"frames": {"cart": {"x": "cart.x"}}, "layers": [layer]}));
+        let e = Scene::check(&s, &a).unwrap_err();
+        assert!(e.contains(says), "{e}");
+    }
+}
+
+#[test]
+fn a_press_selects_what_its_layer_shows() {
+    // ADR 0108, one selection: the topmost instance pressed, grabbing or
+    // not, reports the first signal its layer reads (its frame's if its
+    // own are constants); constants alone select nothing.
+    let mut d = Driven::new(json!({"extent": extent(),
+    "frames": {"cart": {"x": "cart.x"}},
+    "layers": [
+        {"draw": "boxes", "bind": {"x": -1.5, "y": -1.5, "width": 0.4, "height": 0.4}},
+        {"draw": "boxes", "in": "cart", "bind": {"x": 0, "y": 1, "width": 0.4, "height": 0.4}},
+        {"draw": "discs", "bind": {"x": 1, "y": 0, "radius": 0.3, "colour": "pole.theta"}, "grab": "hand"}
+    ]}));
+    // `cart.x` is 0.5: the box in the cart's frame is at (0.5, 1).
+    d.press(d.screen([0.5, 1.0]));
+    assert_eq!(d.view.picked().as_deref(), Some("cart.x"));
+    assert_eq!(d.view.picked(), None, "taken once");
+    d.release(d.screen([0.5, 1.0]));
+    // Grabbed and selected at once.
+    let sent = d.press(d.screen([1.0, 0.0]));
+    assert!(near(&sent[0], "hand", [1.0, 0.0, 1.0, 0.0]), "{sent:?}");
+    assert_eq!(d.view.picked().as_deref(), Some("pole.theta"));
+    d.release(d.screen([1.0, 0.0]));
+    // Constants only: nothing.
+    d.press(d.screen([-1.5, -1.5]));
+    assert_eq!(d.view.picked(), None);
+}
+
+#[test]
 fn new_settings_let_go_of_what_is_held() {
     let mut d = Driven::new(json!({"extent": extent(), "layers": [
         {"draw": "discs", "bind": {"x": 0, "y": 0, "radius": 0.5}, "grab": "hand"}
@@ -832,4 +942,33 @@ fn a_parameter_binds_where_no_signal_has_its_name() {
             _ => panic!(),
         }
     }
+}
+
+#[test]
+fn a_rod_is_a_box_along_its_two_ends_true_to_size() {
+    let h = history();
+    let o = offer();
+    let s = Scene::check(
+        &settings(json!({"layers": [
+            {"draw": "rods", "bind": {"x1": 0, "y1": 0, "x2": 0, "y2": 1, "width": 0.1}, "grab": "hand"}
+        ]})),
+        &available(&o, &h),
+    )
+    .unwrap();
+    let placed = s.place(&Recorded::single(&h));
+    let Instance::Box {
+        centre,
+        angle,
+        width,
+        height,
+        ..
+    } = placed[0].shape
+    else {
+        panic!("a rod is placed as a box: {:?}", placed[0].shape);
+    };
+    assert_eq!((centre, width, height), ([0.0, 0.5], 1.0, 0.1));
+    assert!((angle - FRAC_PI_2).abs() < 1e-15);
+    // Grabbed inside its width, not beside it.
+    assert!(eval::picked(&s, &placed, [0.04, 0.5], 100.0).is_some());
+    assert!(eval::picked(&s, &placed, [0.08, 0.5], 100.0).is_none());
 }

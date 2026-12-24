@@ -4,11 +4,12 @@
 //! This module holds `SimApp`, its construction, the frame (`eframe::App`)
 //! and the dock of tabs; the parts live beside it, by pane or concern:
 //! `files` (open, save, the unsaved-changes question), `toolbar` (toolbar,
-//! status bar, menus), `run_menu` (Runs menu, Save run), `inspector` (the
-//! Inspector and Controls panes), `param_rows` (their rows and fields),
+//! status bar, menus), `run_menu` (Runs menu, Save run), `values` (the
+//! Controls, and the values Definitions shows), `param_rows` (their rows and fields),
 //! `forms` (forms of particular blocks), `views` (view tiles),
-//! `diagram_tab` (the canvas and its outcomes), `editors` (equation editor
-//! and Data window) and `data` (the Data window's contents).
+//! `diagram_tab` (the canvas and its outcomes), `editors` (the equation editor
+//! window, for a block inside a used model, and equations as text) and `data`
+//! (a cut filter's form).
 
 use crate::diagram::{DiagramTab, Outcome};
 use crate::dock::{Dock, Pane};
@@ -27,12 +28,16 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 mod data;
+mod definition;
+mod definitions;
 mod diagram_tab;
 mod editors;
 mod files;
+mod find;
 mod forms;
-mod inspector;
+mod interface;
 mod mechanism;
+mod overview;
 mod param_rows;
 mod run_menu;
 mod scene;
@@ -41,14 +46,16 @@ mod scene_tests;
 #[cfg(test)]
 mod tests;
 mod toolbar;
+mod values;
 mod views;
+mod wiring;
+pub(crate) use wiring::DraggedBlock;
 
 // What the parts share; methods of `SimApp` need no import.
-use data::*;
 use editors::*;
 use forms::*;
-use inspector::*;
 use param_rows::*;
+use values::*;
 
 /// A screenshot request for documentation and visual checks
 /// (`--screenshot FILE --after SECONDS`).
@@ -58,9 +65,11 @@ pub struct ScreenshotRequest {
 }
 
 /// A tab to bring to the front once the dock is drawn again.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 enum Focus {
     Tile(u64),
+    /// A pane of the dock ("Show definition", ADR 0108).
+    Pane(Pane),
 }
 
 /// Something that replaces the open model, asked about first if it has
@@ -78,9 +87,8 @@ pub enum Discard {
 /// The dialog over the window: an egui modal, which blocks the window
 /// under it until answered, so one at a time. A question about unsaved
 /// changes takes the place of a Save run form left open. The equation
-/// editor and the Data window are not here: they are ordinary windows,
-/// open beside each other and under a dialog (a new model's question
-/// keeps the editor it applies).
+/// editor is not here: it is an ordinary window, open under a dialog
+/// (a new model's question keeps the editor it applies).
 #[derive(Clone, Debug, PartialEq)]
 pub enum Modal {
     /// "Save run…": the run's name and note.
@@ -147,33 +155,67 @@ pub struct SimApp {
     example_folder: Option<(PathBuf, usize)>,
     /// Text being typed into parameter fields, keyed by `"block.param"`.
     param_edits: HashMap<String, String>,
-    /// The mechanism row opened in the Inspector's table: its block and
-    /// row (ADR 0105).
-    mech_open: Option<(String, usize)>,
+    /// What is selected in a mechanism's editor: its block, and the body
+    /// or joint (ADR 0105, ADR 0119).
+    mech_open: Option<(String, simsandbox_session::sketch_paint::Part)>,
+    /// A handle of a mechanism's sketch being dragged: its block, the
+    /// handle and where to (ADR 0116 point 4).
+    sketch_drag: Option<(String, definitions::SketchDrag)>,
+    /// The sketcher's tool, a track waiting for its body, a drawing under
+    /// way and a removal waiting to be confirmed, for the block named in
+    /// it (ADR 0116 point 5).
+    sketcher: definitions::Sketcher,
+    /// The model's card (ADR 0107), the file it was built from and the
+    /// level it shows.
+    overview: Option<(simsandbox_file::ModelFile, String, serde_json::Value)>,
+    /// The level the Overview shows (ADR 0110): a path of uses, empty for
+    /// the model itself.
+    overview_part: String,
+    /// "Add views from…" was chosen: the file dialog opens after the menu.
+    add_views_asked: bool,
+    /// The model's own card, for Definitions' "what it does"
+    /// (ADR 0108), and the file it was built from.
+    top_card: Option<(simsandbox_file::ModelFile, serde_json::Value)>,
     /// Values of sliders being dragged that apply on release (ADR 0037).
     pending: HashMap<String, f64>,
     /// The equation editor window, when open.
     editor: Option<Editor>,
-    /// The derived-signals window, when open.
-    signals_editor: Option<SignalsEditor>,
+    /// The definition the Definitions pane shows, with the file and block
+    /// it was read for (ADR 0108).
+    definition: Option<(simsandbox_file::ModelFile, String, serde_json::Value)>,
+    /// The picture the Definitions pane draws beside a mechanism's table:
+    /// its template and its view.
+    /// The picture the Definitions pane draws beside a mechanism's table:
+    /// its template, the view as drawn (what it reads is recorded) and its
+    /// state.
+    definition_picture: Option<(
+        String,
+        simsandbox_file::ViewEntry,
+        simsandbox_views::ViewState,
+    )>,
+    /// A block dropped on another: the connections offered (ADR 0108).
+    wire_offer: Option<(String, String)>,
     rewind_t: f64,
     views: Views,
-    /// The inspector, diagram and views as dockable tabs (ADR 0053).
+    /// The panes as dockable tabs (ADR 0053).
     dock: Dock,
     /// A tab to bring to the front.
     focus: Option<Focus>,
-    /// The inspector's search text.
-    inspect_query: String,
-    /// What the inspector shows as selected: for each block, the subsystem
+    /// The top bar's Find text (ADR 0118 point 5).
+    find_query: String,
+    /// The settings of the filter, probe or recorder shown in Definitions,
+    /// as typed (ADR 0118 point 6).
+    data_form: Option<definitions::DataForm>,
+    /// What Definitions shows as selected: for each block, the subsystem
     /// it is inside (`None` on the model level) and its name; picked on the
     /// diagram or by clicking a curve.
     picked: Vec<(Option<String>, String)>,
     /// The diagram's selection when last looked at, to tell a new pick.
     last_canvas: Option<crate::canvas::Selection>,
-    /// The view tile the inspector edits, picked as a node on the canvas
+    /// The view tile Definitions edits, picked as a node on the canvas
     /// or by its title: a scene's layers (ADR 0093).
     inspected_view: Option<u64>,
-    /// Scenes changed in the inspector that do not check yet, by tile.
+    /// Scenes changed in Definitions that do not check yet, by tile.
     scene_drafts: HashMap<u64, scene::SceneDraft>,
     /// List values formulas set too.
     show_computed: bool,
@@ -227,7 +269,6 @@ impl SimApp {
     pub fn new(
         path: Option<String>,
         view: Option<&str>,
-        window: Option<&str>,
         screenshot: Option<ScreenshotRequest>,
     ) -> Self {
         let mut app = Self {
@@ -249,14 +290,23 @@ impl SimApp {
             example_folder: None,
             param_edits: HashMap::new(),
             mech_open: None,
+            sketch_drag: None,
+            sketcher: Default::default(),
+            overview: None,
+            overview_part: String::new(),
+            top_card: None,
+            add_views_asked: false,
             pending: HashMap::new(),
             editor: None,
-            signals_editor: None,
+            wire_offer: None,
+            definition: None,
+            definition_picture: None,
             rewind_t: 0.0,
             views: Views::new(simsandbox_session::examples::view_registry()),
             dock: Dock::standard(&[]),
             focus: None,
-            inspect_query: String::new(),
+            find_query: String::new(),
+            data_form: None,
             picked: Vec::new(),
             last_canvas: None,
             inspected_view: None,
@@ -281,6 +331,17 @@ impl SimApp {
         // A --view flag overrides the view saved in the file.
         if view == Some("diagram") {
             app.dock.focus(|p| *p == Pane::Diagram);
+        } else if view == Some("definitions") {
+            // The selected block's definition (with --select): a
+            // mechanism's sketcher (ADR 0116).
+            app.dock.focus(|p| *p == Pane::Definitions);
+        } else if view == Some("overview") {
+            app.dock.focus(|p| *p == Pane::Overview);
+        } else if view == Some("stage") {
+            // The Stage with the model's own views (ADR 0108).
+            let tiles = app.tile_ids();
+            app.dock.sync(&tiles);
+            app.dock.focus(|p| matches!(p, Pane::Views { .. }));
         } else if let (Some(v), Some(live)) = (view, &app.session) {
             let (name, preset) = match v {
                 "phase" => ("plot.xy", 1),
@@ -289,6 +350,11 @@ impl SimApp {
             };
             let (m, h) = (live.model(), live.history());
             app.views.show_only(name, preset, &m.available(&h));
+            // The view chosen, in front of the overview.
+            let tiles = app.tile_ids();
+            app.dock.sync(&tiles);
+            app.dock
+                .focus(|p| matches!(p, Pane::Views { .. } | Pane::View(_)));
         }
         // A view chosen on the command line is where the session starts,
         // not a change to save (the layout and views are saved with the
@@ -299,20 +365,6 @@ impl SimApp {
             let tiles = app.tile_ids();
             app.dock.sync(&tiles);
             app.mark_saved();
-        }
-        // A --window flag opens a window at once (for headless checks).
-        match (window, &app.session) {
-            (Some("signals"), Some(live)) => {
-                app.signals_editor = Some(SignalsEditor::new(&live.model()));
-            }
-            (Some("equations"), _) => {
-                app.editor = Some(Editor {
-                    block: None,
-                    text: NEW_MODEL.into(),
-                    error: None,
-                });
-            }
-            _ => {}
         }
         app
     }
@@ -345,7 +397,10 @@ impl SimApp {
             live.send(Some("probe-dir"), move |s, _| s.set_probe_dir(dir));
         }
         // Views bound, rebound or closed: the history follows (ADR 0063).
-        let reads = simsandbox_session::session::view_reads(&self.views.entries());
+        // And the picture beside a definition (ADR 0108).
+        let mut shown = self.views.shown_entries();
+        shown.extend(self.definition_picture.as_ref().map(|(_, e, _)| e.clone()));
+        let reads = simsandbox_session::session::view_reads(&shown);
         if reads != self.view_reads {
             self.view_reads = reads.clone();
             live.send(Some("view-reads"), move |s, _| s.set_view_reads(reads));
@@ -364,9 +419,10 @@ impl SimApp {
             .popped
             .iter()
             .filter_map(|p| match p {
+                Pane::Overview => Some(Popped::Overview),
                 Pane::Controls => Some(Popped::Controls),
-                Pane::Inspector => Some(Popped::Inspector),
                 Pane::Diagram => Some(Popped::Diagram),
+                Pane::Definitions => Some(Popped::Definitions),
                 p => p.tiles().first().and_then(|&t| index(t)).map(Popped::View),
             })
             .collect()
@@ -394,8 +450,10 @@ impl SimApp {
         }
         let tiles = self.tile_ids();
         self.dock.sync(&tiles);
-        if let Some(Focus::Tile(t)) = self.focus.take() {
-            self.dock.focus(|p| p.tiles().contains(&t));
+        match self.focus.take() {
+            Some(Focus::Tile(t)) => self.dock.focus(|p| p.tiles().contains(&t)),
+            Some(Focus::Pane(pane)) => self.dock.focus(|p| *p == pane),
+            None => {}
         }
         let saved_before = self.layout();
         let arranged = |app: &Self, dock: &Dock| {
@@ -468,6 +526,10 @@ impl SimApp {
                 }
                 DockAction::Inspect(signal) => self.inspect_signal(&signal),
                 DockAction::Pointer(block, p) => self.send_pointer(&block, &p),
+                DockAction::Bind(tile, signal) => self.bind_dropped(tile, &signal),
+                DockAction::ShowDefinition(block) => {
+                    self.show_definition(&block);
+                }
             }
         }
     }
@@ -507,8 +569,9 @@ impl SimApp {
     /// A tab's title.
     fn pane_title(&self, pane: &Pane) -> String {
         match pane {
+            Pane::Overview => "Overview".into(),
             Pane::Controls => "Controls".into(),
-            Pane::Inspector => "Inspector".into(),
+            Pane::Definitions => "Definitions".into(),
             Pane::Diagram => match self.diagram.draft_problem() {
                 Some(_) => "Diagram ⚠".into(),
                 None => "Diagram".into(),
@@ -520,8 +583,9 @@ impl SimApp {
                 .find(|x| x.id == *t)
                 .and_then(|x| self.views.registry.get(&x.state.type_name))
                 .map_or("View".into(), |vt| vt.label.to_string()),
-            Pane::Views { tiles, .. } if tiles.len() == 1 => "Views".into(),
-            Pane::Views { tiles, .. } => format!("Views ({})", tiles.len()),
+            // Where the model runs and views are made (ADR 0108).
+            Pane::Views { tiles, .. } if tiles.len() == 1 => "Stage".into(),
+            Pane::Views { tiles, .. } => format!("Stage ({})", tiles.len()),
         }
     }
 
@@ -533,14 +597,9 @@ impl SimApp {
                     self.controls_panel(ui);
                 });
             }
-            Pane::Inspector => {
-                egui::ScrollArea::both()
-                    .id_salt("inspector")
-                    .show(ui, |ui| {
-                        self.param_panel(ui);
-                    });
-            }
             Pane::Diagram => self.diagram_tab(ui),
+            Pane::Definitions => self.definitions_tab(ui),
+            Pane::Overview => self.overview_tab(ui),
             Pane::View(t) => self.view_tiles(ui, &[*t], false, actions),
             Pane::Views { tiles, .. } => self.view_tiles(ui, tiles, true, actions),
         }
@@ -592,7 +651,7 @@ impl eframe::App for SimApp {
         self.handle_dropped_files(&ctx);
         self.poll(&ctx);
         self.equation_editor(&ctx);
-        self.signals_window(&ctx);
+        self.wiring_window(&ctx);
         self.guard_close(&ctx);
         self.unsaved_dialog(&ctx);
         self.run_dialog(&ctx);
@@ -634,14 +693,24 @@ enum DockAction {
     /// A view's pointer for an `input.pointer` block: `[x, y, down]`, or
     /// from a scene's grab `[x, y, down, picked]` (ADR 0093).
     Pointer(String, Vec<f64>),
+    /// Show where this block is defined (ADR 0108, the Stage).
+    ShowDefinition(String),
+    /// A signal dragged onto a view (ADR 0108 point 4).
+    Bind(u64, String),
 }
+
+/// A signal being dragged from where it is shown onto a view on the
+/// Stage (ADR 0108 point 4).
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct DraggedSignal(pub(super) String);
 
 /// A tab in its own window, by what it shows (tiles are renumbered when
 /// the model is rebuilt).
 enum Popped {
+    Overview,
     Controls,
-    Inspector,
     Diagram,
+    Definitions,
     /// The tab showing this view (by place among the views).
     View(usize),
 }
@@ -654,9 +723,10 @@ fn popped_viewport(p: &Pane) -> egui::ViewportId {
 /// A tab's stable key, for ids.
 fn pane_key(p: &Pane) -> String {
     match p {
+        Pane::Overview => "overview".into(),
         Pane::Controls => "controls".into(),
-        Pane::Inspector => "inspector".into(),
         Pane::Diagram => "diagram".into(),
+        Pane::Definitions => "definitions".into(),
         Pane::View(t) => format!("view:{t}"),
         Pane::Views { id, .. } => format!("views:{id}"),
     }

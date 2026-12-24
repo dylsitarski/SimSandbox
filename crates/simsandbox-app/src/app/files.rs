@@ -98,6 +98,22 @@ impl SimApp {
         true
     }
 
+    /// A new, empty, untitled model, opened on the diagram to add blocks
+    /// to; asking first about unsaved changes.
+    pub(super) fn new_model(&mut self) {
+        if self.ask_first(Discard::NewModel) {
+            return;
+        }
+        let empty = simsandbox_file::ModelFile::new().to_json();
+        self.open_text("Untitled", &empty);
+        if self.error.is_none() {
+            self.path = None;
+            self.example_folder = None;
+            self.mark_saved();
+            self.focus = Some(Focus::Pane(crate::dock::Pane::Diagram));
+        }
+    }
+
     /// Do what was asked about, the changes saved or let go.
     pub(super) fn proceed(&mut self, ctx: &egui::Context, action: Discard) {
         self.modal = Some(Modal::Discarding);
@@ -105,7 +121,7 @@ impl SimApp {
             Discard::OpenPath(p) => self.open_path(&p),
             Discard::OpenDialog => self.open_dialog(),
             Discard::Example(k) => self.open_example(k),
-            Discard::NewModel => self.apply_equations(),
+            Discard::NewModel => self.new_model(),
             Discard::Close => {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                 // Let the close through, for a few frames.
@@ -272,7 +288,7 @@ impl SimApp {
             .and_then(Path::parent)
             .or(self.example_folder.as_ref().map(|e| e.0.as_path()));
         self.diagram.folder = folder.map(Path::to_path_buf);
-        // Blocks the window builds (the diagram's nodes, the Inspector,
+        // Blocks the window builds (the diagram's nodes, Definitions,
         // equation edits) read their files from the model's folder, as the
         // session's do (ADR 0063, ADR 0069 step 3).
         simsandbox_core::registry::set_folder(folder.map(Path::to_path_buf));
@@ -294,11 +310,13 @@ impl SimApp {
                 };
                 let w = {
                     let h = s.signals();
+                    self.views.templates = s.templates();
                     self.views.open(&s.available(&h), &s.file.controls.views)
                 };
                 s.warnings.extend(w);
                 // The history records what the views read (ADR 0063).
-                self.view_reads = simsandbox_session::session::view_reads(&self.views.entries());
+                self.view_reads =
+                    simsandbox_session::session::view_reads(&self.views.shown_entries());
                 s.set_view_reads(self.view_reads.clone());
                 let tiles = self.tile_ids();
                 let opened = self.views.opened.clone();
@@ -309,13 +327,19 @@ impl SimApp {
                     Some(l) => Dock::from_layout(l, &tile, &tiles),
                     None => Dock::standard(&tiles),
                 };
+                // The model's card opens first, for every model (ADR 0108).
+                self.dock.focus(|p| *p == Pane::Overview);
+                self.overview = None;
+                self.overview_part.clear();
+                self.top_card = None;
                 self.dock_settled = None;
                 self.probe_dir = None;
                 for p in popped {
                     let pane = match p {
+                        Popped::Overview => Some(Pane::Overview),
                         Popped::Controls => Some(Pane::Controls),
-                        Popped::Inspector => Some(Pane::Inspector),
                         Popped::Diagram => Some(Pane::Diagram),
+                        Popped::Definitions => Some(Pane::Definitions),
                         Popped::View(k) => tile(k).map(Pane::View),
                     };
                     if let Some(pane) = pane {
@@ -374,15 +398,11 @@ impl SimApp {
                         ui.horizontal(|ui| {
                             ui.add_space(((width - 300.0 - gap) / 2.0).max(0.0));
                             if ui
-                                .add(button("New model…"))
-                                .on_hover_text("Type equations and run them")
+                                .add(button("New model"))
+                                .on_hover_text("An empty model: add blocks on the diagram")
                                 .clicked()
                             {
-                                self.editor = Some(Editor {
-                                    block: None,
-                                    text: NEW_MODEL.into(),
-                                    error: None,
-                                });
+                                self.new_model();
                             }
                             if ui
                                 .add(button("Open…"))

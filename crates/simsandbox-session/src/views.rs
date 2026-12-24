@@ -5,6 +5,7 @@
 
 use simsandbox_file::{Binding, CameraControl, SceneSettings, ViewEntry};
 use simsandbox_views::{Available, Bindings, ViewRegistry, ViewState, ViewType};
+use std::collections::BTreeMap;
 
 /// One view on screen. The id stays fixed while other tiles come and go, so
 /// each tile keeps its own plot zoom and widget state.
@@ -13,6 +14,9 @@ pub struct Tile {
     pub state: ViewState,
     /// Where its node sits on the canvas's data layer (ADR 0050).
     pub canvas: Option<[f64; 2]>,
+    /// The view as written when it draws templates (ADR 0113): saved back
+    /// as it is; its state is the view expanded.
+    pub written: Option<ViewEntry>,
 }
 
 pub struct Views {
@@ -24,6 +28,8 @@ pub struct Views {
     /// (`None` if it could not be shown), so a saved arrangement can find
     /// its views (ADR 0053).
     pub opened: Vec<Option<u64>>,
+    /// The model's templates (ADR 0113), which views may draw.
+    pub templates: BTreeMap<String, serde_json::Value>,
     next_id: u64,
 }
 
@@ -34,6 +40,7 @@ impl Views {
             tiles: Vec::new(),
             selected: None,
             opened: Vec::new(),
+            templates: BTreeMap::new(),
             next_id: 0,
         }
     }
@@ -58,6 +65,7 @@ impl Views {
                     }
                     let id = self.push(state);
                     self.tile_mut(id).canvas = entry.canvas;
+                    self.tile_mut(id).written = written(entry);
                     self.opened.push(Some(id));
                 }
                 Err(e) => {
@@ -66,7 +74,17 @@ impl Views {
                 }
             }
         }
-        if self.tiles.is_empty() {
+        let fallback = self.tiles.is_empty();
+        // A model that writes no views draws what its blocks offer
+        // (ADR 0114 point 4), layered, one scene per unit.
+        if saved.is_empty() {
+            for e in self.default_pictures() {
+                if let Err(err) = self.add_entry(&e, available) {
+                    warnings.push(format!("its blocks' pictures: {err}; not drawn"));
+                }
+            }
+        }
+        if fallback {
             // A study's results against what it varies (ADR 0070): over two
             // parameters (2D results, ADR 0071) best seen as a heat map.
             let studied = available
@@ -101,6 +119,14 @@ impl Views {
         e: &ViewEntry,
         available: &Available<'_>,
     ) -> Result<(ViewState, Option<String>), String> {
+        // The view it draws, its templates put in place (ADR 0113).
+        let expanded;
+        let e = if simsandbox_file::templates::uses_templates(e) {
+            expanded = simsandbox_file::templates::expand(e, &self.templates)?;
+            &expanded
+        } else {
+            e
+        };
         let t = self
             .registry
             .get(&e.type_name)
@@ -138,6 +164,7 @@ impl Views {
             id,
             state,
             canvas: None,
+            written: None,
         });
         id
     }
@@ -198,6 +225,7 @@ impl Views {
                 Ok(state) => {
                     let id = self.push(state);
                     self.tile_mut(id).canvas = e.canvas;
+                    self.tile_mut(id).written = written(e);
                 }
                 Err(err) => warnings.push(format!("view {}: {err}; not shown", i + 1)),
             }
@@ -253,6 +281,35 @@ impl Views {
         true
     }
 
+    /// The scenes a model that writes no views opens with: see
+    /// [`default_pictures`].
+    pub fn default_pictures(&self) -> Vec<ViewEntry> {
+        default_pictures(&self.templates)
+    }
+
+    /// The view an entry draws, templates put in place, without adding a
+    /// tile (a picture shown beside a definition, ADR 0108).
+    pub fn state_for(&self, e: &ViewEntry, available: &Available<'_>) -> Result<ViewState, String> {
+        let (state, problem) = self.restore(e, available)?;
+        match problem {
+            Some(p) => Err(p),
+            None => Ok(state),
+        }
+    }
+
+    /// A tile for an entry as written (a scene drawing a template, ADR
+    /// 0113), selected; its id, or why it cannot be shown.
+    pub fn add_entry(&mut self, e: &ViewEntry, available: &Available<'_>) -> Result<u64, String> {
+        let (state, problem) = self.restore(e, available)?;
+        if let Some(p) = problem {
+            return Err(p);
+        }
+        let id = self.push(state);
+        self.tile_mut(id).written = written(e);
+        self.selected = Some(id);
+        Ok(id)
+    }
+
     /// Show only one view, from a preset (the `--view` flag).
     pub fn show_only(&mut self, type_name: &str, preset: usize, available: &Available<'_>) {
         let before = std::mem::take(&mut self.tiles);
@@ -276,33 +333,142 @@ impl Views {
         Some((t, &mut tile.state))
     }
 
-    /// The tiles as saved in `controls.views`, in order.
+    /// The tiles as saved in `controls.views`, in order: a view drawing
+    /// templates as written (ADR 0113).
     pub fn entries(&self) -> Vec<ViewEntry> {
         self.tiles
             .iter()
-            .map(|tile| {
-                let s = &tile.state;
-                ViewEntry {
-                    type_name: s.type_name.clone(),
-                    bind: s
-                        .bind
-                        .iter()
-                        .filter(|(_, v)| !v.is_empty())
-                        .map(|(k, v)| (k.clone(), Binding::from(v.clone())))
-                        .collect(),
-                    style: s.style.clone(),
-                    camera: s.camera().map(|c| {
-                        let [yaw, pitch, zoom] = c.map(tidy);
-                        CameraControl { yaw, pitch, zoom }
-                    }),
-                    selection: s.selection(),
+            .zip(self.shown_entries())
+            .map(|(tile, shown)| match &tile.written {
+                Some(w) => ViewEntry {
                     canvas: tile.canvas,
-                    probe: None,
-                    scene: SceneSettings::from_map(&s.settings()).unwrap_or_default(),
-                }
+                    ..w.clone()
+                },
+                None => shown,
             })
             .collect()
     }
+
+    /// The tiles as they draw: templates put in place. What they read.
+    pub fn shown_entries(&self) -> Vec<ViewEntry> {
+        self.tiles.iter().map(shown_entry).collect()
+    }
+
+    /// A signal dropped on tile `tile` (ADR 0108 point 4: a view is bound
+    /// by dragging a signal onto it): added to the first slot that takes
+    /// several and can show it (a plot's `y`), else put in the first slot
+    /// of one that can. The slot it went into, or why it cannot.
+    pub fn bind_dropped(
+        &mut self,
+        tile: u64,
+        signal: &str,
+        available: &Available<'_>,
+    ) -> Result<&'static str, String> {
+        let tile = self
+            .tiles
+            .iter_mut()
+            .find(|t| t.id == tile)
+            .ok_or("no such view")?;
+        let t = self
+            .registry
+            .get(&tile.state.type_name)
+            .ok_or_else(|| format!("unknown view type '{}'", tile.state.type_name))?;
+        if tile.written.is_some() || t.slots.is_empty() {
+            return Err(format!(
+                "{} binds in its form: select it and bind there",
+                t.label
+            ));
+        }
+        let takes = |s: &&simsandbox_views::view::Slot| available.choices(s.kind).contains(&signal);
+        let slot = t
+            .slots
+            .iter()
+            .filter(|s| s.many)
+            .find(takes)
+            .or_else(|| t.slots.iter().filter(|s| !s.many).find(takes))
+            .ok_or_else(|| format!("{} cannot show {signal}", t.label))?;
+        let bound = tile.state.bind.entry(slot.name.to_string()).or_default();
+        if slot.many {
+            if !bound.iter().any(|b| b == signal) {
+                bound.push(signal.to_string());
+            }
+        } else {
+            *bound = vec![signal.to_string()];
+        }
+        self.selected = Some(tile.id);
+        Ok(slot.name)
+    }
+
+    /// The length unit a template draws in (`m` if it does not say).
+    pub fn template_unit(&self, template: &str) -> String {
+        self.templates
+            .get(template)
+            .and_then(|t| t.get("unit"))
+            .and_then(|u| u.as_str())
+            .unwrap_or("m")
+            .to_string()
+    }
+
+    /// The pictures parts offer (ADR 0113, ADR 0114): templates named by a
+    /// block's or a use's path, `cartpole/bodies`, `left/cartpole`.
+    pub fn pictures(&self) -> Vec<&str> {
+        self.templates
+            .keys()
+            .filter(|k| k.contains('/'))
+            .map(String::as_str)
+            .collect()
+    }
+
+    /// The scene tiles a picture in `unit` can be drawn into: their ids
+    /// and places among the tiles (ADR 0114 point 4).
+    pub fn scenes_in(&self, unit: &str) -> Vec<(u64, usize)> {
+        self.tiles
+            .iter()
+            .enumerate()
+            .filter(|(_, t)| t.state.type_name == simsandbox_views::scene::SCENE)
+            .filter(|(_, t)| {
+                let written = t.written.as_ref().map(|w| w.scene.unit.clone());
+                let drawn = t
+                    .state
+                    .settings()
+                    .get("unit")
+                    .and_then(|u| u.as_str())
+                    .map(str::to_string);
+                written.unwrap_or(drawn).as_deref().unwrap_or("m") == unit
+            })
+            .map(|(k, t)| (t.id, k))
+            .collect()
+    }
+}
+
+/// A tile as it draws: its template put in place.
+pub fn shown_entry(tile: &Tile) -> ViewEntry {
+    let s = &tile.state;
+    ViewEntry {
+        type_name: s.type_name.clone(),
+        template: None,
+        params: BTreeMap::new(),
+        bind: s
+            .bind
+            .iter()
+            .filter(|(_, v)| !v.is_empty())
+            .map(|(k, v)| (k.clone(), Binding::from(v.clone())))
+            .collect(),
+        style: s.style.clone(),
+        camera: s.camera().map(|c| {
+            let [yaw, pitch, zoom] = c.map(tidy);
+            CameraControl { yaw, pitch, zoom }
+        }),
+        selection: s.selection(),
+        canvas: tile.canvas,
+        probe: None,
+        scene: SceneSettings::from_map(&s.settings()).unwrap_or_default(),
+    }
+}
+
+/// A view drawing templates, as written, to save back.
+fn written(e: &ViewEntry) -> Option<ViewEntry> {
+    simsandbox_file::templates::uses_templates(e).then(|| e.clone())
 }
 
 /// The camera turns in single precision; save its shortest decimal form
@@ -318,6 +484,41 @@ pub fn grid(n: usize) -> (usize, usize) {
     }
     let cols = (n as f64).sqrt().ceil() as usize;
     (cols, n.div_ceil(cols))
+}
+
+/// The scenes a model that writes no views opens with (ADR 0114 point
+/// 4): every picture its own blocks offer (`block/name`), layered in
+/// the scene's own frame, one scene per length unit, by block name.
+pub fn default_pictures(templates: &BTreeMap<String, serde_json::Value>) -> Vec<ViewEntry> {
+    let mut by_unit: BTreeMap<String, Vec<serde_json::Value>> = BTreeMap::new();
+    for (name, t) in templates {
+        let own_block = name.matches('/').count() == 1
+            && t.get("offered_by").and_then(|v| v.as_str()) == Some("block");
+        if !own_block {
+            continue;
+        }
+        let unit = t
+            .get("unit")
+            .and_then(|u| u.as_str())
+            .unwrap_or("m")
+            .to_string();
+        let layer: String = name
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+            .collect();
+        by_unit.entry(unit).or_default().push(serde_json::json!({
+            "draw": "template", "name": layer, "template": name
+        }));
+    }
+    by_unit
+        .into_iter()
+        .filter_map(|(unit, layers)| {
+            serde_json::from_value(serde_json::json!({
+                "type": "plot.scene", "unit": unit, "layers": layers
+            }))
+            .ok()
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -367,10 +568,7 @@ mod tests {
                 pitch: 0.5,
                 zoom: 2.0,
             }),
-            selection: None,
-            canvas: None,
-            probe: None,
-            scene: Default::default(),
+            ..Default::default()
         }
     }
 
@@ -439,6 +637,7 @@ mod tests {
         for e in EXAMPLES {
             let s = Session::load_in(e.name, e.text, &registry(), e.folder().as_deref()).unwrap();
             let mut v = Views::new(view_registry());
+            v.templates = s.templates();
             let w = v.open(&s.available(&s.signals()), &s.file.controls.views);
             assert!(w.is_empty(), "{}: {w:?}", e.name);
             assert_eq!(v.entries(), s.file.controls.views, "{}", e.name);

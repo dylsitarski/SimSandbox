@@ -24,7 +24,7 @@ impl SimApp {
     }
 
     /// Select a node on the canvas, as a click does: a block (`car`) or a
-    /// data-layer node (`view:1`, whose scene the inspector then edits).
+    /// data-layer node (`view:1`, whose scene Definitions then edits).
     pub fn select(&mut self, node: &str) {
         self.diagram.canvas.selected = Some(crate::canvas::Selection::Block(node.to_string()));
     }
@@ -82,6 +82,16 @@ impl SimApp {
                     }
                 }
                 Outcome::Open(name) => self.open_block(m, &name),
+                Outcome::Wire(from, to) => self.offer_wiring(&from, &to),
+                Outcome::Shown(scope, block, ports) => {
+                    if let Some(live) = &self.session {
+                        live.send(None, move |s, c| {
+                            if let Err(e) = s.set_show_in(&scope, &block, ports) {
+                                c.error(e);
+                            }
+                        });
+                    }
+                }
                 Outcome::Error(e) => self.error = Some(e),
                 Outcome::Placed {
                     filters,
@@ -162,9 +172,6 @@ impl SimApp {
                     }
                     self.apply_data(m, (filters, views, probes), notes)
                 }
-                Outcome::EditData(_) => {
-                    self.signals_editor = Some(SignalsEditor::new(m));
-                }
                 Outcome::SetValue { key, value } => {
                     if let Some(row) = m.params.iter().find(|r| r.key == key) {
                         self.apply_changes(vec![(row.clone(), value)]);
@@ -236,6 +243,7 @@ impl SimApp {
         let history = live.history();
         let now = live.model();
         let available = now.available(&history);
+        self.views.templates.clone_from(&now.templates);
         for w in self.views.set_entries(&views, &available) {
             self.log.warn(w);
         }
@@ -244,8 +252,30 @@ impl SimApp {
         }
     }
 
-    /// Open a block's definition: the equation editor for typed equations.
+    /// Undo (`back`) or redo one edit of the model, as the diagram's
+    /// buttons do: Ctrl+Z and Ctrl+Shift+Z from any pane (ADR 0118).
+    pub(super) fn undo_step(&mut self, back: bool) {
+        let Some(live) = &self.session else {
+            return;
+        };
+        let m = live.model();
+        let (speed, views, layout) = (self.speed, self.views.entries(), self.layout());
+        let current = || {
+            let (views, layout) = (views.clone(), layout.clone());
+            live.call(move |s, _| s.save_json_with(speed, Some(views), Some(layout)))?
+        };
+        let outcomes = self.diagram.step(back, &self.registry, &current);
+        self.diagram_outcomes(&m, outcomes);
+    }
+
+    /// Open a block's definition (a double-click on its node, ADR 0118): at
+    /// the model's own level, in Definitions; inside an expanded use
+    /// (`use/path::block`), the equation editor for typed equations.
     pub(super) fn open_block(&mut self, m: &crate::live::Model, name: &str) {
+        if !name.contains("::") {
+            self.show_definition(name);
+            return;
+        }
         // `use/path::block` for a block inside a used model (ADR 0068).
         let inside = match name.split_once("::") {
             Some((path, _)) => {
@@ -263,7 +293,7 @@ impl SimApp {
         };
         if b.type_name == simsandbox_eq::registry::EQUATIONS {
             self.editor = Some(Editor {
-                block: Some(name.to_string()),
+                block: name.to_string(),
                 text: b.equations.join("\n"),
                 error: None,
             });

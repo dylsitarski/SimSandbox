@@ -263,6 +263,23 @@ impl Results {
     /// [`Results::to_json`] written as it goes, the same bytes, for results
     /// too large to hold as a JSON document (a long run of a large study
     /// is gigabytes of numbers, and several times that as one).
+    /// As a model using models gives its results (ADR 0066): by model,
+    /// these the top level's (`.`), when its models ran as one (with
+    /// inputs, a run file or probes), so a run's JSON has one shape.
+    pub fn write_json_by_model(&self, w: &mut dyn std::io::Write) -> std::io::Result<()> {
+        use stream::{field, val};
+        w.write_all(b"{")?;
+        field(w, true, "made_with")?;
+        val(w, &simsandbox_file::runs::MADE_WITH)?;
+        field(w, false, "models")?;
+        w.write_all(b"{\".\":")?;
+        self.write_json(w)?;
+        w.write_all(b"}")?;
+        field(w, false, "warnings")?;
+        val(w, &self.warnings)?;
+        w.write_all(b"}")
+    }
+
     pub fn write_json(&self, w: &mut dyn Write) -> io::Result<()> {
         use stream::{field, list, numbers, object, val};
         // Keys in serde_json's (sorted) order.

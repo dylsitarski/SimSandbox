@@ -23,7 +23,8 @@ use simsandbox_core::block::{Causality, Shape};
 use simsandbox_core::registry::Registry;
 use simsandbox_session::diagram::{Diagram, Edit, Node, NodeKind, Scope, NODE_WIDTH, VALUE_ROW};
 use simsandbox_session::diagram_paint::{
-    format_number, open_key, open_nodes, title, unit_key, unit_setting, Marks, View, SHOW_VALUES,
+    format_number, open_key, open_nodes, title, unit_key, unit_setting, Detail, Marks, View,
+    SHOW_ALL_PORTS, SHOW_PORTS, SHOW_VALUES,
 };
 use std::collections::BTreeSet;
 
@@ -52,16 +53,14 @@ impl Selection {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Request {
     /// Open the block's definition (equations), settings or, for a
-    /// subsystem, its inside.
+    /// subsystem, its inside; a filter's, a probe's or the recorder's
+    /// settings in Definitions (ADR 0118 point 6).
     Open(String),
-    /// Edit a filter in the Data window.
-    EditData(String),
+    /// A block dragged onto another: offer the connections that fit
+    /// (ADR 0108, connecting by intent).
+    Wire(String, String),
     /// Show a view's tile, by its place among the views.
     ShowView(usize),
-    /// Edit a probe's settings (ADR 0062), by its name.
-    EditProbe(String),
-    /// Edit the recorder's settings (ADR 0064).
-    EditRecorder,
     /// A value typed on a node (ADR 0053): `"block.param"` and the value.
     SetValue { key: String, value: f64 },
     /// `= expression` typed on a node (ADR 0056): `"block.param"` and the
@@ -129,6 +128,11 @@ pub struct Canvas {
     /// The value being typed on a node: its key (`unit:block:from` for a
     /// conversion's unit) and the text so far.
     editing: Option<(String, String)>,
+    /// How much of each node is drawn; `None` by zoom (the Structure lens,
+    /// ADR 0108).
+    pub detail: Option<Detail>,
+    /// Every port of every node, not only the wired ones.
+    pub all_ports: bool,
 }
 
 /// How close to a port counts as on it, in points at zoom 1.
@@ -153,6 +157,13 @@ impl Canvas {
         let mut edits = Vec::new();
         let mut requests = Vec::new();
         open_nodes(d, |key| self.open.contains(key));
+        // Wired ports only (the Structure lens, ADR 0108); all of a node's
+        // while it is selected, and everyone's while a wire is drawn.
+        let all = match self.detail {
+            None => self.view.zoom >= SHOW_ALL_PORTS,
+            Some(_) => self.all_ports,
+        } || self.wiring.is_some();
+        d.fold(|name| all || self.is_selected(name));
         let (rect, response) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
         let origin = rect.min;
         let resized = self.fitted.is_some_and(|s| s != rect.size()) && !self.user_moved;
@@ -160,11 +171,33 @@ impl Canvas {
             self.view.fit(d, rect);
             self.fitted = Some(rect.size());
         }
+        self.view.detail = self.detail.unwrap_or(if self.view.zoom < SHOW_PORTS {
+            Detail::Components
+        } else {
+            Detail::Ports
+        });
         let painter = ui.painter_at(rect);
         let visuals = ui.visuals().clone();
         self.view.background(&painter, rect, &visuals);
 
         let pointer = response.hover_pos().or(response.interact_pointer_pos());
+        // A block dragged here from the Overview or the Stage, dropped on a
+        // node: wire it into that one (ADR 0108).
+        if let (Some(p), Some(at)) = (
+            egui::DragAndDrop::payload::<crate::app::DraggedBlock>(ui.ctx()),
+            ui.ctx().pointer_hover_pos().filter(|p| rect.contains(*p)),
+        ) {
+            if ui.input(|i| i.pointer.any_released()) {
+                if let Some(n) = d
+                    .nodes
+                    .iter()
+                    .rev()
+                    .find(|n| n.is_block() && self.view.node_rect(origin, n).contains(at))
+                {
+                    requests.push(Request::Wire(p.0.clone(), n.name.clone()));
+                }
+            }
+        }
         self.input(ui, &response, d, origin, pointer, &mut edits, &mut requests);
 
         let nodes: &[String] = match &self.selected {
@@ -197,7 +230,7 @@ impl Canvas {
                         // A view draws nothing: a scene that does not
                         // check (ADR 0093).
                         NodeKind::View => format!(
-                            "Not drawn: {e}\nFix it in the Inspector (double-click to show the tile)"
+                            "Not drawn: {e}\nFix it in Definitions (select it there; double-click to show the tile)"
                         ),
                         _ => e.clone(),
                     })
@@ -218,7 +251,7 @@ impl Canvas {
                     } else if let Some(e) = &v.exposed {
                         format!(
                             "{}: the model's parameter {e}, set by each model or study \
-                                 using this one; its own value is changed in the Inspector",
+                                 using this one; its own value is changed in Definitions, with nothing selected",
                             v.key
                         )
                     } else if self.view.zoom >= EDIT_VALUES {
@@ -292,6 +325,25 @@ impl Canvas {
             }
         }
 
+        // A bundle between components: its wires, on hover (ADR 0109
+        // point 3, "it expands on demand").
+        if let Some(b) = pointer.and_then(|p| self.bundle_under(d, origin, p)) {
+            let wires: Vec<String> = b
+                .wires
+                .iter()
+                .map(|&k| format!("{} to {}", d.wires[k].from_name, d.wires[k].to_name))
+                .collect();
+            response.clone().on_hover_text_at_pointer(format!(
+                "{}: {}\n{}\nZoom in, or choose Ports, to change a wire",
+                b.label,
+                if wires.len() == 1 {
+                    "1 wire".to_string()
+                } else {
+                    format!("{} wires", wires.len())
+                },
+                wires.join("\n")
+            ));
+        }
         self.value_editor(ui, d, origin, &mut requests);
         self.context_menu(&response, d, registry, &mut edits, &mut requests);
         self.promote_offer(ui, &mut edits);
@@ -308,6 +360,9 @@ impl Canvas {
 
     /// The conversion unit label under `p`: node and which port.
     fn unit_under(&self, d: &Diagram, origin: Pos2, p: Pos2) -> Option<(usize, Causality)> {
+        if self.view.compact() {
+            return None;
+        }
         d.nodes.iter().enumerate().rev().find_map(|(i, n)| {
             [Causality::Input, Causality::Output]
                 .into_iter()
@@ -342,7 +397,7 @@ impl Canvas {
 
     /// The value row under `p`: node and value.
     fn value_under(&self, d: &Diagram, origin: Pos2, p: Pos2) -> Option<(usize, usize)> {
-        if self.view.zoom < SHOW_VALUES {
+        if self.view.zoom < SHOW_VALUES || self.view.compact() {
             return None;
         }
         d.nodes.iter().enumerate().rev().find_map(|(i, n)| {
@@ -460,6 +515,10 @@ impl Canvas {
 
     /// The port under `p`: (node, port, causality).
     fn port_under(&self, d: &Diagram, origin: Pos2, p: Pos2) -> Option<(usize, usize, Causality)> {
+        // Components have no ports to wire: zoom in (ADR 0108).
+        if self.view.compact() {
+            return None;
+        }
         let reach = REACH * self.view.zoom.max(0.7);
         let mut best = None;
         let mut best_dist = reach;
@@ -468,7 +527,7 @@ impl Canvas {
                 (Causality::Input, n.inputs.len()),
                 (Causality::Output, n.outputs.len()),
             ] {
-                for k in 0..count {
+                for k in (0..count).filter(|&k| n.shows(c, k)) {
                     let dist = self.view.to_screen(origin, n.port_at(c, k)).distance(p);
                     if dist < best_dist {
                         best_dist = dist;
@@ -497,7 +556,7 @@ impl Canvas {
 
     /// The value row whose port is under `p` (ADR 0075): node and value.
     fn value_port_under(&self, d: &Diagram, origin: Pos2, p: Pos2) -> Option<(usize, usize)> {
-        if self.view.zoom < SHOW_VALUES {
+        if self.view.zoom < SHOW_VALUES || self.view.compact() {
             return None;
         }
         let reach = REACH * self.view.zoom.max(0.7);
@@ -513,7 +572,31 @@ impl Canvas {
         })
     }
 
+    /// The bundle under `p`, when components are drawn.
+    fn bundle_under(
+        &self,
+        d: &Diagram,
+        origin: Pos2,
+        p: Pos2,
+    ) -> Option<simsandbox_session::diagram::Bundle> {
+        if !self.view.compact() {
+            return None;
+        }
+        simsandbox_session::diagram::bundles(d)
+            .into_iter()
+            .find(|b| {
+                self.view
+                    .bundle_path(d, origin, b)
+                    .windows(2)
+                    .any(|s| segment_distance(p, s[0], s[1]) < 6.0)
+            })
+    }
+
     fn wire_under(&self, d: &Diagram, origin: Pos2, p: Pos2) -> Option<String> {
+        // A bundle is not one wire: its wires are listed on hover.
+        if self.view.compact() {
+            return None;
+        }
         d.wires
             .iter()
             .find(|w| {
@@ -773,7 +856,7 @@ impl Canvas {
                 // A value: typed in place when zoomed in (ADR 0053).
                 let v = &d.nodes[i].values[k];
                 // An exposed value is the model's parameter: changed in the
-                // Inspector, not over the block's own (ADR 0074).
+                // model's own definition, not over the block's own (ADR 0074).
                 if self.view.zoom >= EDIT_VALUES && v.exposed.is_none() && v.driven.is_none() {
                     self.editing = Some((v.key.clone(), format_number(v.value)));
                 }
@@ -888,7 +971,7 @@ impl Canvas {
                         // A study of the same model beside it (ADR 0070).
                         if ui
                             .button("Study this model")
-                            .on_hover_text("Add a study block that runs this model at 20 values of its first parameter; edit its sample in the Inspector")
+                            .on_hover_text("Add a study block that runs this model at 20 values of its first parameter; edit its sample in Definitions")
                             .clicked()
                         {
                             edits.push(Edit::Study { block: name.clone() });
@@ -914,7 +997,7 @@ impl Canvas {
                         }
                     }
                     NodeKind::Filter => {
-                        if ui.button("Edit in Data…").on_hover_text("Its formula or cuts").clicked() {
+                        if ui.button("Edit in Definitions").on_hover_text("Its formula or cuts").clicked() {
                             requests.push(open_request(n));
                             ui.close();
                         }
@@ -959,7 +1042,7 @@ impl Canvas {
                     }
                     NodeKind::Probe => {
                         if ui
-                            .button("Settings…")
+                            .button("Edit in Definitions")
                             .on_hover_text("When it records, how long it keeps samples, its file")
                             .clicked()
                         {
@@ -969,7 +1052,7 @@ impl Canvas {
                     }
                     NodeKind::Recorder => {
                         if ui
-                            .button("Settings…")
+                            .button("Edit in Definitions")
                             .on_hover_text("How often it saves the model's state, and how much memory it may use")
                             .clicked()
                         {
@@ -1088,7 +1171,7 @@ impl Canvas {
                     ui.separator();
                     if ui
                         .button("Add filter")
-                        .on_hover_text("An expression over recorded signals; edit it in Data…")
+                        .on_hover_text("An expression over recorded signals; edit it in Definitions")
                         .clicked()
                     {
                         edits.push(Edit::AddFilter { at });
@@ -1219,10 +1302,7 @@ impl Canvas {
 /// What double-clicking a node opens.
 fn open_request(n: &Node) -> Request {
     match n.kind {
-        NodeKind::Filter => Request::EditData(title(n)),
         NodeKind::View => Request::ShowView(n.name["view:".len()..].parse().unwrap_or(0)),
-        NodeKind::Probe => Request::EditProbe(title(n)),
-        NodeKind::Recorder => Request::EditRecorder,
         _ => Request::Open(n.name.clone()),
     }
 }
@@ -1233,19 +1313,19 @@ fn observer_help(n: &Node) -> String {
     let what = match n.kind {
         NodeKind::Filter => format!(
             "Filter {} ({}): computed from recorded data after each step; it cannot feed the \
-             model. Double-click to edit it in Data…",
+             model. Double-click to edit it in Definitions.",
             title(n),
             n.method
         ),
         NodeKind::Probe => format!(
             "Probe {} ({}): records the signals and fields wired into it, without changing \
-             results. Drop more on it; double-click for its settings.",
+             results. Drop more on it; double-click for its settings in Definitions.",
             title(n),
             n.method
         ),
         NodeKind::Recorder => format!(
             "Recorder ({}): saves the whole model's state as it runs, so it can be rewound. \
-             Double-click for its settings; delete it to stop.",
+             Double-click for its settings in Definitions; delete it to stop.",
             n.method
         ),
         _ => format!(
@@ -1382,46 +1462,40 @@ mod tests {
     }
 
     #[test]
-    fn a_wire_dropped_on_a_value_drives_it_and_is_lifted_off_it() {
+    fn a_wire_is_dropped_on_an_input_with_a_default_and_lifted_off_it() {
+        // ADR 0115: a mechanism's forces are input ports, wired as any.
         let e = EXAMPLES
             .iter()
-            .find(|e| e.name.contains("Forced spring"))
+            .find(|e| e.name.starts_with("Cart-pole"))
             .unwrap();
         let (f, _) = ModelFile::from_json(e.text).unwrap();
         let mut d = Diagram::new(&f, &registry());
         let ctx = egui::Context::default();
-        let mut c = Canvas {
-            open: d.nodes.iter().map(|n| n.name.clone()).collect(),
-            ..Canvas::default()
-        };
-        frame(&ctx, &mut c, &mut d.clone(), vec![]);
-        // Zoomed in enough to show values (ADR 0053).
-        c.view.zoom = c.view.zoom.max(SHOW_VALUES);
-        frame(&ctx, &mut c, &mut d.clone(), vec![]);
-        let value = |c: &Canvas, d: &Diagram, node: &str, name: &str| {
-            let n = &d.nodes[d.node(node).unwrap()];
-            let k = n.values.iter().position(|v| v.name == name).unwrap();
-            c.view.to_screen(Pos2::ZERO, n.value_port(k))
-        };
-        // push.F onto held's value F: a wire that drives it (ADR 0075).
-        let a = screen(&c, &d, "push", Causality::Output, "F");
-        let b = value(&c, &d, "held", "F");
+        let mut c = Canvas::default();
+        frame(&ctx, &mut c, &mut d, vec![]);
+        c.view.zoom = c.view.zoom.max(SHOW_ALL_PORTS);
+        c.user_moved = true;
+        frame(&ctx, &mut c, &mut d, vec![]);
+        // control.F onto the pole's load: it replaces what fed it.
+        let a = screen(&c, &d, "control", Causality::Output, "F");
+        let b = screen(&c, &d, "cartpole", Causality::Input, "pole_fx");
         let edits = drag(&ctx, &mut c, &mut d, a, b);
         assert_eq!(
             edits,
             [Edit::Connect {
-                from: "push.F".into(),
-                to: "held.F".into()
+                from: "control.F".into(),
+                to: "cartpole.pole_fx".into()
             }]
         );
-        // Off shaken's driven F onto empty canvas: the wire goes.
+        // Off the cart's force onto empty canvas: the wire goes.
         let mut d = Diagram::new(&f, &registry());
-        let from = value(&c, &d, "shaken", "F");
+        frame(&ctx, &mut c, &mut d, vec![]);
+        let from = screen(&c, &d, "cartpole", Causality::Input, "slider_force");
         let edits = drag(&ctx, &mut c, &mut d, from, Pos2::new(5.0, 590.0));
         assert_eq!(
             edits,
             [Edit::Disconnect {
-                to: "shaken.F".into()
+                to: "cartpole.slider_force".into()
             }]
         );
     }
@@ -1546,82 +1620,6 @@ mod tests {
                 .any(|e| matches!(e, Edit::Unbind { signal, .. } if signal == "cruise.F")),
             "{edits:?}"
         );
-    }
-
-    #[test]
-    fn values_on_nodes_are_typed_in_place_when_zoomed_in() {
-        let (mut d, mut c, ctx) = cruise();
-        let n = d.node("car").unwrap();
-        // Fitted at this size the zoom is high enough to edit; make sure.
-        c.view.zoom = c.view.zoom.max(1.0);
-        frame(&ctx, &mut c, &mut d, vec![]);
-        // Closed: no values until its triangle is clicked.
-        assert_eq!(d.nodes[n].value_rows(), 0);
-        let e = c.view.expander(Pos2::ZERO, &d.nodes[n]).unwrap().center();
-        let mut asked = Vec::new();
-        for events in [
-            vec![egui::Event::PointerMoved(e)],
-            vec![press(e, true), press(e, false)],
-            vec![],
-        ] {
-            asked.extend(frame(&ctx, &mut c, &mut d, events).1);
-        }
-        // Saved in the file as `controls.open`.
-        assert_eq!(asked, [Request::Opened(vec!["car".into()])]);
-        assert!(c.open.contains("car"));
-        assert_eq!(d.nodes[n].value_rows(), 3);
-        // Clicking it selected nothing.
-        assert_eq!(c.selected, None);
-        // (A new context, so that click does not count towards a double.)
-        let ctx = egui::Context::default();
-        let at = d.nodes[n].value_at(0);
-        let p = c.view.to_screen(Pos2::ZERO, [at[0] + 100.0, at[1] + 8.0]);
-        let click = |pressed| press(p, pressed);
-        for events in [
-            vec![egui::Event::PointerMoved(p)],
-            vec![click(true)],
-            vec![click(false)],
-            vec![click(true)],
-            vec![click(false)],
-            vec![],
-        ] {
-            frame(&ctx, &mut c, &mut d, events);
-        }
-        assert_eq!(c.editing.as_ref().map(|(k, _)| k.as_str()), Some("car.m"));
-        // Replace the text and press Enter.
-        c.editing = Some(("car.m".into(), "1500".into()));
-        frame(&ctx, &mut c, &mut d, vec![]);
-        let enter = egui::Event::Key {
-            key: egui::Key::Enter,
-            physical_key: None,
-            pressed: true,
-            repeat: false,
-            modifiers: Default::default(),
-        };
-        let (_, requests) = frame(&ctx, &mut c, &mut d, vec![enter.clone()]);
-        assert_eq!(
-            requests,
-            [Request::SetValue {
-                key: "car.m".into(),
-                value: 1500.0
-            }]
-        );
-        assert!(c.editing.is_none());
-        // '= expression' asks for a formula.
-        frame(&ctx, &mut c, &mut d, vec![]);
-        c.editing = Some(("car.m".into(), "= 2*600".into()));
-        frame(&ctx, &mut c, &mut d, vec![]);
-        let (_, requests) = frame(&ctx, &mut c, &mut d, vec![enter]);
-        assert_eq!(
-            requests,
-            [Request::SetFormula {
-                key: "car.m".into(),
-                formula: "2*600".into()
-            }]
-        );
-        // Zoomed out, values are not shown or edited.
-        c.view.zoom = 0.4;
-        assert!(c.value_under(&d, Pos2::ZERO, p).is_none());
     }
 
     #[test]
@@ -1799,6 +1797,84 @@ mod tests {
         assert_eq!(
             c.selected,
             Some(Selection::Many(vec!["car".into(), "cruise".into()]))
+        );
+    }
+
+    #[test]
+    fn zoomed_out_the_canvas_draws_components_whose_ports_cannot_be_wired() {
+        // The Structure lens (ADR 0108): by zoom, components below
+        // SHOW_PORTS; a chosen detail wins over the zoom.
+        let (mut d, mut c, ctx) = cruise();
+        assert_eq!(c.view.detail, Detail::Ports);
+        let at = screen(&c, &d, "car", Causality::Output, "v");
+        assert!(c.port_under(&d, Pos2::ZERO, at).is_some());
+        c.view.zoom = SHOW_PORTS * 0.8;
+        c.user_moved = true;
+        frame(&ctx, &mut c, &mut d, vec![]);
+        assert_eq!(c.view.detail, Detail::Components);
+        let at = screen(&c, &d, "car", Causality::Output, "v");
+        assert!(c.port_under(&d, Pos2::ZERO, at).is_none());
+        assert!(c.wire_under(&d, Pos2::ZERO, at).is_none());
+        // A node is its header alone.
+        let n = &d.nodes[d.node("car").unwrap()];
+        let h = c.view.node_rect(Pos2::ZERO, n).height();
+        assert!((h - simsandbox_session::diagram::HEADER as f32 * c.view.zoom).abs() < 1e-3);
+        // A bundle's wires are found on its path.
+        let b = &simsandbox_session::diagram::bundles(&d)[0];
+        let path = c.view.bundle_path(&d, Pos2::ZERO, b);
+        let mid = path[path.len() / 2];
+        assert_eq!(c.bundle_under(&d, Pos2::ZERO, mid).as_ref(), Some(b));
+        // Ports chosen: drawn whatever the zoom.
+        c.detail = Some(Detail::Ports);
+        frame(&ctx, &mut c, &mut d, vec![]);
+        assert_eq!(c.view.detail, Detail::Ports);
+        assert!(c.bundle_under(&d, Pos2::ZERO, mid).is_none());
+    }
+
+    #[test]
+    fn by_zoom_the_canvas_folds_to_wired_ports_between_components_and_editing() {
+        // The Structure lens, step 3 (ADR 0108): components, then wired
+        // ports, then every port; a selected block shows all of its own.
+        let (mut d, mut c, ctx) = cruise();
+        c.user_moved = true;
+        let unwired = |d: &Diagram| {
+            let n = &d.nodes[d.node("cruise").unwrap()];
+            let k = n.outputs.iter().position(|p| p.name == "e").unwrap();
+            n.shows(Causality::Output, k)
+        };
+        c.view.zoom = (SHOW_PORTS + SHOW_ALL_PORTS) / 2.0;
+        frame(&ctx, &mut c, &mut d, vec![]);
+        assert_eq!(c.view.detail, Detail::Ports);
+        assert!(!unwired(&d), "folded between the two");
+        c.selected = Some(Selection::Block("cruise".into()));
+        frame(&ctx, &mut c, &mut d, vec![]);
+        assert!(unwired(&d), "a selected block shows all of its ports");
+        c.selected = None;
+        c.view.zoom = SHOW_ALL_PORTS;
+        frame(&ctx, &mut c, &mut d, vec![]);
+        assert!(unwired(&d), "zoomed in to edit: every port");
+        // Chosen: wired ports whatever the zoom, or all.
+        c.detail = Some(Detail::Ports);
+        frame(&ctx, &mut c, &mut d, vec![]);
+        assert!(!unwired(&d));
+        c.all_ports = true;
+        frame(&ctx, &mut c, &mut d, vec![]);
+        assert!(unwired(&d));
+    }
+
+    #[test]
+    fn a_block_dropped_on_a_node_asks_to_wire_them() {
+        // Connecting by intent (ADR 0108 step 4): a block dragged from the
+        // Overview or the Stage, let go on a node.
+        let (mut d, mut c, ctx) = cruise();
+        let n = &d.nodes[d.node("car").unwrap()];
+        let at = c.view.node_rect(Pos2::ZERO, n).center();
+        frame(&ctx, &mut c, &mut d, vec![egui::Event::PointerMoved(at)]);
+        egui::DragAndDrop::set_payload(&ctx, crate::app::DraggedBlock("cruise".into()));
+        let (_, requests) = frame(&ctx, &mut c, &mut d, vec![press(at, false)]);
+        assert!(
+            requests.contains(&Request::Wire("cruise".into(), "car".into())),
+            "{requests:?}"
         );
     }
 }

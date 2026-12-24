@@ -116,7 +116,7 @@ pub const EXAMPLES: &[Example] = &[
         files: &[],
     },
     Example {
-        name: "Forced spring (a parameter driven by a wire)",
+        name: "Forced spring (an input with a default, driven by a wire)",
         text: include_str!("../../../examples/forced-spring.ssbx.json"),
         files: &[],
     },
@@ -198,6 +198,14 @@ pub const EXAMPLES: &[Example] = &[
                 include_str!("../../../examples/networks/wires.csv"),
             ),
         ],
+    },
+    Example {
+        name: "Two balancing poles (a component's picture, used twice)",
+        text: include_str!("../../../examples/two-cartpoles.ssbx.json"),
+        files: &[(
+            "cartpole.ssbx.json",
+            include_str!("../../../examples/cartpole.ssbx.json"),
+        )],
     },
 ];
 

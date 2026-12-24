@@ -106,6 +106,13 @@ const COLOUR: Attribute = attr(
     "A number through the colour scale (0 dark to 1 bright, clamped), or a palette name",
 );
 
+const OUTLINE: Attribute = attr(
+    "outline",
+    Kind::Colour,
+    Unbound::Nothing,
+    "A line around it, 1.5 points wide, in this colour or palette name; none if unbound",
+);
+
 /// The colour of anything not given one.
 pub const DEFAULT_COLOUR: &str = "sky";
 
@@ -158,6 +165,25 @@ pub const PRIMITIVES: &[Primitive] = &[
             attr("width", Kind::Length, Unbound::Required, "Along its own x"),
             attr("height", Kind::Length, Unbound::Required, "Along its own y"),
             COLOUR,
+            OUTLINE,
+        ],
+    },
+    Primitive {
+        name: "rods",
+        description: "A bar between two ends, of a width in the scene's units (true to size)",
+        attributes: &[
+            attr("x1", Kind::Length, Unbound::Required, "First end, across"),
+            attr("y1", Kind::Length, Unbound::Required, "First end, up"),
+            attr("x2", Kind::Length, Unbound::Required, "Second end, across"),
+            attr("y2", Kind::Length, Unbound::Required, "Second end, up"),
+            attr(
+                "width",
+                Kind::Length,
+                Unbound::Required,
+                "Thickness, across the bar",
+            ),
+            COLOUR,
+            OUTLINE,
         ],
     },
     Primitive {
@@ -174,6 +200,7 @@ pub const PRIMITIVES: &[Primitive] = &[
                 "Where a mark from the centre points; no mark if unbound",
             ),
             COLOUR,
+            OUTLINE,
         ],
     },
 ];
@@ -260,6 +287,11 @@ pub struct Layer {
     /// The `input.pointer` block pressing on one of its instances sends
     /// the pointer to (ADR 0093 point 6).
     pub grab: Option<String>,
+    /// The frame the pointer is sent in (`grab_in`): the scene's own if
+    /// `None`. A template's layers grab in the frame the template is drawn
+    /// in, so its model's pointer means what it means in its own scene
+    /// (ADR 0113).
+    pub grab_in: Option<usize>,
 }
 
 /// The region shown: x and y ranges in the scene's unit.
@@ -490,17 +522,9 @@ impl Scene {
                 table: table.map(|(t, _)| t),
             });
         }
-        // Parents: no cycles, and none over rows yet (ADR 0093 point 4).
+        // Parents: no cycles (ADR 0093 point 4).
         for (k, f) in frames.iter().enumerate() {
             let path = format!("frames.{}.in", f.name);
-            if let Some(p) = f.parent {
-                if frames[p].table.is_some() {
-                    return Err(format!(
-                        "{path}: '{}' is over a table's rows, so it cannot hold another frame yet",
-                        frames[p].name
-                    ));
-                }
-            }
             let mut chain = vec![k];
             let mut at = f.parent;
             while let Some(p) = at {
@@ -516,6 +540,30 @@ impl Scene {
                 at = frames[p].parent;
             }
         }
+        // A frame in a frame over rows is over its rows too, one pose a
+        // row (ADR 0093, "frames over rows as parents"); along a chain,
+        // rows are of one table, paired by id.
+        let own: Vec<Option<String>> = frames.iter().map(|f| f.table.clone()).collect();
+        for k in 0..frames.len() {
+            let mut table: Option<(String, String)> = None;
+            let mut at = Some(k);
+            while let Some(f) = at {
+                if let Some(t) = &own[f] {
+                    match &table {
+                        Some((first, by)) if first != t => {
+                            return Err(format!(
+                                "frames.{}: over the rows of '{first}' (by {by}), but its frame '{}' is over the rows of '{t}': rows pair by id within one table",
+                                frames[k].name, frames[f].name
+                            ));
+                        }
+                        Some(_) => {}
+                        None => table = Some((t.clone(), frames[f].name.clone())),
+                    }
+                }
+                at = frames[f].parent;
+            }
+            frames[k].table = table.map(|(t, _)| t);
+        }
         let given_layers: &[Value] = match settings.get("layers") {
             Some(v) => v
                 .as_array()
@@ -528,10 +576,10 @@ impl Scene {
             let l = object(v, &path)?;
             if let Some(key) = l
                 .keys()
-                .find(|key| !["draw", "in", "bind", "grab"].contains(&key.as_str()))
+                .find(|key| !["draw", "in", "bind", "grab", "grab_in"].contains(&key.as_str()))
             {
                 return Err(format!(
-                    "{path}.{key}: a layer takes draw, in, bind and grab"
+                    "{path}.{key}: a layer takes draw, in, bind, grab and grab_in"
                 ));
             }
             let draw = string(
@@ -601,12 +649,30 @@ impl Scene {
                     Some(g.to_string())
                 }
             };
+            let grab_in = match l.get("grab_in") {
+                None => None,
+                Some(f) => {
+                    let at = format!("{path}.grab_in");
+                    let f = string(f, &at)?;
+                    let k = index(f).ok_or_else(|| format!("{at}: no frame '{f}'"))?;
+                    if frames[k].table.is_some() {
+                        return Err(format!(
+                            "{at}: '{f}' is over a table's rows: the pointer is sent in a frame of one pose"
+                        ));
+                    }
+                    if grab.is_none() {
+                        return Err(format!("{at}: the layer does not grab"));
+                    }
+                    Some(k)
+                }
+            };
             layers.push(Layer {
                 primitive,
                 frame,
                 attributes,
                 table: table.map(|(t, _)| t),
                 grab,
+                grab_in,
             });
         }
         let view_from = match settings.get("view_from") {
@@ -632,6 +698,28 @@ impl Scene {
     }
 
     /// The signals it reads, as written, once each.
+    /// What layer `k` shows, for selecting it (ADR 0108): the first
+    /// signal or parameter its own attributes read, else its frame's, up
+    /// the chain. `None` for a layer of constants alone.
+    pub fn selects(&self, k: usize) -> Option<String> {
+        let named = |s: &Source| match s {
+            Source::Scalar(n) | Source::Rows(n) | Source::Param(n) => Some(n.clone()),
+            _ => None,
+        };
+        let layer = self.layers.get(k)?;
+        if let Some(n) = layer.attributes.iter().flatten().find_map(named) {
+            return Some(n);
+        }
+        let mut at = layer.frame;
+        while let Some(f) = at {
+            if let Some(n) = self.frames[f].pose.iter().find_map(named) {
+                return Some(n);
+            }
+            at = self.frames[f].parent;
+        }
+        None
+    }
+
     pub fn reads(&self) -> Vec<String> {
         let mut out: Vec<String> = self
             .frames
@@ -768,8 +856,8 @@ pub fn describe() -> Value {
         "settings": {
             "unit": format!("the length unit of every position and size ('{DEFAULT_UNIT}' if absent); a binding in another length unit is refused"),
             "extent": "{\"x\": [low, high], \"y\": [low, high]}: the region shown; absent, it follows what is drawn. Drawn with equal scales",
-            "frames": "name to {\"in\": parent, \"x\", \"y\", \"angle\"}: a point p drawn in the frame lies at (x, y) + R(angle)·p in its parent (the scene's if 'in' is absent). Frames chain; a frame over a table's rows cannot hold another yet",
-            "layers": "a list of {\"draw\": primitive, \"in\": frame, \"bind\": attribute to binding, \"grab\": input.pointer block}, drawn first to last. Pressing on an instance of a layer with 'grab' sends that block x and y in the scene's own frame (whatever the layer's frame or view_from), down and picked (the row id, 0 for a layer of one instance; -1 once let go) until released; the topmost such layer wins, and pan and zoom pause while it is held",
+            "frames": "name to {\"in\": parent, \"x\", \"y\", \"angle\"}: a point p drawn in the frame lies at (x, y) + R(angle)·p in its parent (the scene's if 'in' is absent). Frames chain; a frame in a frame over a table's rows is over its rows too, one pose a row, so a template drawn in it is drawn once a row",
+            "layers": "a list of {\"draw\": primitive, \"in\": frame, \"bind\": attribute to binding, \"grab\": input.pointer block}, drawn first to last. Pressing on an instance of a layer with 'grab' sends that block x and y in the scene's own frame (whatever the layer's frame or view_from), or in the frame 'grab_in' names (a template's layers grab in the frame the template is drawn in, ADR 0113), down and picked (the row id, 0 for a layer of one instance; -1 once let go) until released; the topmost such layer wins, and pan and zoom pause while it is held",
             "view_from": "a frame: the picture is drawn in its coordinates",
         },
         "bindings": bindings,

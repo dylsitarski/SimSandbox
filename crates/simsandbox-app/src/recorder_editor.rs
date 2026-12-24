@@ -1,5 +1,5 @@
-//! The recorder's settings (ADR 0064), opened from its node on the
-//! canvas: how often it saves the model's state, and how much memory it
+//! The recorder's settings (ADR 0064), shown in Definitions when its
+//! node is selected (ADR 0118 point 6): how often it saves the model's state, and how much memory it
 //! may use.
 
 use eframe::egui;
@@ -13,10 +13,11 @@ pub struct RecorderEditor {
     pub problem: Option<String>,
 }
 
-/// What the window asks for.
+/// What the form asks for.
 pub enum Done {
     Apply(RecorderEntry),
-    Close,
+    /// Back to the settings in the file.
+    Revert,
 }
 
 impl RecorderEditor {
@@ -50,53 +51,48 @@ impl RecorderEditor {
         Ok(e)
     }
 
-    /// Draw the window; `Some` when it is applied or closed.
-    pub fn show(&mut self, ctx: &egui::Context) -> Option<Done> {
+    /// The settings it was made from: the file's, until applied.
+    pub fn base(&self) -> &RecorderEntry {
+        &self.entry
+    }
+
+    /// Draw the form; `Some` when it is applied or reverted.
+    pub fn form(&mut self, ui: &mut egui::Ui) -> Option<Done> {
         let mut done = None;
-        let mut open = true;
-        egui::Window::new("Recorder")
-            .open(&mut open)
-            .collapsible(false)
-            .resizable(false)
-            .show(ctx, |ui| {
-                ui.weak("Saves the whole model's state as it runs, so it can be rewound.");
-                egui::Grid::new("recorder settings")
-                    .num_columns(3)
-                    .show(ui, |ui| {
-                        ui.label("Every");
-                        ui.add(egui::TextEdit::singleline(&mut self.every).desired_width(80.0))
-                            .on_hover_text(
-                                "Steps between saved states: fewer is finer rewind, more memory",
-                            );
-                        ui.label("steps");
-                        ui.end_row();
-                        ui.label("Memory");
-                        ui.add(egui::TextEdit::singleline(&mut self.mb).desired_width(80.0))
-                            .on_hover_text(
-                                "Past this, every other saved state is dropped: the whole run \\
-                                 stays reachable, coarser further back",
-                            );
-                        ui.label("MB");
-                        ui.end_row();
-                    });
-                if let Some(p) = &self.problem {
-                    ui.colored_label(ui.visuals().error_fg_color, p);
-                }
-                ui.horizontal(|ui| {
-                    if ui.button("Apply").clicked() {
-                        match self.entry() {
-                            Ok(e) => done = Some(Done::Apply(e)),
-                            Err(p) => self.problem = Some(p),
-                        }
-                    }
-                    if ui.button("Cancel").clicked() {
-                        done = Some(Done::Close);
-                    }
-                });
+        ui.weak("Saves the whole model's state as it runs, so it can be rewound.");
+        egui::Grid::new("recorder settings")
+            .num_columns(3)
+            .show(ui, |ui| {
+                ui.label("Every");
+                ui.add(egui::TextEdit::singleline(&mut self.every).desired_width(80.0))
+                    .on_hover_text(
+                        "Steps between saved states: fewer is finer rewind, more memory",
+                    );
+                ui.label("steps");
+                ui.end_row();
+                ui.label("Memory");
+                ui.add(egui::TextEdit::singleline(&mut self.mb).desired_width(80.0))
+                    .on_hover_text(
+                        "Past this, every other saved state is dropped: the whole run \\
+                         stays reachable, coarser further back",
+                    );
+                ui.label("MB");
+                ui.end_row();
             });
-        if !open {
-            done = Some(Done::Close);
+        if let Some(p) = &self.problem {
+            ui.colored_label(ui.visuals().error_fg_color, p);
         }
+        ui.horizontal(|ui| {
+            if ui.button("Apply").clicked() {
+                match self.entry() {
+                    Ok(e) => done = Some(Done::Apply(e)),
+                    Err(p) => self.problem = Some(p),
+                }
+            }
+            if ui.button("Revert").clicked() {
+                done = Some(Done::Revert);
+            }
+        });
         done
     }
 }

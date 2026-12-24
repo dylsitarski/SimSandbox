@@ -41,7 +41,11 @@ fn value_param(name: &str, unit: Unit, range: [f64; 2], description: &str) -> Pa
         suggested_min: range[0],
         suggested_max: range[1],
         description: description.into(),
-        initial_condition: false,
+        // Set from outside: by a view, a run file or a schedule (ADR 0109).
+        role: simsandbox_core::block::ParamRole::Property,
+        key: false,
+        input: false,
+        shown: true,
     }
 }
 
@@ -51,6 +55,15 @@ impl Input {
             .iter()
             // Each output is its own parameter (ADR 0075).
             .map(|p| PortSpec::output(&p.name, p.unit, Shape::Scalar).depends_on_params(&[&p.name]))
+            // A pointer's position, press and pick go together: one
+            // bundle on the Structure lens (ADR 0109 point 3).
+            .map(|p| {
+                if params.len() > 1 {
+                    p.grouped("pointer")
+                } else {
+                    p
+                }
+            })
             .collect();
         // A value set from outside does not read time (ADR 0083); a
         // pointer follows the hand, so it does not say.
@@ -66,6 +79,7 @@ impl Input {
                 time: TimeSemantics::Stateless,
                 reads_time,
                 instants: None,
+                summary: String::new(),
             },
             method: MethodSpec {
                 name: HELD.into(),

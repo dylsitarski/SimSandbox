@@ -52,15 +52,11 @@ impl SimApp {
                 }
             });
             if ui
-                .button("New model…")
-                .on_hover_text("Type equations and run them")
+                .button("New model")
+                .on_hover_text("An empty model: add blocks on the diagram")
                 .clicked()
             {
-                self.editor = Some(Editor {
-                    block: None,
-                    text: NEW_MODEL.into(),
-                    error: None,
-                });
+                self.new_model();
             }
             ui.separator();
             if ui
@@ -92,6 +88,8 @@ impl SimApp {
                 ui.separator();
                 self.view_menus(ui);
                 self.solving_menu(ui);
+                ui.separator();
+                self.find_field(ui);
             }
             ui.separator();
             match &self.path {
@@ -413,8 +411,135 @@ impl SimApp {
             });
     }
 
-    /// "More views…" and "Data…": add a view, edit the filters.
+    /// "More views…" and "Data…": add a view; add a filter, or open one in
+    /// Definitions (ADR 0118 point 6).
     pub(super) fn view_menus(&mut self, ui: &mut egui::Ui) {
+        if self.session.is_none() {
+            return;
+        }
+        ui.menu_button("More views…", |ui| self.add_view_items(ui))
+            .response
+            .on_hover_text("Add another view of this model, on the Stage");
+        if self.add_views_asked {
+            self.add_views_asked = false;
+            self.add_views_dialog();
+        }
+        ui.menu_button("Data…", |ui| self.data_menu(ui))
+            .response
+            .on_hover_text(
+            "Filters: signals computed from others (such as an energy), and cuts through 2D grids",
+        );
+        self.memory_menu(ui);
+        native_status(ui);
+    }
+
+    /// The Data menu: add a signal or a cut filter, then the filters, each
+    /// opening in Definitions.
+    fn data_menu(&mut self, ui: &mut egui::Ui) {
+        let Some(live) = &self.session else {
+            return;
+        };
+        let (filters, grids) = {
+            let m = live.model();
+            let filters: Vec<(String, String)> = m
+                .filters
+                .iter()
+                .map(|f| (f.name.clone(), f.type_name.clone()))
+                .collect();
+            (filters, m.cut_inputs.clone())
+        };
+        let mut open = None;
+        if ui
+            .button("Add a signal")
+            .on_hover_text(
+                "A signal computed from others, such as an energy: its formula in Definitions",
+            )
+            .clicked()
+        {
+            open = self.add_filter(None);
+            ui.close();
+        }
+        if ui
+            .add_enabled(!grids.is_empty(), egui::Button::new("Add a cut filter"))
+            .on_hover_text("Cut a 2D grid, such as a study's results, into lines a profile shows")
+            .on_disabled_hover_text("Cuts take a 2D grid, such as the results of a study over two parameters; this model has none")
+            .clicked()
+        {
+            open = self.add_filter(grids.first().cloned());
+            ui.close();
+        }
+        if !filters.is_empty() {
+            ui.separator();
+            for (name, kind) in filters {
+                if ui
+                    .button(format!("{name}  ({kind})"))
+                    .on_hover_text("Edit it in Definitions")
+                    .clicked()
+                {
+                    open = Some(name);
+                    ui.close();
+                }
+            }
+        }
+        if let Some(name) = open {
+            self.show_definition(&simsandbox_session::observers::filter_node(&name));
+        }
+    }
+
+    /// Add an expression filter (`grid` `None`: `signalN = t`) or a cut
+    /// filter through `grid`, and return its name. A new cut filter opens
+    /// a profile of its cuts.
+    pub(super) fn add_filter(&mut self, grid: Option<String>) -> Option<String> {
+        let live = self.session.as_ref()?;
+        let (mut entries, history) = (live.model().filters.clone(), live.history());
+        let stem = if grid.is_some() { "cuts" } else { "signal" };
+        let name = {
+            let m = live.model();
+            let taken = |n: &str| {
+                entries.iter().any(|f| f.name == n) || m.file.blocks.iter().any(|b| b.name == n)
+            };
+            let mut k = 1;
+            while taken(&format!("{stem}{k}")) {
+                k += 1;
+            }
+            format!("{stem}{k}")
+        };
+        let entry = match &grid {
+            Some(g) => simsandbox_session::session::default_cut(&history, &name, g),
+            None => simsandbox_file::FilterEntry::expression(&name, "t", Vec::new()),
+        };
+        let outputs = entry.outputs();
+        drop(history);
+        entries.push(entry);
+        match live.call(move |s, _| s.set_filters(entries)) {
+            Ok(Ok(())) => {}
+            Ok(Err(p)) => {
+                self.error = Some(p.join("\n"));
+                return None;
+            }
+            Err(e) => {
+                self.error = Some(e);
+                return None;
+            }
+        }
+        if grid.is_some() {
+            let (m, history) = (live.model(), live.history());
+            let available = m.available(&history);
+            let (lines, coordinate) = outputs.split_at(outputs.len().saturating_sub(1));
+            let bind = [
+                ("y".to_string(), lines.to_vec()),
+                ("x".to_string(), coordinate.to_vec()),
+            ]
+            .into();
+            self.views.add_bound("plot.profile", bind, &available);
+        }
+        self.log.info(format!("Added the filter {name}"));
+        Some(name)
+    }
+
+    /// The views that can be added: each preset that fits the model, and
+    /// "Add views from…" a view file. In "More views…" and the Stage's bar.
+    pub(super) fn add_view_items(&mut self, ui: &mut egui::Ui) {
         let Some(live) = &self.session else {
             return;
         };
@@ -422,46 +547,78 @@ impl SimApp {
         let history = live.history();
         let available = m.available(&history);
         let views = &mut self.views;
-        ui.menu_button("More views…", |ui| {
-            let presets: Vec<_> = views
-                .registry
-                .types()
-                .iter()
-                // Views for other kinds of blocks are not offered at all.
-                .filter(|t| t.applies(&available))
-                .flat_map(|t| {
-                    t.presets
-                        .iter()
-                        .enumerate()
-                        .map(move |(k, p)| (t.name, k, p.label, p.description))
-                })
-                .collect();
-            for (name, k, label, description) in presets {
-                let fits = views.fits(name, k, &available);
-                let r = ui
-                    .add_enabled(fits, egui::Button::new(label))
-                    .on_hover_text(description)
-                    .on_disabled_hover_text("This model records nothing this view can show");
-                if r.clicked() {
-                    views.add(name, k, &available);
-                    ui.close();
+        let presets: Vec<_> = views
+            .registry
+            .types()
+            .iter()
+            // Views for other kinds of blocks are not offered at all.
+            .filter(|t| t.applies(&available))
+            .flat_map(|t| {
+                t.presets
+                    .iter()
+                    .enumerate()
+                    .map(move |(k, p)| (t.name, k, p.label, p.description))
+            })
+            .collect();
+        for (name, k, label, description) in presets {
+            let fits = views.fits(name, k, &available);
+            let r = ui
+                .add_enabled(fits, egui::Button::new(label))
+                .on_hover_text(description)
+                .on_disabled_hover_text("This model records nothing this view can show");
+            if r.clicked() {
+                views.add(name, k, &available);
+                ui.close();
+            }
+        }
+        // The pictures parts offer (ADR 0114 point 4): blocks' and used
+        // models', each into a new view or a scene of its unit.
+        let pictures: Vec<String> = views.pictures().into_iter().map(String::from).collect();
+        let mut draw = None;
+        if !pictures.is_empty() {
+            ui.separator();
+            ui.weak("Pictures");
+            let targets = super::views::PictureTargets::of(views);
+            for p in &pictures {
+                if let Some(d) = targets.menu(ui, p, p) {
+                    draw = Some(d);
                 }
             }
-        })
-        .response
-        .on_hover_text("Add another view of this model");
+        }
+        drop(history);
+        if let Some((template, into)) = draw {
+            self.stage_draw(&template, into);
+            ui.close();
+        }
+        ui.separator();
         if ui
-            .button("Data…")
+            .button("Add views from…")
             .on_hover_text(
-                "Filters: signals computed from others (such as an energy), and cuts through 2D grids",
+                "A view file's templates and views (*.ssbv.json, ADR 0113), added to this model's",
             )
             .clicked()
         {
-            self.signals_editor = Some(SignalsEditor::new(&m));
+            self.add_views_asked = true;
+            ui.close();
         }
-        drop(history);
-        self.memory_menu(ui);
-        native_status(ui);
+    }
+
+    /// "Add views from…": a view file chosen in the system file dialog,
+    /// added as an edit (undone as any other).
+    pub(super) fn add_views_dialog(&mut self) {
+        let mut dialog = rfd::FileDialog::new()
+            .set_title("Add views from a view file")
+            .add_filter("SimSandbox views", &["json"]);
+        if let Some(dir) = self.path.as_deref().and_then(Path::parent) {
+            dialog = dialog.set_directory(dir);
+        }
+        let Some(path) = dialog.pick_file() else {
+            return;
+        };
+        match std::fs::read_to_string(&path) {
+            Ok(text) => self.edit_at(Scope::Model, Edit::AddViews { text }),
+            Err(e) => self.error = Some(format!("{}: {e}", path.display())),
+        }
     }
 
     /// "Memory…" (ADR 0062 step 5): what the recordings hold, part by
@@ -540,6 +697,25 @@ impl SimApp {
                 }
             });
             return;
+        }
+        // Undo and redo, from any pane (ADR 0118): not while typing, where
+        // the field has its own.
+        if self.session.is_some() && !ui.ctx().egui_wants_keyboard_input() {
+            let redo = KeyboardShortcut::new(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z);
+            let redo_y = KeyboardShortcut::new(Modifiers::COMMAND, Key::Y);
+            let undo = KeyboardShortcut::new(Modifiers::COMMAND, Key::Z);
+            let step = ui.input_mut(|i| {
+                if i.consume_shortcut(&redo) || i.consume_shortcut(&redo_y) {
+                    Some(false)
+                } else if i.consume_shortcut(&undo) {
+                    Some(true)
+                } else {
+                    None
+                }
+            });
+            if let Some(back) = step {
+                self.undo_step(back);
+            }
         }
         // The more specific shortcut first, so Ctrl+Shift+S is not taken as Ctrl+S.
         if ui.input_mut(|i| i.consume_shortcut(&save_as)) && self.session.is_some() {

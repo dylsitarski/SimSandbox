@@ -307,6 +307,7 @@ impl Diagram {
                                 name: r.clone(),
                                 unit,
                                 shape,
+                                group: None,
                             }
                         })
                         .collect();
@@ -326,6 +327,7 @@ impl Diagram {
                             name: RECORD.into(),
                             unit: String::new(),
                             shape: Shape::Scalar,
+                            group: None,
                         }],
                         outputs,
                         at: pr.canvas.unwrap_or_default(),
@@ -347,6 +349,7 @@ impl Diagram {
                                     .then(|| ("feeds".to_string(), "model".to_string())),
                             )
                             .collect(),
+                        ..Default::default()
                     });
                 }
             }
@@ -369,6 +372,7 @@ impl Diagram {
                         } else {
                             Shape::Scalar
                         },
+                        group: None,
                     })
                     .collect();
                 // Outputs are bound by name, wherever the filter runs.
@@ -410,6 +414,7 @@ impl Diagram {
                         })
                         .chain(on_probe.then(|| ("clock".to_string(), "own".to_string())))
                         .collect(),
+                    ..Default::default()
                 });
                 let keys = filter_reads(f)
                     .into_iter()
@@ -438,6 +443,7 @@ impl Diagram {
                     name: s,
                     unit,
                     shape,
+                    group: None,
                 });
             }
             self.nodes[i].inputs = inputs;
@@ -478,6 +484,7 @@ impl Diagram {
                         name,
                         unit: String::new(),
                         shape: Shape::Scalar,
+                        group: None,
                     })
                     .collect(),
                 outputs: Vec::new(),
@@ -492,6 +499,7 @@ impl Diagram {
                 reachable: Vec::new(),
                 status: None,
                 settings: Default::default(),
+                ..Default::default()
             });
         }
         if let Some(r) = &file.controls.recorder {
@@ -511,6 +519,7 @@ impl Diagram {
                 reachable: Vec::new(),
                 status: None,
                 settings: Default::default(),
+                ..Default::default()
             });
         }
         // Probes feeding blocks (ADR 0063): model wires, a value held
@@ -828,6 +837,7 @@ fn apply_model(file: &mut ModelFile, registry: &Registry, edit: &Edit) -> Result
                 file.connections.push(ConnectionEntry {
                     from: from.clone(),
                     to: to.clone(),
+                    agent: false,
                 });
                 return Ok(format!(
                     "{to} reads {signal} as probe {probe} samples it, held between samples"
@@ -1055,7 +1065,7 @@ fn apply_model(file: &mut ModelFile, registry: &Registry, edit: &Edit) -> Result
             f.canvas = Some(at.map(tidy));
             file.controls.filters.push(f);
             Ok(format!(
-                "Added the filter {name} (edit its formula in Data…)"
+                "Added the filter {name} (edit its formula in Definitions)"
             ))
         }
         Edit::SetFilterWhen { filter, any } => {
@@ -1115,13 +1125,8 @@ fn apply_model(file: &mut ModelFile, registry: &Registry, edit: &Edit) -> Result
         Edit::AddView { type_name, at } => {
             file.controls.views.push(ViewEntry {
                 type_name: type_name.clone(),
-                bind: BTreeMap::new(),
-                style: BTreeMap::new(),
-                camera: None,
-                selection: None,
                 canvas: Some(at.map(tidy)),
-                probe: None,
-                scene: Default::default(),
+                ..Default::default()
             });
             Ok(format!("Added a {type_name} view"))
         }
@@ -1300,7 +1305,7 @@ fn scene_input(
                 .is_some_and(|a| a.default == Unbound::Required);
             if required {
                 return Err(format!(
-                    "layer {layer}'s {attr} is required: bind it to a number or another signal in the Inspector"
+                    "layer {layer}'s {attr} is required: bind it to a number or another signal in Definitions"
                 ));
             }
             l.bind.remove(attr);
@@ -1568,6 +1573,7 @@ fn promote(
         file.connections.push(ConnectionEntry {
             from: source.clone(),
             to: format!("{block}.{input}"),
+            agent: false,
         });
     }
     file.controls.filters.remove(k);
@@ -1783,7 +1789,7 @@ mod tests {
             .iter()
             .any(|w| w.signal == "lorenz.xyz[0]" && d.nodes[w.from.0].name == "lorenz"));
         let d = observed(&file("Platoon"));
-        let w = d.wires.iter().find(|w| w.signal == "car1/car.v").unwrap();
+        let w = d.wires.iter().find(|w| w.signal == "car1/v").unwrap();
         assert_eq!(w.from_name, "car1.v");
     }
 

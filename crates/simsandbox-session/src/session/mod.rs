@@ -77,10 +77,19 @@ pub struct ParamRow {
     pub description: String,
     pub suggested: [f64; 2],
     pub initial_condition: bool,
+    /// What kind of value it is (ADR 0109); a declared parameter's is
+    /// [`ParamRole::Property`](simsandbox_core::block::ParamRole).
+    pub role: simsandbox_core::block::ParamRole,
+    /// Suggested by its Block type as one that matters (ADR 0109); a
+    /// model's own key parameters are its pinned controls.
+    pub suggested_key: bool,
     pub value: f64,
     /// The signal driving it (ADR 0075), `block.port`: then its value is
     /// that signal's, not set by hand.
     pub driven: Option<String>,
+    /// An input with a default (ADR 0115): its type's, or listed in its
+    /// block's `inputs`; a wire may feed it.
+    pub input: bool,
 }
 
 /// The parameters of `model` driven by wires, as `block.param` to the
@@ -196,6 +205,8 @@ impl Session {
         // Where a run only data drives ends (ADR 0067 step 4).
         let data_end = crate::run::data_end(&loaded.model);
         let sim = Simulator::new(loaded.model, 0.0).map_err(|e| e.to_string())?;
+        // What the blocks offer to draw (ADR 0114).
+        let block_templates = block_pictures(sim.model(), &loaded.ids);
         let schedule: Vec<InputEvent> = loaded
             .file
             .run
@@ -224,7 +235,12 @@ impl Session {
             ids: loaded.ids,
             groups: loaded.groups,
             warnings,
-            recording: Recording::new(&start_file.controls.views),
+            // What the views read, as they draw: templates put in place
+            // (ADR 0113).
+            recording: Recording::new(&shown_views(
+                &start_file.controls.views,
+                &templates_with(&start_file, &block_templates),
+            )),
             probes: Probes::default(),
             catalogue,
             rewind: Rewind::new(start_file.controls.recorder.clone(), sim.snapshot()),
@@ -258,7 +274,10 @@ impl Session {
                 .push(format!("controls.filters.{p}; ignored"));
         }
         // The parameters the file's scenes bind are recorded (ADR 0102).
-        let reads = recording::view_reads(&session.file.controls.views);
+        let reads = recording::view_reads(&shown_views(
+            &session.file.controls.views,
+            &session.templates(),
+        ));
         session.catalogue.set_param_reads(&reads);
         // No probes yet: they are loaded next, and the filters that read
         // them with them.
@@ -366,6 +385,13 @@ impl Session {
         self.sim.model()
     }
 
+    /// Every template this model can draw (ADR 0113, ADR 0114): the
+    /// file's, those its used models offer (`left/cartpole`), and those
+    /// its blocks offer (`cartpole/bodies`, `left/cartpole/bodies`).
+    pub fn templates(&self) -> BTreeMap<String, serde_json::Value> {
+        templates_with(&self.file, &block_pictures(self.sim_model(), &self.ids))
+    }
+
     /// Each activated use (ADR 0088), by path: whether it is held now
     /// and how often it has started again since the run began.
     pub fn activations(&self) -> Vec<(String, bool, u64)> {
@@ -378,6 +404,74 @@ impl Session {
 
     /// Every parameter: the declared ones (the model's, then each
     /// instance's), then every block's in flat block order.
+    /// The ports block `block`'s node shows (ADR 0115 point 5), in its
+    /// type's order, inputs with defaults after its ports: those its `show`
+    /// lists, else those its type suggests (and parameters the model made
+    /// inputs); and every wired one.
+    pub fn shown_ports(&self, block: &str) -> Vec<String> {
+        let (Some(entry), Some(&id)) = (
+            self.flat.blocks.iter().find(|b| b.name == block),
+            self.ids.get(block),
+        ) else {
+            return Vec::new();
+        };
+        let Ok(b) = self.sim.model().block(id) else {
+            return Vec::new();
+        };
+        let spec = b.spec();
+        let wired = |name: &str| {
+            let key = format!("{block}.{name}");
+            self.flat
+                .connections
+                .iter()
+                .any(|c| c.to == key || c.from == key)
+        };
+        let chosen = |name: &str, suggested: bool| {
+            entry.show.iter().any(|s| s == name)
+                || (entry.show.is_empty() && suggested)
+                || wired(name)
+        };
+        let ports = spec
+            .ports
+            .iter()
+            .filter(|p| chosen(&p.name, p.shown))
+            .map(|p| p.name.clone());
+        let inputs = spec
+            .params
+            .iter()
+            .filter(|p| p.input || entry.inputs.contains(&p.name))
+            .filter(|p| chosen(&p.name, p.shown || entry.inputs.contains(&p.name)))
+            .map(|p| p.name.clone());
+        ports.chain(inputs).collect()
+    }
+
+    /// A block's scalar outputs now, by name, each with its unit (the
+    /// first value of one that is not scalar).
+    pub fn outputs_of(&self, block: &str) -> Vec<(String, f64, String)> {
+        let Some(&id) = self.ids.get(block) else {
+            return Vec::new();
+        };
+        let model = self.sim.model();
+        let (Ok(b), Some(values)) = (model.block(id), self.sim.outputs_of(id)) else {
+            return Vec::new();
+        };
+        let mut at = 0;
+        let mut out = Vec::new();
+        for p in b.spec().outputs() {
+            let n = p.shape.len();
+            if let Some(&v) = values.get(at) {
+                let unit = if p.unit == simsandbox_core::units::Unit::DIMENSIONLESS {
+                    String::new()
+                } else {
+                    p.unit.to_string()
+                };
+                out.push((p.name.clone(), v, unit));
+            }
+            at += n;
+        }
+        out
+    }
+
     pub fn params(&self) -> Vec<ParamRow> {
         let model = self.sim.model();
         let mut rows = Vec::new();
@@ -399,8 +493,11 @@ impl Session {
                 description: d.description.clone(),
                 suggested: d.range.unwrap_or_else(|| suggested_range(d.value)),
                 initial_condition: false,
+                role: simsandbox_core::block::ParamRole::Property,
+                suggested_key: false,
                 value: d.value,
                 driven: None,
+                input: false,
             });
         }
         for entry in &self.flat.blocks {
@@ -425,9 +522,12 @@ impl Session {
                     },
                     description: p.description.clone(),
                     suggested: [p.suggested_min, p.suggested_max],
-                    initial_condition: p.initial_condition,
+                    initial_condition: p.initial_condition(),
+                    role: p.role,
+                    suggested_key: p.key,
                     value,
                     driven: None,
+                    input: p.input || entry.inputs.contains(&p.name),
                 });
             }
         }
@@ -727,6 +827,28 @@ impl Session {
         result.map(|_| ())
     }
 
+    /// Set the ports block `block`'s node shows (ADR 0115 point 5), at
+    /// `scope`, in the file and in what runs; nothing restarts, as for a
+    /// node's place.
+    pub fn set_show_in(
+        &mut self,
+        scope: &crate::diagram::Scope,
+        block: &str,
+        ports: Vec<String>,
+    ) -> Result<(), String> {
+        let mut file = std::mem::take(&mut self.file);
+        let edit = crate::diagram::Edit::ShowPorts {
+            block: block.into(),
+            ports: ports.clone(),
+        };
+        let result = crate::diagram::apply_in(&mut file, scope, &Registry::new(), &edit);
+        self.file = file;
+        if let Some(b) = self.flat.blocks.iter_mut().find(|b| b.name == block) {
+            b.show = ports;
+        }
+        result.map(|_| ())
+    }
+
     /// Whether any block starts from a saved state instead of its
     /// parameters.
     pub fn has_start_states(&self) -> bool {
@@ -939,3 +1061,51 @@ pub(crate) fn short(v: f64) -> String {
 
 #[cfg(test)]
 mod tests;
+
+/// The pictures the loaded blocks offer (ADR 0114), as templates by
+/// `BLOCK/NAME` (a block in a used model under its path). A picture whose
+/// text is not JSON is left out (`check` reports it).
+pub fn block_pictures(
+    model: &simsandbox_core::graph::Model,
+    ids: &BTreeMap<String, simsandbox_core::graph::BlockId>,
+) -> BTreeMap<String, serde_json::Value> {
+    let mut out = BTreeMap::new();
+    for (name, &id) in ids {
+        let Some(p) = model.block(id).ok().and_then(|b| b.as_pictures()) else {
+            continue;
+        };
+        for picture in p.pictures() {
+            if let Ok(t) = simsandbox_file::templates::block_template(&picture.template) {
+                out.insert(format!("{name}/{}", picture.name), t);
+            }
+        }
+    }
+    out
+}
+
+/// The file's templates and its used models', with its blocks' pictures.
+/// The views a model opens with, templates put in place: those it
+/// writes, or if none its blocks' pictures (ADR 0114 point 4), so what
+/// they bind is recorded without a window.
+fn shown_views(
+    written: &[ViewEntry],
+    templates: &BTreeMap<String, serde_json::Value>,
+) -> Vec<ViewEntry> {
+    if written.is_empty() {
+        let pictures = crate::views::default_pictures(templates);
+        simsandbox_file::templates::expand_all(&pictures, templates)
+    } else {
+        simsandbox_file::templates::expand_all(written, templates)
+    }
+}
+
+fn templates_with(
+    file: &simsandbox_file::ModelFile,
+    blocks: &BTreeMap<String, serde_json::Value>,
+) -> BTreeMap<String, serde_json::Value> {
+    let mut all = simsandbox_file::compose::templates_in(file, file.folder.as_deref());
+    for (k, v) in blocks {
+        all.entry(k.clone()).or_insert_with(|| v.clone());
+    }
+    all
+}

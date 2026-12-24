@@ -1,88 +1,11 @@
-//! The Data window's contents (ADR 0030, ADR 0032): derived expressions
-//! and cut filters through 2D grids, edited on a working copy.
+//! A cut filter's form (ADR 0032), shown in Definitions when the filter is
+//! selected (ADR 0118 point 6).
 
 use super::*;
 
-/// The Data window's contents: expressions, then cuts.
-pub(super) fn data_editor(ui: &mut egui::Ui, ed: &mut SignalsEditor, history: &History, m: &Model) {
-    ui.heading("Signals");
-    ui.label(
-        "Each signal is computed from plotted signals (a.x, lorenz.xyz[0]), other signals \
-         here, parameters (a.k) and t, using the same operators and functions as equations.",
-    );
-    let mut remove = None;
-    // Fixed sizes: inside a grid the text boxes collapsed to a few
-    // characters.
-    let height = ui.spacing().interact_size.y;
-    for (k, (name, text)) in ed.exprs.iter_mut().enumerate() {
-        ui.horizontal(|ui| {
-            ui.add_sized([120.0, height], egui::TextEdit::singleline(name));
-            ui.label("=");
-            let width = (ui.available_width() - 30.0).max(200.0);
-            ui.add_sized(
-                [width, height],
-                egui::TextEdit::singleline(text).code_editor(),
-            );
-            if ui.small_button("×").on_hover_text("Remove").clicked() {
-                remove = Some(k);
-            }
-        });
-    }
-    if let Some(k) = remove {
-        ed.exprs.remove(k);
-    }
-    if ui.button("Add signal").clicked() {
-        ed.exprs
-            .push((format!("signal{}", ed.exprs.len() + 1), String::new()));
-    }
-    ui.weak(format!("Signals: {}", m.scalars.join(", ")));
-
-    let inputs = &m.cut_inputs;
-    ui.add_space(8.0);
-    ui.heading("Cuts");
-    if inputs.is_empty() {
-        ui.weak("Cuts take a 2D grid, such as the results of a study over two parameters; this model has none.");
-        return;
-    }
-    ui.label(
-        "Each cut filter cuts a 2D grid into lines, one per cut, which profiles and plots can \
-         show. Cuts run along x at fixed y values, along y at fixed x values, or along free lines.",
-    );
-    let mut remove = None;
-    for (k, c) in ed.cuts.iter_mut().enumerate() {
-        if cut_form(ui, k, c, history, inputs, height) {
-            remove = Some(k);
-        }
-    }
-    if let Some(k) = remove {
-        ed.cuts.remove(k);
-    }
-    ui.separator();
-    if ui
-        .button("Add cut filter")
-        .on_hover_text("Cut a 2D grid into lines")
-        .clicked()
-    {
-        let mut n = ed.cuts.len() + 1;
-        while ed.cuts.iter().any(|c| c.name == format!("cuts{n}")) {
-            n += 1;
-        }
-        let entry =
-            simsandbox_session::session::default_cut(history, &format!("cuts{n}"), &inputs[0]);
-        let object = serde_json::Value::Object(entry.settings.into_iter().collect());
-        if let Ok(settings) = serde_json::from_value(object) {
-            ed.cuts.push(CutEdit {
-                name: format!("cuts{n}"),
-                input: inputs[0].clone(),
-                settings,
-            });
-        }
-    }
-}
-
 /// One cut filter: its name, the grid it cuts, how, and between cells;
 /// then where its lines run. Returns whether it is to be removed.
-fn cut_form(
+pub(super) fn cut_form(
     ui: &mut egui::Ui,
     k: usize,
     c: &mut CutEdit,

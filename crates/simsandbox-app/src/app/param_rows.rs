@@ -1,4 +1,4 @@
-//! Parameter rows and value fields, shared by the inspector, the Controls
+//! Parameter rows and value fields, shared by Definitions, the Controls
 //! and view styles: typed values and formulas (ADR 0056), sliders that
 //! apply on release (ADR 0037), pins (ADR 0012), several uses side by side
 //! and the values of blocks not running yet.
@@ -25,7 +25,7 @@ pub(super) struct Edits<'a> {
 /// not edited; right-click a name to give every use the first one's value.
 pub(super) fn uses_table(
     ui: &mut egui::Ui,
-    t: &crate::inspector::UsesTable,
+    t: &crate::params::UsesTable,
     pins: &BTreeMap<String, simsandbox_file::ParamControl>,
     edits: Edits<'_>,
 ) {
@@ -50,8 +50,37 @@ pub(super) fn uses_table(
                 }
                 ui.end_row();
             }
+            let mut divided = false;
             for (name, cells) in &t.rows {
                 let first = cells.iter().flatten().next();
+                // A value inside a used model: read here, changed through
+                // its model (ADR 0110 point 6).
+                if let Some(f) = first.filter(|r| is_inside(r)) {
+                    if !divided {
+                        divided = true;
+                        ui.weak("inside")
+                            .on_hover_text("Values inside the model used: right-click one to expose it as a parameter of the model, or to change it in the model for every use");
+                        ui.end_row();
+                    }
+                    let response = ui.label(name).on_hover_text(inside_hover(f));
+                    response.context_menu(|ui| {
+                        inside_menu(ui, f, text, file, error);
+                        pin_items(ui, cells, pins, controls);
+                    });
+                    ui.weak(f.unit.as_str());
+                    for cell in cells {
+                        match cell {
+                            Some(r) => {
+                                ui.weak(shown_value(r)).on_hover_text(inside_hover(r));
+                            }
+                            None => {
+                                ui.weak("—");
+                            }
+                        }
+                    }
+                    ui.end_row();
+                    continue;
+                }
                 let starting = first.is_some_and(|r| r.initial_condition);
                 let label = if starting {
                     format!("{name} ↻")
@@ -89,19 +118,7 @@ pub(super) fn uses_table(
                             ui.close();
                         }
                     }
-                    for r in cells.iter().flatten() {
-                        let mut c = pins.get(&r.key).cloned().unwrap_or_default();
-                        let pinned = c.pinned();
-                        let label = match pinned {
-                            true => format!("Unpin {} from the Controls", r.key),
-                            false => format!("Pin {} to the Controls", r.key),
-                        };
-                        if ui.button(label).clicked() {
-                            c.set_pinned(!pinned);
-                            controls.push((r.key.clone(), c));
-                            ui.close();
-                        }
-                    }
+                    pin_items(ui, cells, pins, controls);
                 });
                 ui.weak(first.map_or("", |r| r.unit.as_str()));
                 for cell in cells {
@@ -128,10 +145,97 @@ pub(super) fn uses_table(
         });
 }
 
+/// Pin or unpin each use's row.
+fn pin_items(
+    ui: &mut egui::Ui,
+    cells: &[Option<ParamRow>],
+    pins: &BTreeMap<String, simsandbox_file::ParamControl>,
+    controls: &mut Vec<(String, simsandbox_file::ParamControl)>,
+) {
+    for r in cells.iter().flatten() {
+        let mut c = pins.get(&r.key).cloned().unwrap_or_default();
+        let pinned = c.pinned();
+        let label = match pinned {
+            true => format!("Unpin {} from the Controls", r.key),
+            false => format!("Pin {} to the Controls", r.key),
+        };
+        if ui.button(label).clicked() {
+            c.set_pinned(!pinned);
+            controls.push((r.key.clone(), c));
+            ui.close();
+        }
+    }
+}
+
+/// Whether a row is a value inside a used model (`car1/car.c`), not a
+/// parameter the model declares (`car1.mass`).
+pub(super) fn is_inside(r: &ParamRow) -> bool {
+    r.owner.contains('/')
+}
+
+fn shown_value(r: &ParamRow) -> String {
+    let v = format_value(r.value);
+    match (&r.driven, &r.formula) {
+        (Some(d), _) => format!("from {d}"),
+        (None, Some(f)) => format!("{v} (= {f})"),
+        _ => v,
+    }
+}
+
+fn inside_hover(r: &ParamRow) -> String {
+    let use_name = r.owner.split('/').next().unwrap_or("");
+    format!(
+        "{}\nInside {use_name}'s model: a use changes it only through its model's parameters (ADR 0110). Right-click to expose it as one, or to change it in the model for every use. Pinned, it is an experiment's slider (ADR 0112).",
+        r.description
+    )
+}
+
+/// Expose a value inside a used model, or change it there for every use.
+fn inside_menu(
+    ui: &mut egui::Ui,
+    r: &ParamRow,
+    text: &mut HashMap<String, String>,
+    file: &mut Vec<(Scope, Edit)>,
+    error: &mut Option<String>,
+) {
+    if ui
+        .button("Expose as a parameter of its model")
+        .on_hover_text("Each use then sets its own value")
+        .clicked()
+    {
+        file.push((Scope::Model, Edit::ExposeInside { key: r.key.clone() }));
+        ui.close();
+    }
+    ui.horizontal(|ui| {
+        ui.label("In the model, for every use:");
+        let key = format!("inside:{}", r.key);
+        let entry = text
+            .entry(key.clone())
+            .or_insert_with(|| format_value(r.value));
+        let response = ui.add(egui::TextEdit::singleline(entry).desired_width(70.0));
+        if response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+            match entry.trim().parse::<f64>() {
+                Ok(value) => {
+                    file.push((
+                        Scope::Model,
+                        Edit::SetInside {
+                            key: r.key.clone(),
+                            value,
+                        },
+                    ));
+                    text.remove(&key);
+                    ui.close();
+                }
+                Err(_) => *error = Some(format!("'{}' is not a number", entry.trim())),
+            }
+        }
+    });
+}
+
 /// Where a parameter row is drawn.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Place {
-    /// The inspector's tree: a pin button.
+    /// In Definitions: a pin button.
     Tree,
     /// The Controls: the slider toggle and the pin button.
     Controls,
@@ -170,7 +274,17 @@ pub(super) fn param_row(
     if let Some(v) = used_by {
         hover.push_str(&format!("\nRead by formulas: {}", v.join(", ")));
     }
-    ui.label(&row.name).on_hover_text(hover).context_menu(|ui| {
+    // A row a search went to is marked, and scrolled to (ADR 0118).
+    let name = ui.label(&row.name);
+    if super::find::is_found(ui, &row.key, &name) {
+        ui.painter().rect_stroke(
+            name.rect.expand(2.0),
+            2.0,
+            egui::Stroke::new(2.0, ui.visuals().selection.stroke.color),
+            egui::StrokeKind::Outside,
+        );
+    }
+    name.on_hover_text(hover).context_menu(|ui| {
         let label = if control.pinned() {
             "Unpin from the Controls"
         } else {
@@ -299,33 +413,6 @@ pub(super) fn pin_button(ui: &mut egui::Ui, control: &mut simsandbox_file::Param
         .clicked()
     {
         control.set_pinned(!pinned);
-    }
-}
-
-/// Parameter rows nested by path: this level's in a grid, then each
-/// level inside, collapsed, by name (ADR 0066 step 4b).
-pub(super) fn nested_rows(
-    ui: &mut egui::Ui,
-    n: &crate::inspector::Nested,
-    salt: &str,
-    row: &mut dyn FnMut(&mut egui::Ui, &str, &simsandbox_session::session::ParamRow),
-) {
-    if !n.rows.is_empty() {
-        egui::Grid::new(("params", salt))
-            .num_columns(4)
-            .spacing([6.0, 4.0])
-            .show(ui, |ui| {
-                for (name, r) in &n.rows {
-                    row(ui, name, r);
-                }
-            });
-    }
-    for (name, inner) in &n.inner {
-        let salt = format!("{salt}/{name}");
-        egui::CollapsingHeader::new(name)
-            .id_salt(("nested", &salt))
-            .default_open(false)
-            .show(ui, |ui| nested_rows(ui, inner, &salt, row));
     }
 }
 

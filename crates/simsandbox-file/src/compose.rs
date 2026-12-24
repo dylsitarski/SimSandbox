@@ -106,6 +106,9 @@ pub struct Composition {
     /// Digests of the used files and the data they read.
     pub data: BTreeMap<String, String>,
     pub warnings: Vec<String>,
+    /// Older forms converted as the file was read: reaching inside a used
+    /// model became its interface (ADR 0110).
+    pub conversions: Vec<String>,
 }
 
 impl Composition {
@@ -445,6 +448,7 @@ pub fn expose_inputs(model: &mut ModelFile) -> Vec<String> {
             model.connections.push(crate::ConnectionEntry {
                 from: format!("{}.y", i.name),
                 to: t,
+                agent: false,
             });
         }
     }
@@ -669,7 +673,12 @@ pub fn load_composition(
     registry: &Registry,
     folder: Option<&Path>,
 ) -> Result<Composition, FileError> {
-    let (file, warnings) = ModelFile::from_json(text)?;
+    // What reaches inside a used model goes through its interface
+    // (ADR 0110): older forms convert first.
+    let enc = crate::encapsulate::encapsulate(text, registry, folder)?;
+    let text = enc.text.as_str();
+    let (file, mut warnings) = ModelFile::from_json(text)?;
+    warnings.extend(enc.warnings);
     runs_alone(&file)?;
     if !file.blocks.iter().any(BlockEntry::is_use) {
         return Err(invalid("blocks", "this model uses no model files"));
@@ -737,6 +746,7 @@ pub fn load_composition(
         loops,
         data: l.data,
         warnings: l.warnings,
+        conversions: enc.conversions,
     })
 }
 
@@ -764,6 +774,10 @@ pub fn load_merged_with(
     folder: Option<&Path>,
 ) -> Result<(Loaded, Composition), FileError> {
     let c = load_composition(text, registry, folder)?;
+    // The file in its encapsulated form (ADR 0110), converted as
+    // `load_composition` converted it.
+    let enc = crate::encapsulate::encapsulate(text, registry, folder)?;
+    let text = enc.text.as_str();
     let (file, _) = ModelFile::from_json(text)?;
     runs_alone(&file)?;
     let folder = folder
@@ -816,6 +830,23 @@ pub fn load_merged_with(
         for r in &mut p.record {
             *r = flat(r);
         }
+    }
+    // Views and filters may read what a used model offers by its name
+    // (`car1/v`, ADR 0110): checked against the output it stands for. The
+    // file keeps the name, which the session records too.
+    for list in ["views", "filters"] {
+        let Some(found) = serde_json::to_value(&merged.controls)
+            .ok()
+            .and_then(|mut c| c.get_mut(list).map(serde_json::Value::take))
+        else {
+            continue;
+        };
+        let mut found = found;
+        map_strings(&mut found, &|s| aliases.contains_key(s).then(|| flat(s)));
+        let mut controls =
+            serde_json::to_value(&merged.controls).map_err(|e| invalid("controls", e))?;
+        controls[list] = found;
+        merged.controls = serde_json::from_value(controls).map_err(|e| invalid("controls", e))?;
     }
     let shortest = c
         .domains
@@ -899,6 +930,11 @@ pub fn load_merged_with(
     let mut written = file;
     written.folder = folder;
     loaded.file = written;
+    for conv in &c.conversions {
+        if !loaded.conversions.contains(conv) {
+            loaded.conversions.push(conv.clone());
+        }
+    }
     // What the uses' own loading noticed, such as a used model's sample
     // not run (ADR 0070).
     for w in &c.warnings {
@@ -907,6 +943,20 @@ pub fn load_merged_with(
         }
     }
     Ok((loaded, c))
+}
+
+/// Replace each string under `v` that `f` maps.
+fn map_strings(v: &mut serde_json::Value, f: &dyn Fn(&str) -> Option<String>) {
+    match v {
+        serde_json::Value::String(s) => {
+            if let Some(n) = f(s) {
+                *s = n;
+            }
+        }
+        serde_json::Value::Array(a) => a.iter_mut().for_each(|x| map_strings(x, f)),
+        serde_json::Value::Object(o) => o.values_mut().for_each(|x| map_strings(x, f)),
+        _ => {}
+    }
 }
 
 fn digest(bytes: &[u8]) -> String {
@@ -1026,6 +1076,44 @@ pub fn used_model(
     };
     model.folder.clone_from(&inner);
     Ok((model, at, inner))
+}
+
+/// Every template a model can draw (ADR 0113): its own by name, and
+/// those each model it uses offers, by path (`rig1/cartpole`,
+/// `vehicle/plant/car`), to any depth. A use whose model cannot be read
+/// offers none (loading reports why).
+pub fn templates_in(
+    file: &ModelFile,
+    folder: Option<&Path>,
+) -> BTreeMap<String, serde_json::Value> {
+    fn walk(
+        file: &ModelFile,
+        folder: Option<&Path>,
+        prefix: &str,
+        depth: usize,
+        out: &mut BTreeMap<String, serde_json::Value>,
+    ) {
+        for (n, t) in &file.templates {
+            out.insert(format!("{prefix}{n}"), t.clone());
+        }
+        if depth >= 16 {
+            return;
+        }
+        for u in file.blocks.iter().filter(|b| b.is_use()) {
+            if let Ok((model, _, inner)) = used_model(u, folder) {
+                walk(
+                    &model,
+                    inner.as_deref(),
+                    &format!("{prefix}{}/", u.name),
+                    depth + 1,
+                    out,
+                );
+            }
+        }
+    }
+    let mut out = BTreeMap::new();
+    walk(file, folder, "", 0, &mut out);
+    out
 }
 
 /// Whether the use `u` (in a file saved in `folder`) runs on its user's
@@ -1193,6 +1281,7 @@ pub fn convert_some_subsystems(file: &mut ModelFile, names: &[String]) -> bool {
                 def.connections.push(crate::ConnectionEntry {
                     from: format!("{}.y", port.name),
                     to: to.clone(),
+                    agent: false,
                 });
             }
         }
@@ -2210,6 +2299,7 @@ impl Loader<'_> {
                 up.push(crate::ConnectionEntry {
                     from: format!("probe:{renamed}.{}/{signal}", u.name),
                     to,
+                    agent: false,
                 });
             }
             file.connections.extend(up);

@@ -65,9 +65,12 @@ fn schema() -> &'static str {
 /// Check a model file: a JSON report with `ok`, `errors` (each with a
 /// `path` or `line` and `column`), `warnings`, parameters and what it
 /// records.
+/// With `agent`, also what agents must write for the parts they made
+/// (ADR 0107), each an error at its path.
 #[pyfunction]
-fn check(py: Python<'_>, text: &str) -> String {
-    py.detach(|| json(&catalogue::check(text, &registry())))
+#[pyo3(signature = (text, agent = false))]
+fn check(py: Python<'_>, text: &str, agent: bool) -> String {
+    py.detach(|| json(&catalogue::check_with(text, &registry(), agent)))
 }
 
 /// The hash a run file records of its model (ADR 0059): SHA-256 of the
@@ -105,6 +108,42 @@ fn run_file(text: &str) -> PyResult<String> {
     simsandbox_session::runs::RunFile::from_json(text)
         .map(|run| run.to_json())
         .map_err(|e| ModelError::new_err(e.to_string()))
+}
+
+/// A model's card (ADR 0107): Markdown, or with `json` the card as JSON
+/// text. Raises `ModelError` if the model cannot load.
+#[pyfunction]
+#[pyo3(signature = (text, json = false, part = "", depth = 1))]
+fn explain(text: &str, json: bool, part: &str, depth: usize) -> PyResult<String> {
+    let r = registry();
+    let folder = simsandbox_core::registry::current_folder();
+    let s = simsandbox_session::Session::load_in("model", text, &r, folder.as_deref())
+        .map_err(ModelError::new_err)?;
+    let card = simsandbox_session::card::card_at(
+        &s,
+        &|t| r.info(t).map(|i| i.summary.clone()),
+        part.trim_matches('/'),
+        depth.max(1),
+    )
+    .map_err(ModelError::new_err)?;
+    Ok(if json {
+        card.to_string()
+    } else {
+        simsandbox_session::card::markdown(&card)
+    })
+}
+
+/// A block of the model where it is defined, with its values at the start
+/// (ADR 0108), as JSON: as `explain --definition` prints it.
+#[pyfunction]
+fn definition(text: &str, block: &str) -> PyResult<String> {
+    let r = registry();
+    let folder = simsandbox_core::registry::current_folder();
+    let s = simsandbox_session::Session::load_in("model", text, &r, folder.as_deref())
+        .map_err(ModelError::new_err)?;
+    simsandbox_session::definition::definition(&s, block)
+        .map(|d| d.to_string())
+        .map_err(ModelError::new_err)
 }
 
 /// The run file's JSON Schema.
@@ -383,6 +422,9 @@ fn render<'py>(
                 expand: Vec::new(),
                 data: false,
                 values: false,
+                components: false,
+                arrange: false,
+                wired: false,
             };
             let mut warnings = Vec::new();
             let image = render_run("model", text, &registry(), t_end, track, &o, &mut warnings)?;
@@ -395,7 +437,7 @@ fn render<'py>(
 /// The block diagram of a model file as a PNG, as the node canvas shows
 /// it (ADR 0042); drawn even if the model cannot run.
 #[pyfunction]
-#[pyo3(signature = (text, width=1200.0, height=800.0, scale=1.0, light=false, inside=None, data=true, values=false, expand=Vec::new()))]
+#[pyo3(signature = (text, width=1200.0, height=800.0, scale=1.0, light=false, inside=None, data=true, values=false, expand=Vec::new(), components=false, wired=false))]
 #[allow(clippy::too_many_arguments)]
 fn render_diagram<'py>(
     py: Python<'py>,
@@ -408,6 +450,8 @@ fn render_diagram<'py>(
     data: bool,
     values: bool,
     expand: Vec<String>,
+    components: bool,
+    wired: bool,
 ) -> PyResult<Bound<'py, PyBytes>> {
     let image = py
         .detach(|| -> Result<_, String> {
@@ -423,6 +467,9 @@ fn render_diagram<'py>(
                 expand,
                 data,
                 values,
+                components,
+                arrange: false,
+                wired,
             };
             png(&simsandbox_session::render::render_diagram(
                 &file,
@@ -459,6 +506,48 @@ fn group(text: &str, blocks: Vec<String>) -> PyResult<(String, String)> {
     Ok((file.to_json(), note))
 }
 
+/// Expose a value inside a model as a parameter of that model (ADR 0110
+/// point 7): `model` is a model defined in the file, or `None` for the
+/// file itself; `key` is `block.param` or a path into a used model.
+/// Returns the changed model file and the parameter's name.
+#[pyfunction]
+#[pyo3(signature = (text, model, key, name=None))]
+fn expose(
+    text: &str,
+    model: Option<&str>,
+    key: &str,
+    name: Option<&str>,
+) -> PyResult<(String, String)> {
+    let folder = simsandbox_core::registry::current_folder();
+    simsandbox_file::encapsulate::expose(text, &registry(), folder.as_deref(), model, key, name)
+        .map_err(ModelError::new_err)
+}
+
+/// Offer an output inside a model as an output of that model (ADR 0110
+/// point 4): `signal` is `block.port` or a path into a used model.
+/// Returns the changed model file and the output's name.
+#[pyfunction]
+#[pyo3(signature = (text, model, signal, name=None))]
+fn offer_output(
+    text: &str,
+    model: Option<&str>,
+    signal: &str,
+    name: Option<&str>,
+) -> PyResult<(String, String)> {
+    simsandbox_file::encapsulate::offer_output(text, model, signal, name)
+        .map_err(ModelError::new_err)
+}
+
+/// A model file with a view file applied (ADR 0113 point 8): its
+/// templates added, its views after the model's or, with `replace`, in
+/// their place.
+#[pyfunction]
+#[pyo3(signature = (text, views, replace = false))]
+fn apply_views(text: &str, views: &str, replace: bool) -> PyResult<String> {
+    let v = simsandbox_file::templates::read_view_file(views).map_err(ModelError::new_err)?;
+    simsandbox_file::templates::apply_views(text, &v, replace).map_err(ModelError::new_err)
+}
+
 /// Copy blocks or uses beside themselves, with their values and the wires
 /// among them, as "Duplicate" on the canvas does (ADR 0069). Returns the
 /// changed model file and a note.
@@ -477,6 +566,50 @@ fn duplicate(text: &str, blocks: Vec<String>) -> PyResult<(String, String)> {
     Ok((file.to_json(), note))
 }
 
+/// What can feed `target` (an input or parameter), or with `from_block`
+/// every connection from that block into `target` (a block) that fits
+/// (connecting by intent, ADR 0108). JSON, as `simsandbox sources` prints.
+#[pyfunction]
+#[pyo3(signature = (text, target, from_block=None))]
+fn sources(text: &str, target: &str, from_block: Option<String>) -> PyResult<String> {
+    let (file, _) = simsandbox_session::ModelFile::from_json(text)
+        .map_err(|e| ModelError::new_err(e.to_string()))?;
+    let d = simsandbox_session::diagram::Diagram::new(&file, &registry());
+    let out = match from_block {
+        Some(from) => {
+            for b in [from.as_str(), target] {
+                if d.node(b).is_none() {
+                    return Err(ModelError::new_err(format!("no block or use '{b}'")));
+                }
+            }
+            serde_json::json!(simsandbox_session::wiring::pairs(&d, &from, target)
+                .iter()
+                .map(|p| serde_json::json!({"from": p.from, "to": p.to, "replaces": p.replaces, "drives": p.drives}))
+                .collect::<Vec<_>>())
+        }
+        None => serde_json::json!(simsandbox_session::wiring::sources(&d, target)
+            .map_err(ModelError::new_err)?
+            .iter()
+            .map(
+                |s| serde_json::json!({"from": s.signal, "unit": s.unit, "same_name": s.same_name})
+            )
+            .collect::<Vec<_>>()),
+    };
+    Ok(out.to_string())
+}
+
+/// Every block and use placed by role, as "Arrange by role" does on the
+/// canvas (the Structure lens, ADR 0108). Returns the changed model file
+/// and how many moved.
+#[pyfunction]
+fn arrange(text: &str) -> PyResult<(String, usize)> {
+    let (mut file, _) = simsandbox_session::ModelFile::from_json(text)
+        .map_err(|e| ModelError::new_err(e.to_string()))?;
+    let moved = simsandbox_session::diagram::arrange_file(&mut file, &registry())
+        .map_err(ModelError::new_err)?;
+    Ok((file.to_json(), moved))
+}
+
 /// A study of a used model beside it (ADR 0070), as "Study this model"
 /// does on the canvas. Returns the changed model file and a note.
 #[pyfunction]
@@ -489,6 +622,51 @@ fn study(text: &str, block: String) -> PyResult<(String, String)> {
         &Scope::Model,
         &registry(),
         &Edit::Study { block },
+    )
+    .map_err(ModelError::new_err)?;
+    Ok((file.to_json(), note))
+}
+
+/// A uniform body's mass properties from its shape (ADR 0116 point 2),
+/// written once into its row: centre, inertia and, given a density per
+/// area (kg/m²), mass. Returns the changed model file and a note.
+#[pyfunction]
+#[pyo3(signature = (text, block, body, density=None))]
+fn mass_from_shape(
+    text: &str,
+    block: String,
+    body: String,
+    density: Option<f64>,
+) -> PyResult<(String, String)> {
+    use simsandbox_session::diagram::{apply_in, Edit, Scope};
+    let (mut file, _) = simsandbox_session::ModelFile::from_json(text)
+        .map_err(|e| ModelError::new_err(e.to_string()))?;
+    let note = apply_in(
+        &mut file,
+        &Scope::Model,
+        &registry(),
+        &Edit::MassFromShape {
+            block,
+            body,
+            density,
+        },
+    )
+    .map_err(ModelError::new_err)?;
+    Ok((file.to_json(), note))
+}
+
+/// Repeat ×n (ADR 0116 point 7): `n` copies of a mechanism's body, each
+/// hanging from the one before. Returns the changed model file and a note.
+#[pyfunction]
+fn repeat_body(text: &str, block: String, body: String, n: usize) -> PyResult<(String, String)> {
+    use simsandbox_session::diagram::{apply_in, Edit, Scope};
+    let (mut file, _) = simsandbox_session::ModelFile::from_json(text)
+        .map_err(|e| ModelError::new_err(e.to_string()))?;
+    let note = apply_in(
+        &mut file,
+        &Scope::Model,
+        &registry(),
+        &Edit::RepeatBody { block, body, n },
     )
     .map_err(ModelError::new_err)?;
     Ok((file.to_json(), note))
@@ -731,6 +909,37 @@ fn scene_problem(text: &str, scene: &str) -> Option<String> {
     if view.get("type").and_then(|t| t.as_str()) != Some(SCENE) {
         return Some(format!("a scene's type is '{SCENE}'"));
     }
+    // Its template layers put in place, as it draws (ADR 0113).
+    let expanded;
+    let view = match serde_json::from_value::<simsandbox_file::ViewEntry>(
+        serde_json::Value::Object(view.clone()),
+    ) {
+        Ok(entry) if simsandbox_file::templates::uses_templates(&entry) => {
+            // Its own and those the models it uses offer (ADR 0113).
+            let folder = simsandbox_core::registry::current_folder();
+            let templates = match simsandbox_file::ModelFile::from_json(text) {
+                Ok((file, _)) => simsandbox_file::compose::templates_in(&file, folder.as_deref()),
+                Err(_) => data
+                    .get("templates")
+                    .and_then(|t| serde_json::from_value(t.clone()).ok())
+                    .unwrap_or_default(),
+            };
+            match simsandbox_file::templates::expand(&entry, &templates)
+                .and_then(|e| serde_json::to_value(e).map_err(|e| e.to_string()))
+            {
+                Ok(serde_json::Value::Object(o)) => {
+                    expanded = o;
+                    &expanded
+                }
+                Ok(_) => return Some("a scene is an object of its settings".into()),
+                // A block's picture (ADR 0114) is known once the model is
+                // built: `check` reads it.
+                Err(e) if e.contains("no template '") => return None,
+                Err(e) => return Some(e),
+            }
+        }
+        _ => view,
+    };
     // Its settings: all but what every view has.
     let settings: simsandbox_views::view::Settings = view
         .iter()
@@ -819,13 +1028,22 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(start_from, m)?)?;
     m.add_function(wrap_pyfunction!(group, m)?)?;
     m.add_function(wrap_pyfunction!(duplicate, m)?)?;
+    m.add_function(wrap_pyfunction!(arrange, m)?)?;
+    m.add_function(wrap_pyfunction!(sources, m)?)?;
+    m.add_function(wrap_pyfunction!(definition, m)?)?;
     m.add_function(wrap_pyfunction!(study, m)?)?;
+    m.add_function(wrap_pyfunction!(mass_from_shape, m)?)?;
+    m.add_function(wrap_pyfunction!(repeat_body, m)?)?;
     m.add_function(wrap_pyfunction!(study_model, m)?)?;
     m.add_function(wrap_pyfunction!(strategy, m)?)?;
     m.add_function(wrap_pyfunction!(upgrade, m)?)?;
     m.add_function(wrap_pyfunction!(connection_problem, m)?)?;
     m.add_function(wrap_pyfunction!(block_problem, m)?)?;
+    m.add_function(wrap_pyfunction!(explain, m)?)?;
     m.add_function(wrap_pyfunction!(scene_problem, m)?)?;
+    m.add_function(wrap_pyfunction!(expose, m)?)?;
+    m.add_function(wrap_pyfunction!(offer_output, m)?)?;
+    m.add_function(wrap_pyfunction!(apply_views, m)?)?;
     m.add("__version__", env!("CARGO_PKG_VERSION"))?;
     Ok(())
 }

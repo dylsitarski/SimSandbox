@@ -19,7 +19,9 @@
 //! - [`examples`]: the built-in example models and the registries of every
 //!   block type and view this build knows.
 
+pub mod card;
 pub mod compose;
+pub mod definition;
 pub mod describe;
 pub mod diagram;
 pub mod diagram_paint;
@@ -35,10 +37,12 @@ pub mod render;
 pub mod run;
 pub mod runs;
 pub mod session;
+pub mod sketch_paint;
 pub mod strategies;
 pub mod study;
 pub mod undo;
 pub mod views;
+pub mod wiring;
 
 pub use session::Session;
 /// A model file, as interfaces read and write it.

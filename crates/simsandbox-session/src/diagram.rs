@@ -37,11 +37,15 @@ pub struct Port {
     pub name: String,
     pub unit: String,
     pub shape: Shape,
+    /// The group its block type gives it (ADR 0109 point 3): what a bundle
+    /// of wires is named by.
+    pub group: Option<String>,
 }
 
 /// What a node stands for.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum NodeKind {
+    #[default]
     Block,
     /// A filter on the data layer (ADR 0050): reads recorded data.
     Filter,
@@ -58,7 +62,7 @@ pub enum NodeKind {
 }
 
 /// One node.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Node {
     pub name: String,
     pub kind: NodeKind,
@@ -90,6 +94,21 @@ pub struct Node {
     /// What the run says of it now: an activated use held, or how often
     /// it started again (ADR 0088).
     pub status: Option<String>,
+    /// It has states or tables (a used model counts as having them).
+    pub stateful: bool,
+    /// What it does, as the card names it ([`role`]); empty off the model's
+    /// blocks.
+    pub role: &'static str,
+    /// Only its wired ports are drawn (the Structure lens, ADR 0108); the
+    /// rest on demand. Set by [`Diagram::fold`].
+    pub folded: bool,
+    /// Which inputs and which outputs have a wire, as [`Diagram::fold`]
+    /// found them.
+    pub wired: [Vec<bool>; 2],
+    /// Which inputs and outputs the model shows on the node (ADR 0115
+    /// point 5): its `show`, else its type's suggestion, and every wired
+    /// one. Empty is every port (data-layer nodes, uses).
+    pub shown: [Vec<bool>; 2],
 }
 
 /// A parameter value shown on a node.
@@ -113,11 +132,70 @@ pub struct NodeValue {
     /// The signal driving it (ADR 0075), `node.port`: shown instead of a
     /// number; the value is the signal's.
     pub driven: Option<String>,
+    /// An input with a default (ADR 0115): a wire may feed it.
+    pub input: bool,
 }
 
 impl Node {
+    /// Whether port `k` on this side is drawn: all are unless folded, then
+    /// only the wired ones.
+    pub fn shows(&self, causality: Causality, k: usize) -> bool {
+        let side = match causality {
+            Causality::Input => 0,
+            Causality::Output => 1,
+        };
+        let shown = self.shown[side].get(k).copied().unwrap_or(true);
+        shown && (!self.folded || self.wired[side].get(k).copied().unwrap_or(false))
+    }
+
+    /// The row port `k` is drawn in, among the ports drawn on its side.
+    pub fn row_of(&self, causality: Causality, k: usize) -> Option<usize> {
+        self.shows(causality, k)
+            .then(|| (0..k).filter(|&j| self.shows(causality, j)).count())
+    }
+
+    /// How many ports are drawn on a side.
+    pub fn rows_on(&self, causality: Causality) -> usize {
+        let n = match causality {
+            Causality::Input => self.inputs.len(),
+            Causality::Output => self.outputs.len(),
+        };
+        (0..n).filter(|&k| self.shows(causality, k)).count()
+    }
+
+    /// How many ports are not drawn (folded away).
+    /// How many of the ports the model shows are folded away (unwired, at
+    /// middle zoom); the ports the model does not show are not counted.
+    pub fn hidden(&self) -> usize {
+        let count = |side: usize, n: usize, c: Causality| {
+            (0..n)
+                .filter(|&k| self.shown[side].get(k).copied().unwrap_or(true) && !self.shows(c, k))
+                .count()
+        };
+        count(0, self.inputs.len(), Causality::Input)
+            + count(1, self.outputs.len(), Causality::Output)
+    }
+
+    /// The rows of ports drawn, and below them, on a folded node with
+    /// ports folded away, one saying how many.
+    pub fn port_rows(&self) -> usize {
+        let rows = self
+            .rows_on(Causality::Input)
+            .max(self.rows_on(Causality::Output));
+        if self.folded && self.hidden() > 0 {
+            rows + 1
+        } else {
+            rows.max(1)
+        }
+    }
+
+    /// The height of the port rows under the header.
+    fn ports_height(&self) -> f64 {
+        HEADER + ROW * self.port_rows() as f64
+    }
+
     pub fn height(&self) -> f64 {
-        let ports = HEADER + ROW * self.inputs.len().max(self.outputs.len()).max(1) as f64;
+        let ports = self.ports_height();
         match self.value_rows() {
             0 => ports,
             n => ports + 4.0 + VALUE_ROW * n as f64,
@@ -127,14 +205,9 @@ impl Node {
     /// Rows of values drawn: all of them while the node is open, else
     /// the driven ones, which come first (their wires end there, ADR 0075).
     pub fn value_rows(&self) -> usize {
-        if self.open {
-            self.values.len()
-        } else {
-            self.values
-                .iter()
-                .take_while(|v| v.driven.is_some())
-                .count()
-        }
+        // Values leave the node (ADR 0115 point 6): they are in the
+        // Inspector, the Controls and the Definitions pane.
+        0
     }
 
     /// Where a wire driving value `k` attaches: the left of its row.
@@ -145,13 +218,17 @@ impl Node {
 
     /// Where value row `k` starts (its top), in canvas units.
     pub fn value_at(&self, k: usize) -> [f64; 2] {
-        let ports = HEADER + ROW * self.inputs.len().max(self.outputs.len()).max(1) as f64;
+        let ports = self.ports_height();
         [self.at[0], self.at[1] + ports + 2.0 + VALUE_ROW * k as f64]
     }
 
-    /// Where a port's wire attaches, in canvas units.
+    /// Where a port's wire attaches, in canvas units: in its row, or for
+    /// a port folded away, at the side of the header.
     pub fn port_at(&self, causality: Causality, index: usize) -> [f64; 2] {
-        let y = self.at[1] + HEADER + ROW * (index as f64 + 0.5);
+        let y = match self.row_of(causality, index) {
+            Some(row) => self.at[1] + HEADER + ROW * (row as f64 + 0.5),
+            None => self.at[1] + HEADER / 2.0,
+        };
         match causality {
             Causality::Input => [self.at[0], y],
             Causality::Output => [self.at[0] + NODE_WIDTH, y],
@@ -236,6 +313,348 @@ pub struct Diagram {
     /// `out:block.port` and `par:block.param`, each to the name its users
     /// see.
     pub exposed: BTreeMap<String, String>,
+}
+
+/// What a block of a model does, as the card and the Structure lens name
+/// it (ADR 0107, ADR 0108): `interaction` (set from outside), `study`,
+/// `system` (has states), `controller` (reads a system and drives one),
+/// else `formulas`. A used model is a `model`.
+pub fn role(
+    type_name: &str,
+    stateful: bool,
+    reads_system: bool,
+    drives_system: bool,
+) -> &'static str {
+    if type_name.starts_with("input.") {
+        "interaction"
+    } else if type_name == simsandbox_file::STUDY {
+        "study"
+    } else if stateful {
+        "system"
+    } else if reads_system && drives_system {
+        "controller"
+    } else {
+        "formulas"
+    }
+}
+
+/// The role of each block and use of the model's own level, by name, from
+/// the file alone (each block built by itself, so a model that cannot run
+/// still has them), as its diagram gives them. A used model with states is
+/// a `model`, a system for what reads and drives it; one without takes its
+/// role from its wiring, as a block does (a grab spring reading the plant
+/// and driving it is a `controller`).
+pub fn roles(file: &ModelFile, registry: &Registry) -> BTreeMap<String, &'static str> {
+    Diagram::new(file, registry)
+        .nodes
+        .into_iter()
+        .filter(|n| n.is_block())
+        .map(|n| (n.name, n.role))
+        .collect()
+}
+
+/// [`roles`], given which blocks have states.
+fn roles_of(
+    blocks: &[BlockEntry],
+    connections: &[ConnectionEntry],
+    system: &dyn Fn(&str) -> bool,
+) -> BTreeMap<String, &'static str> {
+    let node_of = |key: &str| -> String {
+        let n = key.split_once('.').map_or(key, |(n, _)| n);
+        n.split('/').next().unwrap_or(n).to_string()
+    };
+    blocks
+        .iter()
+        .map(|b| {
+            // A used model with states is a model of the plant; one without
+            // takes its role from its wiring (a controller, formulas).
+            if b.is_use() && system(&b.name) {
+                return (b.name.clone(), "model");
+            }
+            let wires = connections.iter().filter(|c| !c.from.starts_with("probe:"));
+            let reads = wires
+                .clone()
+                .any(|c| node_of(&c.to) == b.name && system(&node_of(&c.from)));
+            let drives = wires
+                .clone()
+                .any(|c| node_of(&c.from) == b.name && system(&node_of(&c.to)));
+            (
+                b.name.clone(),
+                role(&b.type_name, system(&b.name), reads, drives),
+            )
+        })
+        .collect()
+}
+
+/// "Arrange by role" (the Structure lens, ADR 0108 point 3): a place for
+/// each node of this level, as moves a person applies and can undo.
+/// Interaction on the left; formulas feeding the plant next; the plant
+/// (systems and used models) in the middle; controllers below the plant
+/// and left of it, so their loop is drawn as a loop (out of the plant,
+/// round underneath, back in), the plant itself by its signal flow; what
+/// only reads the plant (formulas,
+/// studies) to its right; the data layer last. Controllers start below the
+/// plant's header. Within a column nodes keep
+/// their order from top to bottom. Without a plant, laid out by signal
+/// flow instead. Nodes of expanded uses stay where they are.
+pub fn arrange(d: &Diagram, roles: &BTreeMap<String, &'static str>) -> Vec<Edit> {
+    #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+    enum Column {
+        Interaction,
+        Feed,
+        Plant,
+        After,
+        Data,
+    }
+    let ours: Vec<usize> = (0..d.nodes.len())
+        .filter(|&i| !d.nodes[i].name.contains('/'))
+        .collect();
+    let role = |i: usize| roles.get(&d.nodes[i].name).copied().unwrap_or("formulas");
+    // A used model with states is plant; one without has its wiring's
+    // role (ADR 0115).
+    let plant = |i: usize| matches!(role(i), "system" | "model");
+    let moves = |nodes: &[Node]| -> Vec<Edit> {
+        ours.iter()
+            .map(|&i| Edit::Move {
+                block: nodes[i].name.clone(),
+                at: nodes[i].at,
+            })
+            .collect()
+    };
+    if !ours.iter().any(|&i| plant(i)) {
+        let mut nodes = d.nodes.clone();
+        for &i in &ours {
+            nodes[i].placed = false;
+        }
+        layout(&mut nodes, &d.wires);
+        return moves(&nodes);
+    }
+    let feeds_plant = |i: usize| d.wires.iter().any(|w| w.from.0 == i && plant(w.to.0));
+    let mut columns: BTreeMap<Column, (Vec<usize>, Vec<usize>)> = BTreeMap::new();
+    for &i in &ours {
+        let n = &d.nodes[i];
+        let (column, below) = if n.is_observer() && !n.settings.contains_key("feeds") {
+            (Column::Data, false)
+        } else if n.is_observer() || role(i) == "interaction" {
+            (Column::Interaction, false)
+        } else if plant(i) {
+            (Column::Plant, false)
+        } else if role(i) == "controller" {
+            (Column::Feed, true)
+        } else if role(i) == "formulas" && feeds_plant(i) {
+            (Column::Feed, false)
+        } else {
+            (Column::After, false)
+        };
+        let entry = columns.entry(column).or_default();
+        if below {
+            entry.1.push(i);
+        } else {
+            entry.0.push(i);
+        }
+    }
+    let mut nodes = d.nodes.clone();
+    let by_height = |v: &mut Vec<usize>, nodes: &[Node]| {
+        v.sort_by(|&a, &b| nodes[a].at[1].total_cmp(&nodes[b].at[1]).then(a.cmp(&b)));
+    };
+    let stack = |v: &[usize], x: f64, mut y: f64, nodes: &mut [Node]| -> f64 {
+        for &i in v {
+            nodes[i].at = [x, y];
+            y += nodes[i].height() + GAP_Y;
+        }
+        y
+    };
+    // Controllers start below the plant's first header, so they are below
+    // it whether nodes are drawn whole or as components.
+    let plant_bottom = HEADER + GAP_Y;
+    let mut x = 0.0;
+    for (column, (top, below)) in columns.iter_mut() {
+        by_height(top, &nodes);
+        by_height(below, &nodes);
+        if *column == Column::Plant {
+            // The plant by its own signal flow: a chain left to right, a
+            // loop's back wire underneath.
+            let ranks = flow_ranks(top, &d.wires);
+            let width = ranks.iter().max().map_or(0, |r| r + 1);
+            for r in 0..width {
+                let here: Vec<usize> = top
+                    .iter()
+                    .zip(&ranks)
+                    .filter(|(_, &k)| k == r)
+                    .map(|(&i, _)| i)
+                    .collect();
+                stack(&here, x, 0.0, &mut nodes);
+                x += NODE_WIDTH + GAP_X;
+            }
+            continue;
+        }
+        let end = stack(top, x, 0.0, &mut nodes);
+        stack(below, x, end.max(plant_bottom), &mut nodes);
+        x += NODE_WIDTH + GAP_X;
+    }
+    moves(&nodes)
+}
+
+/// For nodes `v` (in this order), each one's column by signal flow among
+/// them: the longest chain of wires leading to it, wires that close a loop
+/// left out (found depth first in this order).
+fn flow_ranks(v: &[usize], wires: &[Wire]) -> Vec<usize> {
+    let at = |i: usize| v.iter().position(|&n| n == i);
+    let n = v.len();
+    let mut succ: Vec<BTreeSet<usize>> = vec![BTreeSet::new(); n];
+    for w in wires {
+        if let (Some(a), Some(b)) = (at(w.from.0), at(w.to.0)) {
+            if a != b {
+                succ[a].insert(b);
+            }
+        }
+    }
+    // Depth first: an edge to a node on the stack closes a loop.
+    fn visit(a: usize, succ: &[BTreeSet<usize>], state: &mut [u8], keep: &mut Vec<(usize, usize)>) {
+        state[a] = 1;
+        for &b in &succ[a] {
+            match state[b] {
+                0 => {
+                    keep.push((a, b));
+                    visit(b, succ, state, keep);
+                }
+                2 => keep.push((a, b)),
+                _ => {}
+            }
+        }
+        state[a] = 2;
+    }
+    let (mut state, mut keep) = (vec![0u8; n], Vec::new());
+    for a in 0..n {
+        if state[a] == 0 {
+            visit(a, &succ, &mut state, &mut keep);
+        }
+    }
+    let mut rank = vec![0usize; n];
+    for _ in 0..n {
+        for &(a, b) in &keep {
+            rank[b] = rank[b].max(rank[a] + 1);
+        }
+    }
+    rank
+}
+
+/// "Arrange by role" applied to the model's own level of a file: every
+/// block and use placed (`at`) as [`arrange`] places it. How many moved.
+pub fn arrange_file(file: &mut ModelFile, registry: &Registry) -> Result<usize, String> {
+    let d = Diagram::new(file, registry);
+    let mut moved = 0;
+    for e in arrange(&d, &roles(file, registry)) {
+        if let Edit::Move { block, at } = &e {
+            if d.node(block).map(|i| d.nodes[i].at) != Some(*at) {
+                moved += 1;
+            }
+            apply(file, registry, &e)?;
+        }
+    }
+    Ok(moved)
+}
+
+/// Each node placed as [`arrange`] places it, in place: what a drawing
+/// shows before the moves are applied.
+pub fn place_arranged(d: &mut Diagram, roles: &BTreeMap<String, &'static str>) {
+    for e in arrange(d, roles) {
+        if let Edit::Move { block, at } = e {
+            if let Some(i) = d.node(&block) {
+                d.nodes[i].at = at;
+                d.nodes[i].placed = true;
+            }
+        }
+    }
+}
+
+/// The wires from one node to another, drawn as one on the Structure
+/// lens's components (ADR 0109 point 3, ADR 0108).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Bundle {
+    pub from: usize,
+    pub to: usize,
+    /// The wires it holds, by index in [`Diagram::wires`].
+    pub wires: Vec<usize>,
+    /// What it is named by: the group its outputs share, else the group
+    /// its inputs share, else its one wire's ports, else how many.
+    pub label: String,
+    /// On the data layer (dashed).
+    pub data: bool,
+}
+
+/// Every wire between the same two nodes, in one direction and on one
+/// layer, as one bundle, in the order of their first wires.
+pub fn bundles(d: &Diagram) -> Vec<Bundle> {
+    let mut out: Vec<Bundle> = Vec::new();
+    for (k, w) in d.wires.iter().enumerate() {
+        let (from, to, data) = (w.from.0, w.to.0, w.is_data());
+        match out
+            .iter_mut()
+            .find(|b| b.from == from && b.to == to && b.data == data)
+        {
+            Some(b) => b.wires.push(k),
+            None => out.push(Bundle {
+                from,
+                to,
+                wires: vec![k],
+                label: String::new(),
+                data,
+            }),
+        }
+    }
+    for b in &mut out {
+        let shared = |groups: Vec<Option<&String>>| -> Option<String> {
+            let first = groups.first().copied().flatten()?;
+            groups
+                .iter()
+                .all(|g| *g == Some(first))
+                .then(|| first.clone())
+        };
+        let outputs: Vec<Option<&String>> = b
+            .wires
+            .iter()
+            .map(|&k| {
+                let w = &d.wires[k];
+                d.nodes[w.from.0]
+                    .outputs
+                    .get(w.from.1)
+                    .and_then(|p| p.group.as_ref())
+            })
+            .collect();
+        let inputs: Vec<Option<&String>> = b
+            .wires
+            .iter()
+            .map(|&k| {
+                let w = &d.wires[k];
+                (!w.param)
+                    .then(|| d.nodes[w.to.0].inputs.get(w.to.1))
+                    .flatten()
+                    .and_then(|p| p.group.as_ref())
+            })
+            .collect();
+        b.label = shared(outputs)
+            .or_else(|| shared(inputs))
+            .unwrap_or_else(|| match b.wires.as_slice() {
+                [one] => {
+                    let w = &d.wires[*one];
+                    // `block.port`, or a use's `use/port`.
+                    let port =
+                        |name: &str| name.rsplit(['.', '/']).next().unwrap_or(name).to_string();
+                    let (a, z) = (port(&w.from_name), port(&w.to_name));
+                    if a == z {
+                        a
+                    } else {
+                        format!("{a} to {z}")
+                    }
+                }
+                many if many.iter().all(|&k| d.wires[k].param) => {
+                    format!("{} drives", many.len())
+                }
+                many => format!("{} wires", many.len()),
+            });
+    }
+    out
 }
 
 /// The blocks and wires of one level.
@@ -344,6 +763,17 @@ impl Diagram {
             }
         }
         drive_values(&mut nodes, &mut wires);
+        driven_to_ports(&mut nodes, &mut wires);
+        show_wired(&mut nodes, &wires);
+        // What each block does (the card's roles, ADR 0108).
+        let stateful: BTreeMap<String, bool> =
+            nodes.iter().map(|n| (n.name.clone(), n.stateful)).collect();
+        let roles = roles_of(l.blocks, l.connections, &|n| {
+            stateful.get(n).copied().unwrap_or(false)
+        });
+        for n in &mut nodes {
+            n.role = roles.get(&n.name).copied().unwrap_or("");
+        }
         layout(&mut nodes, &wires);
         Self {
             scope: scope.clone(),
@@ -363,19 +793,50 @@ impl Diagram {
 
     /// The canvas area the nodes cover: `[min_x, min_y, max_x, max_y]`.
     pub fn bounds(&self) -> Option<[f64; 4]> {
+        self.bounds_at(false)
+    }
+
+    /// Fold the model's blocks and uses to their wired ports (the
+    /// Structure lens, ADR 0108), except the nodes `unfold` names, which
+    /// show all of theirs. Data-layer nodes always show theirs.
+    pub fn fold(&mut self, unfold: impl Fn(&str) -> bool) {
+        for n in &mut self.nodes {
+            n.wired = [vec![false; n.inputs.len()], vec![false; n.outputs.len()]];
+        }
+        for w in &self.wires {
+            if let Some(o) = self.nodes[w.from.0].wired[1].get_mut(w.from.1) {
+                *o = true;
+            }
+            if !w.param {
+                if let Some(i) = self.nodes[w.to.0].wired[0].get_mut(w.to.1) {
+                    *i = true;
+                }
+            }
+        }
+        for n in &mut self.nodes {
+            n.folded = n.is_block() && !unfold(&n.name);
+        }
+        // What the data layer reads is shown too.
+        show_wired(&mut self.nodes, &self.wires);
+    }
+
+    /// [`Diagram::bounds`], with nodes drawn as their headers if `compact`
+    /// (the Structure lens's components).
+    pub fn bounds_at(&self, compact: bool) -> Option<[f64; 4]> {
+        let height = |n: &Node| if compact { HEADER } else { n.height() };
         let mut it = self.nodes.iter();
         let first = it.next()?;
         let mut b = [
             first.at[0],
             first.at[1],
             first.at[0] + NODE_WIDTH,
-            first.at[1] + first.height(),
+            first.at[1] + height(first),
         ];
         for n in it {
             b[0] = b[0].min(n.at[0]);
             b[1] = b[1].min(n.at[1]);
             b[2] = b[2].max(n.at[0] + NODE_WIDTH);
-            b[3] = b[3].max(n.at[1] + n.height());
+            b[3] = b[3].max(n.at[1] + height(n));
         }
         Some(b)
     }
@@ -385,12 +846,11 @@ impl Diagram {
     }
 
     /// Whether node `i`'s ports and parameters can be exposed (ADR 0074):
-    /// a block inside a model, open or expanded in place.
+    /// a block at any level, the top level included (so the model open can
+    /// be used elsewhere), inside a model open or expanded in place.
     pub fn exposable(&self, i: usize) -> bool {
         let n = &self.nodes[i];
-        n.kind == NodeKind::Block
-            && n.type_name != simsandbox_file::STUDY
-            && (self.inside || n.name.contains('/'))
+        n.kind == NodeKind::Block && n.type_name != simsandbox_file::STUDY
     }
 
     /// The name node `i`'s port or parameter is exposed as, if it is:
@@ -434,6 +894,7 @@ fn ports(spec: &simsandbox_core::block::BlockSpec, c: Causality) -> Vec<Port> {
             name: p.name.clone(),
             unit: p.unit.to_string(),
             shape: p.shape,
+            group: p.group.clone(),
         })
         .collect()
 }
@@ -545,6 +1006,8 @@ fn use_node(
         reachable: Vec::new(),
         status: None,
         settings: Default::default(),
+        stateful: true,
+        ..Default::default()
     };
     let folder = folder
         .map(std::path::Path::to_path_buf)
@@ -614,6 +1077,7 @@ fn use_node(
                 name: e.name.clone(),
                 unit,
                 shape: Shape::Scalar,
+                group: None,
             });
             continue;
         }
@@ -642,6 +1106,7 @@ fn use_node(
                 name: o.name.clone(),
                 unit: source.map(|p| p.unit.clone()).unwrap_or_default(),
                 shape: source.map_or(Shape::Scalar, |p| p.shape),
+                group: None,
             }
         })
         .collect();
@@ -663,6 +1128,7 @@ fn use_node(
             overridden: Vec::new(),
             exposed: None,
             driven: None,
+            input: false,
         });
     }
     // What each declared output shows, so a signal named by it is drawn
@@ -695,6 +1161,9 @@ fn use_node(
         None if has_states => format!("every {} s", model.run.dt),
         None => "on new data".into(),
     };
+    // A used model without states (a law, a spring) takes its role from
+    // its wiring, as a block does (ADR 0115).
+    n.stateful = has_states;
     n
 }
 
@@ -710,6 +1179,49 @@ fn value_of(nodes: &[Node], index: &BTreeMap<String, usize>, to: &str) -> Option
     };
     let k = nodes[n].values.iter().position(|v| v.name == param)?;
     Some((n, k))
+}
+
+/// A wire into a value (a used model's declared parameter acting as its
+/// input, ADR 0115) ends at an input port of that name, added to the node,
+/// since values are not drawn.
+fn driven_to_ports(nodes: &mut [Node], wires: &mut [Wire]) {
+    for w in wires.iter_mut().filter(|w| w.param) {
+        let n = &mut nodes[w.to.0];
+        let Some(v) = n.values.get(w.to.1).cloned() else {
+            continue;
+        };
+        let k = match n.inputs.iter().position(|p| p.name == v.name) {
+            Some(k) => k,
+            None => {
+                n.inputs.push(Port {
+                    name: v.name.clone(),
+                    unit: v.unit.clone(),
+                    shape: Shape::Scalar,
+                    group: None,
+                });
+                if !n.shown[0].is_empty() {
+                    n.shown[0].push(true);
+                }
+                n.inputs.len() - 1
+            }
+        };
+        w.to.1 = k;
+        w.param = false;
+    }
+}
+
+/// Every wired port is shown, whatever the model says (ADR 0115 point 5).
+fn show_wired(nodes: &mut [Node], wires: &[Wire]) {
+    for w in wires {
+        if let Some(s) = nodes[w.from.0].shown[1].get_mut(w.from.1) {
+            *s = true;
+        }
+        if !w.param {
+            if let Some(s) = nodes[w.to.0].shown[0].get_mut(w.to.1) {
+                *s = true;
+            }
+        }
+    }
 }
 
 /// Mark the values wires drive and list them first on their nodes, so a
@@ -765,8 +1277,11 @@ fn node(
 ) -> Node {
     let mut method = b.method.name.clone();
     let mut values = Vec::new();
+    let mut stateful = false;
+    let mut shown = [Vec::new(), Vec::new()];
     let (mut inputs, outputs, error) = match build(b, registry, folder) {
         Ok(block) => {
+            stateful = !block.spec().states.is_empty() || !block.spec().tables.is_empty();
             if method.is_empty() {
                 method = block.method().name.clone();
             }
@@ -788,18 +1303,48 @@ fn node(
                     value,
                     formula: None,
                     unit: unit_text(&p.unit),
-                    initial: p.initial_condition,
+                    initial: p.initial_condition(),
                     overridden: Vec::new(),
                     exposed,
                     driven: None,
+                    input: p.input || b.inputs.contains(&p.name),
                 });
             }
             values.sort_by_key(|v| v.initial);
-            (
-                ports(block.spec(), Causality::Input),
-                ports(block.spec(), Causality::Output),
-                None,
-            )
+            let spec = block.spec();
+            // Its inputs with defaults are input ports (ADR 0115), after
+            // its own; they are not values.
+            let made = |name: &str| b.inputs.iter().any(|i| i == name);
+            values.retain(|v| {
+                !spec
+                    .params
+                    .iter()
+                    .any(|p| p.name == v.name && (p.input || made(&p.name)))
+            });
+            let mut inputs = ports(spec, Causality::Input);
+            let mut shown_in: Vec<bool> = spec.inputs().map(|p| p.shown).collect();
+            for p in spec.params.iter().filter(|p| p.input || made(&p.name)) {
+                inputs.push(Port {
+                    name: p.name.clone(),
+                    unit: unit_text(&p.unit),
+                    shape: Shape::Scalar,
+                    group: None,
+                });
+                shown_in.push(p.shown || made(&p.name));
+            }
+            let outputs = ports(spec, Causality::Output);
+            let mut shown_out: Vec<bool> = spec.outputs().map(|p| p.shown).collect();
+            // What the model shows, where it says (ADR 0115 point 5).
+            if !b.show.is_empty() {
+                for (k, p) in inputs.iter().enumerate() {
+                    shown_in[k] = b.show.contains(&p.name);
+                }
+                for (k, p) in outputs.iter().enumerate() {
+                    shown_out[k] = b.show.contains(&p.name);
+                }
+            }
+            shown = [shown_in, shown_out];
+            (inputs, outputs, None)
         }
         Err(e) => (Vec::new(), Vec::new(), Some(e)),
     };
@@ -809,6 +1354,10 @@ fn node(
         if let Some(k) = inputs.iter().position(|p| p.name == "activate") {
             let port = inputs.remove(k);
             inputs.insert(0, port);
+            if k < shown[0].len() {
+                let s = shown[0].remove(k);
+                shown[0].insert(0, s);
+            }
         }
         settings.insert("activate".into(), mode.clone());
     }
@@ -840,6 +1389,9 @@ fn node(
         reachable: Vec::new(),
         status: None,
         settings,
+        stateful,
+        shown,
+        ..Default::default()
     }
 }
 
@@ -1078,6 +1630,21 @@ pub enum Edit {
     HideInput { input: String },
     /// Stop offering the declared output `name`.
     RemoveOutput { name: String },
+    /// What reads `signal` inside a used model by path (`car1/car.v`)
+    /// reads an output that model offers instead (`car1/v`), offered now
+    /// if it was not (ADR 0110 point 4). For a model defined in the file.
+    OfferAsOutput { signal: String },
+    /// A value inside a use of a model defined in the file (`car1/car.c`)
+    /// becomes a parameter that model declares, settable per use; what set
+    /// it by path at this level (the schedule, pinned controls) sets that
+    /// (ADR 0110 point 6, ADR 0112 point 4).
+    ExposeInside { key: String },
+    /// A value inside a use of a model defined in the file, changed in
+    /// that model: for every use (ADR 0110 point 6).
+    SetInside { key: String, value: f64 },
+    /// A view file's templates and views added to the model's (ADR 0113
+    /// point 8): `text` is the view file.
+    AddViews { text: String },
     /// Rename a model defined in the file (ADR 0068): its uses follow.
     RenameModel { from: String, to: String },
     /// A typed-equation block's equations, one per line (ADR 0017): the
@@ -1154,6 +1721,50 @@ pub enum Edit {
         settings: BTreeMap<String, String>,
         renames: Vec<(String, String)>,
     },
+    /// A uniform body's mass properties from its shape (ADR 0116 point 2),
+    /// written once into its row: the centre of mass, the moment of inertia
+    /// and, given a density per area of the plane (kg/m²), the mass. Values
+    /// set beside the rows for those numbers go, so the row's are used.
+    MassFromShape {
+        block: String,
+        body: String,
+        density: Option<f64>,
+    },
+    /// A handle of a mechanism's sketch dragged to a point in the world
+    /// (ADR 0116 point 4): the column it changes written into its row, as
+    /// one [`Edit::SetMechanism`]. Values set beside the rows for that
+    /// column go, so the row's are used. The sketch is made from the file:
+    /// its rows and the numbers its `params` set.
+    SketchDrag {
+        block: String,
+        handle: simsandbox_mech::sketch::Handle,
+        to: [f64; 2],
+    },
+    /// A body drawn in a mechanism's sketch (ADR 0116 point 5): a new row
+    /// joined where the drag started, as one [`Edit::SetMechanism`]. The
+    /// sketch is made from the file, as for [`Edit::SketchDrag`].
+    SketchDraw {
+        block: String,
+        draw: simsandbox_mech::drawing::Draw,
+    },
+    /// Repeat ×n (ADR 0116 point 7): `n` copies of a mechanism's body, each
+    /// hanging from the one before.
+    RepeatBody {
+        block: String,
+        body: String,
+        n: usize,
+    },
+    /// A mechanism's body removed (ADR 0116 point 5): with the bodies
+    /// hanging from it (`children`), or with them hung from its parent.
+    RemoveBody {
+        block: String,
+        body: String,
+        children: bool,
+    },
+    /// A person reviewed what an agent made (ADR 0107): the block's mark
+    /// and those of the wires into it are cleared; an empty `block` is
+    /// the model's own mark.
+    Review { block: String },
     /// A block's text setting, such as a conversion's `from` or `to` unit
     /// (ADR 0045).
     SetSetting {
@@ -1161,12 +1772,43 @@ pub enum Edit {
         key: String,
         text: String,
     },
+    /// "Make it an input" (ADR 0115 point 4): the parameter `block.param`
+    /// becomes an input with its value as default; in typed equations its
+    /// `param` line becomes `input`, else it is listed in `inputs`.
+    MakeInput { key: String },
+    /// "Make it a parameter": the reverse, refused while a wire feeds it.
+    MakeParameter { key: String },
+    /// The ports block `block`'s node shows (ADR 0115 point 5): its `show`.
+    /// Empty shows what its type suggests. Only the layout: never restarts
+    /// the run.
+    ShowPorts { block: String, ports: Vec<String> },
 }
 
 impl Edit {
+    /// The block whose content a person changes with this edit, whose
+    /// agent mark it then clears (ADR 0107); `None` for edits that only
+    /// place, wire or remove.
+    pub fn edited_block(&self) -> Option<&str> {
+        match self {
+            Edit::SetParam { block, .. }
+            | Edit::SetEquations { block, .. }
+            | Edit::SetMechanism { block, .. }
+            | Edit::MassFromShape { block, .. }
+            | Edit::SketchDrag { block, .. }
+            | Edit::SketchDraw { block, .. }
+            | Edit::RemoveBody { block, .. }
+            | Edit::RepeatBody { block, .. }
+            | Edit::SetSetting { block, .. }
+            | Edit::SetActivate { block, .. }
+            | Edit::SetRestart { block, .. } => Some(block),
+            Edit::Rename { to, .. } => Some(to),
+            _ => None,
+        }
+    }
+
     /// Whether the edit changes the model (and so rebuilds and restarts).
     pub fn changes_model(&self) -> bool {
-        !matches!(self, Edit::Move { .. }) && !self.data_only()
+        !matches!(self, Edit::Move { .. } | Edit::ShowPorts { .. }) && !self.data_only()
     }
 
     /// Whether the edit changes only filters and views, which apply to the
@@ -1247,6 +1889,10 @@ fn apply_in_level(
     match edit {
         Edit::DeclareOutput { name, from } => return declare_output(file, name, from),
         Edit::ExposeParam { block, param } => return expose_param(file, registry, block, param),
+        Edit::OfferAsOutput { signal } => return offer_as_output(file, signal),
+        Edit::ExposeInside { key } => return expose_inside(file, registry, key),
+        Edit::SetInside { key, value } => return set_inside(file, key, *value),
+        Edit::AddViews { text } => return add_views(file, text),
         Edit::HideParam { block, param } => return hide_param(file, block, param),
         Edit::ExposeInput { input } => return expose_input(file, registry, input),
         Edit::HideInput { input } => {
@@ -1394,6 +2040,7 @@ fn apply_level(
                         rename_keys_in_file(file, names)?;
                     }
                 }
+                Edit::Review { block } if block.is_empty() => file.agent = false,
                 _ => {}
             }
             Ok(note)
@@ -1440,7 +2087,11 @@ pub fn study_parameters(
             } else {
                 around(value)
             };
-            out.push((format!("{}.{}", b.name, p.name), range, p.initial_condition));
+            out.push((
+                format!("{}.{}", b.name, p.name),
+                range,
+                p.initial_condition(),
+            ));
         }
     }
     out
@@ -1554,6 +2205,36 @@ fn edit_level(
                 format!("{block} has no restart input")
             })
         }
+        Edit::MakeInput { key } => make_input(l, key),
+        Edit::MakeParameter { key } => make_parameter(l, key),
+        Edit::ShowPorts { block, ports } => {
+            let entry = l
+                .blocks
+                .iter_mut()
+                .find(|b| b.name == *block)
+                .ok_or_else(|| format!("no block '{block}'"))?;
+            entry.show.clone_from(ports);
+            Ok(String::new())
+        }
+        Edit::Review { block } => {
+            if block.is_empty() {
+                return Ok("Reviewed the model".into());
+            }
+            // Not at this level (a block inside a use): nothing to clear.
+            let Some(entry) = l.blocks.iter_mut().find(|b| b.name == *block) else {
+                return Ok(String::new());
+            };
+            entry.agent = false;
+            let prefix = format!("{block}.");
+            for c in l
+                .connections
+                .iter_mut()
+                .filter(|c| c.to.starts_with(&prefix))
+            {
+                c.agent = false;
+            }
+            Ok(format!("Reviewed {block}"))
+        }
         Edit::SetMechanism {
             block,
             bodies,
@@ -1616,6 +2297,130 @@ fn edit_level(
                 true
             });
             Ok(format!("Changed the bodies of {block}"))
+        }
+        Edit::MassFromShape {
+            block,
+            body,
+            density,
+        } => {
+            let entry = l
+                .blocks
+                .iter_mut()
+                .find(|b| b.name == *block)
+                .filter(|b| b.type_name.starts_with("mech."))
+                .ok_or_else(|| format!("no mechanism '{block}'"))?;
+            let mut bodies = entry.bodies.clone();
+            let row = bodies
+                .iter_mut()
+                .find(|r| r.get("name").and_then(Value::as_str) == Some(body.as_str()))
+                .ok_or_else(|| format!("{block} has no body '{body}'"))?;
+            let note = simsandbox_mech::rows::mass_from_shape(row, *density)?;
+            for col in ["mass", "inertia", "centre_x", "centre_y"] {
+                entry.params.remove(&format!("{body}_{col}"));
+            }
+            let set = Edit::SetMechanism {
+                block: block.clone(),
+                bodies,
+                settings: entry.settings.clone(),
+                renames: Vec::new(),
+            };
+            edit_level(l, file, registry, &set)?;
+            Ok(format!("{block}: {note}"))
+        }
+        Edit::SketchDrag { block, handle, to } => {
+            let entry = l
+                .blocks
+                .iter_mut()
+                .find(|b| b.name == *block)
+                .filter(|b| b.type_name.starts_with("mech."))
+                .ok_or_else(|| format!("no mechanism '{block}'"))?;
+            let numbers = entry.params.clone();
+            let sketch = crate::definition::sketch(block, &entry.bodies, |name| {
+                numbers.get(name).and_then(|v| v.number())
+            })?;
+            let mut bodies = entry.bodies.clone();
+            let dragged = sketch.drag(&mut bodies, *handle, *to)?;
+            for p in &dragged.params {
+                entry.params.remove(p);
+            }
+            let set = Edit::SetMechanism {
+                block: block.clone(),
+                bodies,
+                settings: entry.settings.clone(),
+                renames: Vec::new(),
+            };
+            edit_level(l, file, registry, &set)?;
+            Ok(format!("{block}: {}", dragged.note))
+        }
+        Edit::SketchDraw { block, draw } => {
+            let entry = l
+                .blocks
+                .iter()
+                .find(|b| b.name == *block)
+                .filter(|b| b.type_name.starts_with("mech."))
+                .ok_or_else(|| format!("no mechanism '{block}'"))?;
+            let numbers = entry.params.clone();
+            let sketch = crate::definition::sketch(block, &entry.bodies, |name| {
+                numbers.get(name).and_then(|v| v.number())
+            })?;
+            let mut bodies = entry.bodies.clone();
+            let drawn = sketch.draw(&mut bodies, draw)?;
+            let set = Edit::SetMechanism {
+                block: block.clone(),
+                bodies,
+                settings: entry.settings.clone(),
+                renames: Vec::new(),
+            };
+            edit_level(l, file, registry, &set)?;
+            Ok(format!("{block}: {}", drawn.note))
+        }
+        Edit::RemoveBody {
+            block,
+            body,
+            children,
+        } => {
+            let entry = l
+                .blocks
+                .iter()
+                .find(|b| b.name == *block)
+                .filter(|b| b.type_name.starts_with("mech."))
+                .ok_or_else(|| format!("no mechanism '{block}'"))?;
+            let mut bodies = entry.bodies.clone();
+            let row = bodies
+                .iter()
+                .position(|r| r.get("name").and_then(Value::as_str) == Some(body.as_str()))
+                .ok_or_else(|| format!("{block} has no body '{body}'"))?;
+            let note = simsandbox_mech::drawing::remove(&mut bodies, row, *children)?;
+            let set = Edit::SetMechanism {
+                block: block.clone(),
+                bodies,
+                settings: entry.settings.clone(),
+                renames: Vec::new(),
+            };
+            edit_level(l, file, registry, &set)?;
+            Ok(format!("{block}: {note}"))
+        }
+        Edit::RepeatBody { block, body, n } => {
+            let entry = l
+                .blocks
+                .iter()
+                .find(|b| b.name == *block)
+                .filter(|b| b.type_name.starts_with("mech."))
+                .ok_or_else(|| format!("no mechanism '{block}'"))?;
+            let mut bodies = entry.bodies.clone();
+            let row = bodies
+                .iter()
+                .position(|r| r.get("name").and_then(Value::as_str) == Some(body.as_str()))
+                .ok_or_else(|| format!("{block} has no body '{body}'"))?;
+            let note = simsandbox_mech::drawing::repeat(&mut bodies, row, *n)?;
+            let set = Edit::SetMechanism {
+                block: block.clone(),
+                bodies,
+                settings: entry.settings.clone(),
+                renames: Vec::new(),
+            };
+            edit_level(l, file, registry, &set)?;
+            Ok(format!("{block}: {note}"))
         }
         Edit::SetSetting { block, key, text } => {
             let b = l
@@ -1720,6 +2525,7 @@ fn edit_level(
                         ConnectionEntry {
                             from: c.from.clone(),
                             to: format!("{name}.{input}"),
+                            agent: false,
                         }
                     })
                 })
@@ -1774,6 +2580,7 @@ fn edit_level(
                     Some(ConnectionEntry {
                         to: end(&c.to)?,
                         from: end(&c.from).unwrap_or_else(|| c.from.clone()),
+                        agent: false,
                     })
                 })
                 .collect();
@@ -1956,6 +2763,7 @@ fn edit_level(
                     l.connections.push(ConnectionEntry {
                         from: from.clone(),
                         to: to.clone(),
+                        agent: false,
                     });
                     Ok(format!("Connected {from} -> {to}"))
                 }
@@ -1984,6 +2792,10 @@ fn edit_level(
         | Edit::RemoveOutput { .. }
         | Edit::HideOutput { .. }
         | Edit::ExposeParam { .. }
+        | Edit::OfferAsOutput { .. }
+        | Edit::ExposeInside { .. }
+        | Edit::SetInside { .. }
+        | Edit::AddViews { .. }
         | Edit::HideParam { .. }
         | Edit::ExposeInput { .. }
         | Edit::HideInput { .. }
@@ -2096,6 +2908,7 @@ fn connect_uses(
         file.connections.push(ConnectionEntry {
             from: src.clone(),
             to: dst.clone(),
+            agent: false,
         });
         let _ = (scope, registry);
         return Ok(format!("Connected {src} -> {dst}"));
@@ -2154,6 +2967,7 @@ fn connect_uses(
     file.connections.push(ConnectionEntry {
         from: format!("probe:{probe}.{src}"),
         to: dst.clone(),
+        agent: false,
     });
     Ok(format!(
         "Linked {src} -> {dst} through the probe {probe}: they run on different clocks, so {dst} \
@@ -2523,6 +3337,150 @@ fn unique_name(base: &str, taken: impl Fn(&str) -> bool) -> String {
     }
 }
 
+/// What reads `signal` inside a use of a model defined in the file reads
+/// an output it offers instead (ADR 0110 point 4): views, filters and
+/// probes at this level, every reference to that exact signal.
+fn offer_as_output(file: &mut ModelFile, signal: &str) -> Result<String, String> {
+    let (u, rest) = signal
+        .split_once('/')
+        .filter(|(_, r)| r.contains('.') || r.contains('/'))
+        .ok_or_else(|| format!("'{signal}' does not read inside a used model"))?;
+    let entry = file
+        .blocks
+        .iter()
+        .find(|b| b.name == u && b.is_use())
+        .ok_or_else(|| format!("no used model '{u}'"))?;
+    let Some(model) = entry.model.clone() else {
+        return Err(format!(
+            "'{u}' uses the model file {}: open it and offer {rest} as an output there",
+            entry.file.as_deref().unwrap_or("")
+        ));
+    };
+    let folder = file.folder.clone();
+    let (text, name) =
+        simsandbox_file::encapsulate::offer_output(&file.to_json(), Some(&model), rest, None)?;
+    let (mut changed, _) = ModelFile::from_json(&text).map_err(|e| e.to_string())?;
+    changed.folder = folder;
+    let new = format!("{u}/{name}");
+    let mut controls = serde_json::to_value(&changed.controls).map_err(|e| e.to_string())?;
+    replace_signal(&mut controls, signal, &new);
+    changed.controls = serde_json::from_value(controls).map_err(|e| e.to_string())?;
+    *file = changed;
+    Ok(format!(
+        "{model} offers {rest} as '{name}'; what read {signal} reads {new}"
+    ))
+}
+
+/// The use and the model defined in the file that a key inside a use
+/// (`car1/car.c`) reaches into, with the rest (`car.c`).
+fn inside_of<'a>(file: &ModelFile, key: &'a str) -> Result<(&'a str, String, &'a str), String> {
+    let (u, rest) = key
+        .split_once('/')
+        .filter(|(_, r)| r.contains('.') || r.contains('/'))
+        .ok_or_else(|| format!("'{key}' is not a value inside a used model"))?;
+    let entry = file
+        .blocks
+        .iter()
+        .find(|b| b.name == u && b.is_use())
+        .ok_or_else(|| format!("no used model '{u}'"))?;
+    match &entry.model {
+        Some(m) => Ok((u, m.clone(), rest)),
+        None => Err(format!(
+            "'{u}' uses the model file {}: open it to change what is inside",
+            entry.file.as_deref().unwrap_or("")
+        )),
+    }
+}
+
+/// [`Edit::ExposeInside`].
+fn expose_inside(file: &mut ModelFile, registry: &Registry, key: &str) -> Result<String, String> {
+    let (u, model, rest) = inside_of(file, key)?;
+    let folder = file.folder.clone();
+    let (text, name) = simsandbox_file::encapsulate::expose(
+        &file.to_json(),
+        registry,
+        folder.as_deref(),
+        Some(&model),
+        rest,
+        None,
+    )?;
+    let (mut changed, _) = ModelFile::from_json(&text).map_err(|e| e.to_string())?;
+    changed.folder = folder;
+    // What set it by path in any use of that model sets it by name.
+    let uses: Vec<String> = changed
+        .blocks
+        .iter()
+        .filter(|b| b.model.as_deref() == Some(model.as_str()))
+        .map(|b| b.name.clone())
+        .collect();
+    for v in &uses {
+        let (old, new) = (format!("{v}/{rest}"), format!("{v}.{name}"));
+        for c in &mut changed.run.inputs {
+            if c.set == old {
+                c.set.clone_from(&new);
+            }
+        }
+        if let Some(c) = changed.controls.params.remove(&old) {
+            changed.controls.params.insert(new, c);
+        }
+    }
+    *file = changed;
+    Ok(format!(
+        "{model} declares {rest} as its parameter '{name}': {u} sets it as {u}.{name}, as each use does"
+    ))
+}
+
+/// [`Edit::AddViews`].
+fn add_views(file: &mut ModelFile, text: &str) -> Result<String, String> {
+    let views = simsandbox_file::templates::read_view_file(text)?;
+    let folder = file.folder.clone();
+    let merged = simsandbox_file::templates::apply_views(&file.to_json(), &views, false)?;
+    let (mut changed, _) = ModelFile::from_json(&merged).map_err(|e| e.to_string())?;
+    changed.folder = folder;
+    *file = changed;
+    Ok(format!(
+        "Added {} views and {} templates",
+        views.views.len(),
+        views.templates.len()
+    ))
+}
+
+/// [`Edit::SetInside`].
+fn set_inside(file: &mut ModelFile, key: &str, value: f64) -> Result<String, String> {
+    let (_, model, rest) = inside_of(file, key)?;
+    let folder = file.folder.clone();
+    let text = simsandbox_file::encapsulate::set_inside(&file.to_json(), &model, rest, value)?;
+    let (mut changed, _) = ModelFile::from_json(&text).map_err(|e| e.to_string())?;
+    changed.folder = folder;
+    *file = changed;
+    Ok(format!(
+        "{rest} is {} in {model}, for every use",
+        crate::diagram_paint::format_number(value)
+    ))
+}
+
+/// Replace every string equal to `old` under `v`, and `old` after a
+/// probe's name (`probe:P.old`), by `new`.
+fn replace_signal(v: &mut serde_json::Value, old: &str, new: &str) {
+    match v {
+        serde_json::Value::String(s) => {
+            if s == old {
+                *s = new.to_string();
+            } else if let Some((p, sig)) = s
+                .strip_prefix("probe:")
+                .and_then(|r| r.split_once('.'))
+                .filter(|(_, sig)| *sig == old)
+            {
+                let _ = sig;
+                *s = format!("probe:{p}.{new}");
+            }
+        }
+        serde_json::Value::Array(a) => a.iter_mut().for_each(|x| replace_signal(x, old, new)),
+        serde_json::Value::Object(o) => o.values_mut().for_each(|x| replace_signal(x, old, new)),
+        _ => {}
+    }
+}
+
 /// Expose `block.param` as a parameter of the model (ADR 0074).
 fn expose_param(
     file: &mut ModelFile,
@@ -2846,6 +3804,7 @@ fn group(file: &mut ModelFile, scope: &Scope, names: &[String]) -> Result<String
                             outer.push(ConnectionEntry {
                                 from: c.from.clone(),
                                 to: format!("{instance}.{name}"),
+                                agent: false,
                             });
                         }
                     }
@@ -2869,6 +3828,7 @@ fn group(file: &mut ModelFile, scope: &Scope, names: &[String]) -> Result<String
                     outer.push(ConnectionEntry {
                         from: format!("{instance}.{name}"),
                         to: c.to.clone(),
+                        agent: false,
                     });
                 }
             }
@@ -2988,13 +3948,13 @@ mod tests {
         let car1 = &d.nodes[d.node("car1").unwrap()];
         let names: Vec<&str> = car1.values.iter().map(|v| v.name.as_str()).collect();
         assert_eq!(names, ["mass"]);
-        // Closed, a node is as tall as its ports; open, its values add rows.
+        // Values leave the node (ADR 0115 point 6): open or not, a node is
+        // as tall as its ports.
         let closed: Vec<f64> = d.nodes.iter().map(Node::height).collect();
         for n in &mut d.nodes {
             n.open = true;
         }
-        assert!(d.height_check());
-        assert!(d.nodes.iter().zip(closed).all(|(n, h)| n.height() >= h));
+        assert!(d.nodes.iter().zip(closed).all(|(n, h)| n.height() == h));
         // The running values replace the file's.
         let s = crate::Session::load("p", &f.to_json(), &r).unwrap();
         let mut rows = s.params();
@@ -3009,16 +3969,6 @@ mod tests {
             car2.values.iter().find(|v| v.name == "mass").unwrap().value,
             1234.0
         );
-    }
-
-    impl Diagram {
-        /// Nodes with values are taller by their value rows.
-        fn height_check(&self) -> bool {
-            self.nodes.iter().all(|n| {
-                let ports = HEADER + ROW * n.inputs.len().max(n.outputs.len()).max(1) as f64;
-                (n.height() > ports) == !n.values.is_empty()
-            })
-        }
     }
 
     #[test]
@@ -3238,17 +4188,20 @@ mod tests {
         let mut f = file("Forced spring");
         let d = Diagram::new(&f, &r);
         let shaken = d.node("shaken").unwrap();
-        // The wire ends at the driven value, listed first and shown on the
-        // closed node (ADR 0075).
-        let w = d.wires.iter().find(|w| w.param).unwrap();
+        // The wire into the use's declared parameter, which acts as its
+        // input (ADR 0115), ends at an input port of that name; values are
+        // not drawn.
+        let w = d.wires.iter().find(|w| w.to_name == "shaken/F").unwrap();
+        assert!(!w.param);
         assert_eq!(w.to.0, shaken);
-        let v = &d.nodes[shaken].values[w.to.1];
-        assert_eq!(
-            (v.name.as_str(), v.driven.as_deref()),
-            ("F", Some("push.F"))
-        );
-        assert_eq!(w.to.1, 0);
-        assert_eq!(d.nodes[shaken].value_rows(), 1);
+        assert_eq!(d.nodes[shaken].inputs[w.to.1].name, "F");
+        let v = d.nodes[shaken]
+            .values
+            .iter()
+            .find(|v| v.name == "F")
+            .unwrap();
+        assert_eq!(v.driven.as_deref(), Some("push.F"));
+        assert_eq!(d.nodes[shaken].value_rows(), 0);
         assert!(d.dangling.is_empty(), "{:?}", d.dangling);
         // Wiring a value keeps its own, which applies again once the wire
         // is lifted (ADR 0075).
@@ -3272,7 +4225,8 @@ mod tests {
         assert_eq!(held.params["F"], ParamValue::Number(0.5));
         let d = Diagram::new(&f, &r);
         let h = d.node("held").unwrap();
-        assert_eq!(d.nodes[h].values[0].driven.as_deref(), Some("push.F"));
+        let v = d.nodes[h].values.iter().find(|v| v.name == "F").unwrap();
+        assert_eq!(v.driven.as_deref(), Some("push.F"));
         assert!(crate::describe::check(&f.to_json(), &r)["ok"] == true);
         // Lifted, it has its own value again, kept all along.
         apply(
@@ -3286,18 +4240,18 @@ mod tests {
         let d = Diagram::new(&f, &r);
         let h = d.node("held").unwrap();
         assert!(d.nodes[h].values.iter().all(|v| v.driven.is_none()));
-        // Expanded, the wire ends at the inner value set to F.
+        // Expanded, the wire ends at the inner input with a default the
+        // parameter sets (`input F [N] = 1`, ADR 0115).
         let f = file("Forced spring");
         let mut d = Diagram::new(&f, &r);
         d.expand(&f, &r, &["shaken".into()]);
         let mass = d.node("shaken/mass").unwrap();
-        let w = d.wires.iter().find(|w| w.param).unwrap();
-        assert_eq!(w.to.0, mass);
-        assert_eq!(d.nodes[mass].values[w.to.1].name, "F");
-        assert_eq!(
-            d.nodes[mass].values[w.to.1].driven.as_deref(),
-            Some("push.F")
-        );
+        let w = d
+            .wires
+            .iter()
+            .find(|w| w.to.0 == mass && !w.param && w.from_name == "push.F")
+            .unwrap();
+        assert_eq!(d.nodes[mass].inputs[w.to.1].name, "F");
     }
 
     #[test]
@@ -3353,10 +4307,23 @@ mod tests {
         assert_eq!(f.inputs[0].unit, "m/s");
         let refused = toggle(&mut f, car, "in", "F").unwrap_err();
         assert!(refused.contains("wired inside"), "{refused}");
-        // Outside, at the top level, nothing is exposable; expanded in
-        // place, the follower's nodes are, with their exposure.
+        // At the top level a block is exposable too, so the model open
+        // can be used elsewhere: its output offered, then not.
         let mut top = Diagram::new(&platoon, &r);
-        assert!(!top.exposable(top.node("leader").unwrap()));
+        let leader = top.node("leader").unwrap();
+        assert!(top.exposable(leader));
+        let mut p = platoon.clone();
+        let port = top.nodes[leader].outputs[0].name.clone();
+        apply(&mut p, &r, &top.toggle_exposed(leader, "out", &port)).unwrap();
+        let from = format!("leader.{port}");
+        assert!(p.outputs.iter().any(|o| o.from == from));
+        let d = Diagram::new(&p, &r);
+        assert!(d.exposed_as(leader, "out", &port).is_some());
+        apply(&mut p, &r, &d.toggle_exposed(leader, "out", &port)).unwrap();
+        assert!(!p.outputs.iter().any(|o| o.from == from));
+        // Uses are not blocks: their ports are their model's interface.
+        assert!(!top.exposable(top.node("car1").unwrap()));
+        // Expanded in place, the follower's nodes are, with their exposure.
         top.expand(&platoon, &r, &["car1".into()]);
         let inner = top.node("car1/control").unwrap();
         assert!(top.exposable(inner));
@@ -3630,10 +4597,72 @@ mod tests {
     }
 
     #[test]
+    fn a_review_clears_what_an_agent_marked() {
+        // ADR 0107: a block's mark and those of the wires into it; the
+        // model's with an empty name.
+        let r = registry();
+        let mut f = file("Cart-pole");
+        f.agent = true;
+        for b in &mut f.blocks {
+            b.agent = true;
+        }
+        for c in &mut f.connections {
+            c.agent = true;
+        }
+        let review = |f: &mut ModelFile, block: &str| {
+            apply(
+                f,
+                &r,
+                &Edit::Review {
+                    block: block.into(),
+                },
+            )
+            .unwrap();
+        };
+        review(&mut f, "control");
+        let marked =
+            |f: &ModelFile, name: &str| f.blocks.iter().find(|b| b.name == name).unwrap().agent;
+        assert!(!marked(&f, "control") && marked(&f, "cartpole"));
+        assert!(f
+            .connections
+            .iter()
+            .filter(|c| c.to.starts_with("control."))
+            .all(|c| !c.agent));
+        assert!(f
+            .connections
+            .iter()
+            .filter(|c| c.to.starts_with("cartpole."))
+            .all(|c| c.agent));
+        assert!(f.agent);
+        review(&mut f, "");
+        assert!(!f.agent);
+        // A block not at this level: nothing to clear, and no error.
+        review(&mut f, "nowhere");
+        assert_eq!(
+            Edit::SetParam {
+                block: "b".into(),
+                param: "p".into(),
+                value: 1.0
+            }
+            .edited_block(),
+            Some("b")
+        );
+        assert_eq!(
+            Edit::Move {
+                block: "b".into(),
+                at: [0.0, 0.0]
+            }
+            .edited_block(),
+            None
+        );
+    }
+
+    #[test]
     fn a_mechanism_s_rows_change_and_its_names_follow() {
         // ADR 0105: renaming a joint and a body renames the ports and
-        // parameters they make, and every wire, setting, slider and scene
-        // binding with them; an input that goes takes its wire.
+        // parameters they make, and every wire, slider and scene binding
+        // with them; a part that goes takes its wires (ADR 0106: forces
+        // are parameters, driven by wires).
         use simsandbox_file::SceneValue;
         let r = registry();
         let mut f = file("Cart-pole");
@@ -3666,49 +4695,309 @@ mod tests {
         };
         assert!(wired(&f, "control.F", "cartpole.rail_force"));
         assert!(wired(&f, "cartpole.rail_position", "control.x"));
-        assert!(wired(&f, "control.fx", "cartpole.arm_fx"));
-        let m = f.blocks.iter().find(|b| b.name == "cartpole").unwrap();
-        assert_eq!(m.settings["actuated"], "rail");
-        assert_eq!(m.settings["loaded"], "arm");
+        assert!(wired(&f, "grab/fx", "cartpole.arm_fx"));
         assert!(f.controls.params.contains_key("cartpole.arm_mass"));
+        // The scene draws the mechanism's own picture, which binds its
+        // joints by name inside the block: nothing in the view to rename.
         let scene = &f.controls.views[0].scene;
-        assert_eq!(
-            scene.frames["cart"].x,
-            Some(SceneValue::Name("cartpole.rail_position".into()))
-        );
+        assert_eq!(scene.layers[0].other["template"], "cartpole/bodies");
         // The pose rows keep their names: they belong to no body.
         assert_eq!(
-            scene.layers[4].bind["x"],
+            scene.layers[2].bind["x"],
             SceneValue::Name("cartpole.x".into())
         );
         crate::Session::load("t", &f.to_json(), &r).unwrap();
         let text = f.to_json();
         assert!(
-            !text.contains("slider_") && !text.contains("pole_"),
+            !text.contains("cartpole.slider_") && !text.contains("cartpole.pole_"),
             "{text}"
         );
-        // The rail no longer driven: its input and the wire into it go.
+        // A body that goes takes the wires of what it made with it.
         let entry = f
             .blocks
             .iter()
             .find(|b| b.name == "cartpole")
             .unwrap()
             .clone();
-        let mut settings = entry.settings.clone();
-        settings.remove("actuated");
         apply(
             &mut f,
             &r,
             &Edit::SetMechanism {
                 block: "cartpole".into(),
-                bodies: entry.bodies,
-                settings,
+                bodies: entry.bodies[..1].to_vec(),
+                settings: entry.settings,
                 renames: Vec::new(),
             },
         )
         .unwrap();
-        assert!(!f.connections.iter().any(|c| c.to == "cartpole.rail_force"));
-        crate::Session::load("t", &f.to_json(), &r).unwrap();
+        assert!(!f
+            .connections
+            .iter()
+            .any(|c| c.to.starts_with("cartpole.arm_") || c.from.starts_with("cartpole.hinge_")));
+        assert!(f.connections.iter().any(|c| c.to == "cartpole.rail_force"));
+    }
+
+    #[test]
+    fn mass_from_shape_writes_a_uniform_body_s_numbers_into_its_row() {
+        // ADR 0116 point 2: the cart-pole's rod pole, 1 m, 0.04 m wide.
+        let r = registry();
+        let mut f = file("Cart-pole");
+        let entry = |f: &ModelFile| {
+            f.blocks
+                .iter()
+                .find(|b| b.name == "cartpole")
+                .unwrap()
+                .clone()
+        };
+        // A value set beside the rows goes, so the row's is used.
+        f.blocks
+            .iter_mut()
+            .find(|b| b.name == "cartpole")
+            .unwrap()
+            .params
+            .insert("pole_inertia".into(), ParamValue::Number(9.0));
+        let note = apply(
+            &mut f,
+            &r,
+            &Edit::MassFromShape {
+                block: "cartpole".into(),
+                body: "pole".into(),
+                density: None,
+            },
+        )
+        .unwrap();
+        let pole = &entry(&f).bodies[1];
+        let i = pole["inertia"].as_f64().unwrap();
+        assert!(
+            (i - 0.1 * (1.0 + 0.04 * 0.04) / 12.0).abs() < 1e-15,
+            "{note}"
+        );
+        assert_eq!(pole["centre"], serde_json::json!([0.0, 0.5]));
+        assert!(!entry(&f).params.contains_key("pole_inertia"));
+        // With a density, the mass too: the cart's box, 0.4 × 0.2 m at
+        // 25 kg/m², is 2 kg.
+        apply(
+            &mut f,
+            &r,
+            &Edit::MassFromShape {
+                block: "cartpole".into(),
+                body: "cart".into(),
+                density: Some(25.0),
+            },
+        )
+        .unwrap();
+        let cart = &entry(&f).bodies[0];
+        assert!((cart["mass"].as_f64().unwrap() - 2.0).abs() < 1e-12);
+        // Refused: no such body, no such mechanism.
+        let no = |block: &str, body: &str| {
+            apply(
+                &mut f.clone(),
+                &r,
+                &Edit::MassFromShape {
+                    block: block.into(),
+                    body: body.into(),
+                    density: None,
+                },
+            )
+            .unwrap_err()
+        };
+        assert!(no("cartpole", "wheel").contains("no body 'wheel'"));
+        assert!(no("control", "pole").contains("no mechanism 'control'"));
+    }
+
+    #[test]
+    fn repeat_copies_a_body_into_a_chain_as_one_edit() {
+        // ADR 0116 point 7: the cart-pole's pole twice more, a triple
+        // pendulum on the cart; it still loads and its definition lists
+        // the new bodies' ports.
+        let r = registry();
+        let mut f = file("Cart-pole");
+        let repeat = |f: &mut ModelFile, body: &str, n: usize| {
+            apply(
+                f,
+                &r,
+                &Edit::RepeatBody {
+                    block: "cartpole".into(),
+                    body: body.into(),
+                    n,
+                },
+            )
+        };
+        let note = repeat(&mut f, "pole", 2).unwrap();
+        assert!(
+            note.contains("repeated pole 2 times: pole1 to pole2"),
+            "{note}"
+        );
+        let rows = &f
+            .blocks
+            .iter()
+            .find(|b| b.name == "cartpole")
+            .unwrap()
+            .bodies;
+        let parents: Vec<&str> = rows.iter().map(|b| b["parent"].as_str().unwrap()).collect();
+        assert_eq!(parents, ["ground", "cart", "pole", "pole1"]);
+        let s = crate::Session::load("t", &f.to_json(), &r).unwrap();
+        let d = crate::definition::definition(&s, "cartpole").unwrap();
+        let ports = d["ports"].as_array().unwrap();
+        assert_eq!(ports.len(), 4);
+        assert_eq!(ports[3][0]["names"], serde_json::json!(["hinge2_angle"]));
+        // Refused: no such body, no copies.
+        assert!(repeat(&mut f.clone(), "nope", 1)
+            .unwrap_err()
+            .contains("no body 'nope'"));
+        assert!(repeat(&mut f, "pole", 0).is_err());
+    }
+
+    #[test]
+    fn a_body_drawn_or_removed_in_the_sketch_is_one_edit() {
+        // ADR 0116 point 5: a disc pinned on the cart's corner; the model
+        // still checks, and the new body's ports and parameters exist.
+        use simsandbox_mech::drawing::{Draw, Join, Tool};
+        let r = registry();
+        let mut f = file("Cart-pole");
+        let note = apply(
+            &mut f,
+            &r,
+            &Edit::SketchDraw {
+                block: "cartpole".into(),
+                draw: Draw {
+                    tool: Tool::Disc,
+                    from: [0.2, -0.1],
+                    to: [0.25, -0.1],
+                    join: Join::Pin,
+                    tolerance: 0.01,
+                },
+            },
+        )
+        .unwrap();
+        assert!(
+            note.contains("drew disc1 on cart, turning on pin1"),
+            "{note}"
+        );
+        let rows = |f: &ModelFile| {
+            f.blocks
+                .iter()
+                .find(|b| b.name == "cartpole")
+                .unwrap()
+                .bodies
+                .clone()
+        };
+        let names = |f: &ModelFile| -> Vec<String> {
+            rows(f)
+                .iter()
+                .map(|b| b["name"].as_str().unwrap().to_string())
+                .collect()
+        };
+        assert_eq!(names(&f), ["cart", "pole", "disc1"]);
+        let s = crate::Session::load("t", &f.to_json(), &r).unwrap();
+        assert!(s.params().iter().any(|p| p.key == "cartpole.disc1_radius"));
+        // Removed again; then the pole with what hangs from it (nothing).
+        let note = apply(
+            &mut f,
+            &r,
+            &Edit::RemoveBody {
+                block: "cartpole".into(),
+                body: "disc1".into(),
+                children: true,
+            },
+        )
+        .unwrap();
+        assert!(note.contains("removed disc1"), "{note}");
+        assert_eq!(names(&f), ["cart", "pole"]);
+        // Refused: a body that is not there, a drawing that is no body.
+        let e = apply(
+            &mut f.clone(),
+            &r,
+            &Edit::RemoveBody {
+                block: "cartpole".into(),
+                body: "nope".into(),
+                children: false,
+            },
+        )
+        .unwrap_err();
+        assert!(e.contains("no body 'nope'"), "{e}");
+        let e = apply(
+            &mut f,
+            &r,
+            &Edit::SketchDraw {
+                block: "cartpole".into(),
+                draw: Draw {
+                    tool: Tool::Rod,
+                    from: [1.0, 1.0],
+                    to: [1.0, 1.0],
+                    join: Join::Pin,
+                    tolerance: 0.01,
+                },
+            },
+        )
+        .unwrap_err();
+        assert!(e.contains("far end"), "{e}");
+    }
+
+    #[test]
+    fn a_sketch_drag_writes_its_column_as_one_edit() {
+        // ADR 0116 point 4: the cart-pole's hinge dragged on the cart, a
+        // value set beside the rows for it going.
+        use simsandbox_mech::sketch::Handle;
+        let r = registry();
+        let mut f = file("Cart-pole");
+        let mech = |f: &mut ModelFile| {
+            f.blocks
+                .iter_mut()
+                .find(|b| b.name == "cartpole")
+                .unwrap()
+                .clone()
+        };
+        f.blocks
+            .iter_mut()
+            .find(|b| b.name == "cartpole")
+            .unwrap()
+            .params
+            .insert("hinge_at_y".into(), ParamValue::Number(0.3));
+        let drag = |f: &mut ModelFile, handle: Handle, to: [f64; 2]| {
+            apply(
+                f,
+                &r,
+                &Edit::SketchDrag {
+                    block: "cartpole".into(),
+                    handle,
+                    to,
+                },
+            )
+        };
+        let note = drag(&mut f, Handle::Pin { row: 1 }, [0.1, 0.05]).unwrap();
+        assert!(note.contains("moved joint hinge"), "{note}");
+        let e = mech(&mut f);
+        assert_eq!(e.bodies[1]["at"], serde_json::json!([0.1, 0.05]));
+        assert!(!e.params.contains_key("hinge_at_y"));
+        // The cart slid to 0.25 at the start.
+        drag(
+            &mut f,
+            Handle::Body {
+                row: 0,
+                from: [0.1, -0.05],
+            },
+            [0.35, -0.05],
+        )
+        .unwrap();
+        assert_eq!(
+            mech(&mut f).bodies[0]["start"],
+            serde_json::json!([0.25, 0.0])
+        );
+        // Refused: no mechanism, no row.
+        let e = drag(&mut f.clone(), Handle::Pin { row: 7 }, [0.0, 0.0]).unwrap_err();
+        assert!(e.contains("no body in row 7"), "{e}");
+        let e = apply(
+            &mut f,
+            &r,
+            &Edit::SketchDrag {
+                block: "control".into(),
+                handle: Handle::Pin { row: 0 },
+                to: [0.0, 0.0],
+            },
+        )
+        .unwrap_err();
+        assert!(e.contains("no mechanism"), "{e}");
     }
 
     #[test]
@@ -3946,4 +5235,170 @@ mod tests {
             }
         }
     }
+}
+
+/// ADR 0110 step 3: a value inside a use, exposed or changed in its model.
+#[cfg(test)]
+mod inside_tests {
+    use super::*;
+    use crate::compose::run_composition;
+    use crate::examples::{registry, EXAMPLES};
+    use serde_json::json;
+
+    fn platoon() -> serde_json::Value {
+        let text = EXAMPLES
+            .iter()
+            .find(|e| e.name.starts_with("Platoon"))
+            .unwrap()
+            .text;
+        serde_json::from_str(text).unwrap()
+    }
+
+    fn v_of(text: &str, signal: &str) -> Vec<u64> {
+        run_composition(text, &registry(), Some(10.0))
+            .unwrap()
+            .values(signal)
+            .unwrap()
+            .iter()
+            .map(|v| v.to_bits())
+            .collect()
+    }
+
+    #[test]
+    fn exposing_a_value_inside_keeps_what_set_it_by_path() {
+        let mut v = platoon();
+        v["run"]["inputs"] = json!([{"t": 5.0, "set": "car2/car.c", "to": 80.0}]);
+        v["controls"]["params"]["car1/car.c"] = json!({"slider": true});
+        let text = v.to_string();
+        let (mut file, _) = ModelFile::from_json(&text).unwrap();
+        let r = registry();
+        let edit = Edit::ExposeInside {
+            key: "car2/car.c".into(),
+        };
+        let note = apply_in(&mut file, &Scope::Model, &r, &edit).unwrap();
+        assert!(note.contains("'c'"), "{note}");
+        let def = file.blocks[1].resolved.as_ref().unwrap();
+        assert_eq!(def.params["c"].value, 50.0);
+        assert_eq!(file.run.inputs[0].set, "car2.c");
+        assert!(file.controls.params.contains_key("car1.c"));
+        assert!(!file.controls.params.contains_key("car1/car.c"));
+        // The same run: the schedule sets car2's c at 5 s, by name now.
+        let after = file.to_json();
+        for s in ["car2/car.v", "car3/car.v"] {
+            assert_eq!(v_of(&text, s), v_of(&after, s), "{s}");
+        }
+        // A block of the model itself is not inside a use.
+        let bad = Edit::ExposeInside {
+            key: "leader.T".into(),
+        };
+        assert!(apply_in(&mut file, &Scope::Model, &r, &bad).is_err());
+    }
+
+    #[test]
+    fn changing_a_value_in_the_model_changes_every_use() {
+        let text = platoon().to_string();
+        let (mut file, _) = ModelFile::from_json(&text).unwrap();
+        let r = registry();
+        let edit = Edit::SetInside {
+            key: "car1/car.c".into(),
+            value: 80.0,
+        };
+        apply_in(&mut file, &Scope::Model, &r, &edit).unwrap();
+        let after = file.to_json();
+        let mut by_hand = platoon();
+        let car = &mut by_hand["models"]["follower"]["blocks"][0];
+        assert_eq!(car["name"], "car");
+        car["params"]["c"] = json!(80.0);
+        for s in ["car1/car.v", "car3/car.v"] {
+            assert_eq!(v_of(&after, s), v_of(&by_hand.to_string(), s), "{s}");
+            assert_ne!(v_of(&after, s), v_of(&text, s), "{s}");
+        }
+        // Set by a formula in the model: change that instead.
+        let formula = Edit::SetInside {
+            key: "car1/car.m".into(),
+            value: 2.0,
+        };
+        let e = apply_in(&mut file, &Scope::Model, &r, &formula).unwrap_err();
+        assert!(e.contains("set by 'mass'"), "{e}");
+    }
+}
+
+/// The line of typed equations declaring `word name` (`param k …`).
+fn declaring_line(lines: &[String], word: &str, name: &str) -> Option<usize> {
+    lines.iter().position(|l| {
+        l.trim_start()
+            .strip_prefix(word)
+            .and_then(|r| r.strip_prefix(' '))
+            .and_then(|r| r.trim_start().strip_prefix(name))
+            .is_some_and(|after| after.is_empty() || after.starts_with([' ', '[', '=']))
+    })
+}
+
+/// [`Edit::MakeInput`] at a level.
+fn make_input(l: &mut Subsystem, key: &str) -> Result<String, String> {
+    let (block, name) = key
+        .split_once('.')
+        .ok_or_else(|| format!("'{key}' is not 'block.param'"))?;
+    let entry = l
+        .blocks
+        .iter_mut()
+        .find(|b| b.name == block)
+        .ok_or_else(|| format!("no block '{block}'"))?;
+    if entry.type_name == simsandbox_eq::registry::EQUATIONS {
+        let k = declaring_line(&entry.equations, "param", name)
+            .ok_or_else(|| format!("{block} declares no 'param {name}' line"))?;
+        let line = entry.equations[k].clone();
+        let indent = line.len() - line.trim_start().len();
+        entry.equations[k] = format!(
+            "{}input {}",
+            &line[..indent],
+            &line[indent + "param ".len()..]
+        );
+        return Ok(format!(
+            "{block}.{name} is an input with a default: wire it"
+        ));
+    }
+    if !entry.inputs.iter().any(|i| i == name) {
+        entry.inputs.push(name.to_string());
+    }
+    Ok(format!(
+        "{block}.{name} is an input with a default: wire it"
+    ))
+}
+
+/// [`Edit::MakeParameter`] at a level.
+fn make_parameter(l: &mut Subsystem, key: &str) -> Result<String, String> {
+    let (block, name) = key
+        .split_once('.')
+        .ok_or_else(|| format!("'{key}' is not 'block.input'"))?;
+    if l.connections.iter().any(|c| c.to == key) {
+        return Err(format!("a wire feeds {key}: remove it first"));
+    }
+    let entry = l
+        .blocks
+        .iter_mut()
+        .find(|b| b.name == block)
+        .ok_or_else(|| format!("no block '{block}'"))?;
+    if entry.type_name == simsandbox_eq::registry::EQUATIONS {
+        let k = declaring_line(&entry.equations, "input", name)
+            .filter(|&k| entry.equations[k].contains('='))
+            .ok_or_else(|| format!("{block} has no 'input {name} = …' line"))?;
+        let line = entry.equations[k].clone();
+        let indent = line.len() - line.trim_start().len();
+        entry.equations[k] = format!(
+            "{}param {}",
+            &line[..indent],
+            &line[indent + "input ".len()..]
+        );
+        return Ok(format!("{block}.{name} is a parameter"));
+    }
+    let before = entry.inputs.len();
+    entry.inputs.retain(|i| i != name);
+    if entry.inputs.len() == before {
+        return Err(format!(
+            "{key} is not an input this model made (a type's inputs stay inputs)"
+        ));
+    }
+    entry.show.retain(|p| p != name);
+    Ok(format!("{block}.{name} is a parameter"))
 }

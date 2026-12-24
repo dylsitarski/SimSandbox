@@ -2,7 +2,7 @@
 
 _Last updated: 2026-10-26_
 
-Because parameters, ports and state are declared metadata, most of the interface can be generated rather than hand-built. The desktop app implements run, pause, restart, rewind with branching, paced playback, live time-series, phase-portrait and 3D trajectory views, and the parameter panel and typed equations (an editor opened from "New model…" or "Edit equations…", [ADR 0017](../decisions/0017-typed-equations.md)), including discrete maps and formulas explored by sweeping a parameter ([ADR 0021](../decisions/0021-maps-formulas-and-sweeps.md)); everything else here is planned, in the order given in [STATUS.md](../STATUS.md).
+Because parameters, ports and state are declared metadata, most of the interface can be generated rather than hand-built. The desktop app implements run, pause, restart, rewind with branching, paced playback, live time-series, phase-portrait and 3D trajectory views, and the parameter panel and typed equations ([ADR 0017](../decisions/0017-typed-equations.md): "New model" opens an empty model to add blocks to; a block's equations edited as text in place in Definitions with **Edit text**, [ADR 0118](../decisions/0118-definitions-is-the-block-editor.md)), including discrete maps and formulas explored by sweeping a parameter ([ADR 0021](../decisions/0021-maps-formulas-and-sweeps.md)); everything else here is planned, in the order given in [STATUS.md](../STATUS.md).
 
 ## For fun
 
@@ -38,6 +38,15 @@ Architecture: [visualization](../architecture/visualization.md) ([ADR 0015](../d
 1. Visual canvas: drag and wire Blocks (the app's Diagram tab, [ADR 0042](../decisions/0042-node-canvas.md); positions are saved in the model file, and edits rebuild and restart the run). Filters and views form a data layer on it, edited without a restart; Undo and Redo step through canvas edits ([ADR 0050](../decisions/0050-data-layer-and-canvas-undo.md)). The Controls (pinned values), inspector, diagram and views are dockable tabs that can be popped out into windows, arranged as the model file saves ([ADR 0053](../decisions/0053-docked-panes-inspector-and-node-values.md), [ADR 0054](../decisions/0054-controls-pane-pins-and-node-toggles.md)).
 2. Code: a Python (later Julia) API that produces the same graph.
 3. Natural language: an AI assistant drafts Blocks and equations; the result is ordinary, editable model code that passes the same unit and validation checks.
+
+## One node, one thing
+
+The diagram is where a person builds a model (owner, 2026-11-29; [ADR 0115](../decisions/0115-parameters-are-set-inputs-are-wired.md)). Each node does one digestible thing and shows only its interface.
+
+- **A node shows what is fed and what is read:** the inputs and outputs the model chooses (**On the node…**), and every wired port. Values are not on nodes: they are in the Definitions pane (the selected block's, a selected view's, or with nothing selected the model's own), the Overview and the Controls ([ADR 0118](../decisions/0118-definitions-is-the-block-editor.md)). Every value row has a pin (📌) that puts it in the Controls. **Find** in the top bar finds a block, parameter or input by name and shows it in Definitions, at its row.
+- **A wire feeds an input.** Parameters are set (by a person, a slider, a study, a schedule). A value that must be driven is made an input (**Make an input…**), keeping its value as its default.
+- **Split a node that does two things.** The cart-pole's controller holds a balancing law and a grab spring: two parts, the spring a model used, so it can be used again.
+- **Detail is inside:** a deeper level of the diagram (a used model, ADR 0110) or the block's own editor (the Definitions pane, ADR 0108). A double-click on a node opens it: a used model's level, any other node's definition ([ADR 0118](../decisions/0118-definitions-is-the-block-editor.md)). By default Definitions is a tab beside the Controls in the left dock, so it opens beside the diagram.
 
 ## Labels in the UI
 

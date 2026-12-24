@@ -34,6 +34,16 @@ pub struct RenderOptions {
     /// For the diagram: show every node's values, not only those the file
     /// opens (`controls.open`, ADR 0055).
     pub values: bool,
+    /// For the diagram: components, each node its header and the wires
+    /// between two nodes one labelled bundle (the Structure lens, ADR
+    /// 0108), not ports.
+    pub components: bool,
+    /// For the model's diagram: its nodes placed by role (the Structure
+    /// lens's "Arrange by role", ADR 0108), the file unchanged.
+    pub arrange: bool,
+    /// For the diagram: each block's wired ports only (the Structure lens,
+    /// ADR 0108), the rest counted.
+    pub wired: bool,
 }
 
 impl Default for RenderOptions {
@@ -48,6 +58,9 @@ impl Default for RenderOptions {
             expand: Vec::new(),
             data: true,
             values: false,
+            components: false,
+            arrange: false,
+            wired: false,
         }
     }
 }
@@ -63,6 +76,7 @@ pub fn render(
     let h = s.signals();
     let available = s.available(&h);
     let mut views = Views::new(registry);
+    views.templates = s.templates();
     let warnings = views.open(&available, &s.file.controls.views);
     if let Some(k) = o.view {
         let n = views.tiles.len();
@@ -134,6 +148,65 @@ pub fn render_run(
     Ok(image)
 }
 
+/// Draw a block's own pictures at the start (ADR 0116 point 8): a
+/// mechanism's bodies true to size, at their start pose. Only the block's
+/// pictures are drawn, in one scene per length unit, whatever views the
+/// model writes, at t = 0. A block without a picture is refused,
+/// pointing to its definition as text.
+pub fn render_definition(
+    title: &str,
+    text: &str,
+    registry: &Registry,
+    block: &str,
+    o: &RenderOptions,
+) -> Result<Image, String> {
+    check(o)?;
+    // Loaded once for the block's pictures, then again with them as the
+    // only views, so the session records what they read from the start.
+    let first = Session::load(title, text, registry)?;
+    if !first.file.blocks.iter().any(|b| b.name == block) {
+        return Err(format!("the model has no block '{block}' at its top level"));
+    }
+    // A mechanism as its sketch at the start pose, with names (ADR 0116
+    // point 3).
+    let d = crate::definition::definition(&first, block)?;
+    if d["kind"] == "bodies" {
+        if let Some(e) = d["sketch_error"].as_str() {
+            return Err(format!("'{block}' has no sketch: {e}"));
+        }
+        let entry = first.file.blocks.iter().find(|b| b.name == block);
+        let rows = entry.map(|b| b.bodies.clone()).unwrap_or_default();
+        let params = first.params();
+        let sketch = crate::definition::sketch(block, &rows, |name| {
+            params
+                .iter()
+                .find(|r| r.owner == block && r.name == name)
+                .map(|r| r.value)
+        })?;
+        return Ok(paint(o, |ui| crate::sketch_paint::show(ui, &sketch)));
+    }
+    let prefix = format!("{block}/");
+    let own: std::collections::BTreeMap<String, serde_json::Value> = first
+        .templates()
+        .into_iter()
+        .filter(|(name, _)| name.starts_with(&prefix))
+        .collect();
+    let entries = crate::views::default_pictures(&own);
+    if entries.is_empty() {
+        return Err(format!(
+            "'{block}' offers no picture; its definition is text: explain --definition {block}"
+        ));
+    }
+    let mut file = first.file.clone();
+    file.controls.views = entries;
+    file.controls.layout = None;
+    let mut s = Session::load(title, &file.to_json(), registry)?;
+    // The start, recorded.
+    s.run_until(0.0).map_err(|e| e.to_string())?;
+    let (image, _) = render(&s, crate::examples::view_registry(), o)?;
+    Ok(image)
+}
+
 /// Draw a model file's diagram, as the node canvas shows it, fitted to
 /// the image (ADR 0042). Works for files that do not load: blocks that
 /// cannot be built show their error.
@@ -186,7 +259,16 @@ pub fn render_diagram(
     crate::diagram_paint::open_nodes(&mut d, |key| {
         o.values || file.controls.open.iter().any(|open| open == key)
     });
-    Ok(paint(o, |ui| crate::diagram_paint::show(ui, &d)))
+    d.fold(|_| !o.wired);
+    if o.arrange && o.inside.is_none() {
+        crate::diagram::place_arranged(&mut d, &crate::diagram::roles(file, registry));
+    }
+    let detail = if o.components {
+        crate::diagram_paint::Detail::Components
+    } else {
+        crate::diagram_paint::Detail::Ports
+    };
+    Ok(paint(o, |ui| crate::diagram_paint::show_at(ui, &d, detail)))
 }
 
 /// The model's scenes that do not check, by place in `controls.views`,
@@ -206,13 +288,20 @@ fn scene_problems(file: &simsandbox_file::ModelFile, registry: &Registry) -> Vec
     };
     let h = s.signals();
     let available = s.available(&h);
+    let templates = s.templates();
     file.controls
         .views
         .iter()
         .enumerate()
         .filter(|(_, v)| v.type_name == scene)
         .filter_map(|(k, v)| {
-            let e = simsandbox_views::scene::Scene::check(&v.scene.to_map(), &available).err()?;
+            // As it draws, its templates put in place (ADR 0113).
+            let shown = match simsandbox_file::templates::expand(v, &templates) {
+                Ok(shown) => shown,
+                Err(e) => return Some((k, e)),
+            };
+            let e =
+                simsandbox_views::scene::Scene::check(&shown.scene.to_map(), &available).err()?;
             Some((k, e))
         })
         .collect()
@@ -483,6 +572,9 @@ mod tests {
             expand: Vec::new(),
             data: false,
             values: false,
+            components: false,
+            arrange: false,
+            wired: false,
         };
         let (img, _) = render(&s, view_registry(), &o).unwrap();
         assert_eq!((img.width, img.height), (400, 200));
@@ -752,6 +844,56 @@ mod tests {
     /// Verification): a red square up and left, a blue disc down and right,
     /// drawn with equal scales; exact colours inside each, neither between
     /// them. A third layer draws a table's rows, one dot a row.
+    #[test]
+    fn a_mechanism_s_definition_is_drawn_true_to_size_at_the_start() {
+        // The cart-pole's sketch: a 0.4 × 0.2 m cart about its joint, a 1 m pole
+        // from it leaning 0.1 rad (ADR 0116 point 8).
+        let text = include_str!("../../../examples/cartpole.ssbx.json");
+        // Large enough that the cart, small beside its 4.8 m track between
+        // the stops, spans many pixels.
+        let o = RenderOptions {
+            width: 1200.0,
+            height: 1200.0,
+            ..Default::default()
+        };
+        let img = render_definition("cartpole", text, &registry(), "cartpole", &o).unwrap();
+        // Each body's fill by its hue: the cart's blue, the pole's orange
+        // (drawn over the cart where they cross, so it shows from the
+        // cart's top).
+        let extent = |row: usize| {
+            let (mut lo, mut hi, mut n) = ([usize::MAX; 2], [0; 2], 0);
+            for y in 0..img.height {
+                for x in 0..img.width {
+                    let i = 4 * (y * img.width + x);
+                    let (r, b) = (img.rgba[i] as i32, img.rgba[i + 2] as i32);
+                    let hue = if row == 0 { b - r } else { r - b };
+                    if hue > 20 {
+                        lo = [lo[0].min(x), lo[1].min(y)];
+                        hi = [hi[0].max(x), hi[1].max(y)];
+                        n += 1;
+                    }
+                }
+            }
+            assert!(n > 100, "body {row} not drawn");
+            (lo, hi)
+        };
+        let (cart_lo, cart_hi) = extent(0);
+        let (pole_lo, _) = extent(1);
+        // From the cart's bottom (-0.1 m) to the pole's top (cos 0.1 m),
+        // against the cart's 0.4 m across: true to size.
+        let ratio = (cart_hi[1] - pole_lo[1]) as f64 / (cart_hi[0] - cart_lo[0]) as f64;
+        let exact = (0.1 + 0.1_f64.cos()) / 0.4;
+        assert!(
+            (ratio / exact - 1.0).abs() < 0.05,
+            "{ratio} against {exact}"
+        );
+        // Refused: a block without a picture, and no block.
+        let e = render_definition("cartpole", text, &registry(), "control", &o).unwrap_err();
+        assert!(e.contains("offers no picture"), "{e}");
+        let e = render_definition("cartpole", text, &registry(), "nope", &o).unwrap_err();
+        assert!(e.contains("no block 'nope'"), "{e}");
+    }
+
     #[test]
     fn a_scene_renders_its_known_picture() {
         use simsandbox_views::scene::spec::palette;

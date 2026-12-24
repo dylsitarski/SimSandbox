@@ -1,6 +1,6 @@
-//! The app's panes as dockable tabs (ADR 0053): the controls, the
-//! inspector, the diagram, and views — each alone in a tab, or several tiled together in
-//! one. Tabs can be dragged, stacked and split (egui_dock), and popped out
+//! The app's panes as dockable tabs (ADR 0053): the controls,
+//! Definitions, the overview, the diagram, and views — each alone in a
+//! tab, or several tiled together in one. Tabs can be dragged, stacked and split (egui_dock), and popped out
 //! into their own windows. The arrangement is saved in the model file as
 //! `controls.layout`, views by their place in `controls.views`; popped-out
 //! tabs are saved as tabs of the first stack.
@@ -11,10 +11,13 @@ use simsandbox_file::layout::{Layout, Pane as FilePane, SplitKind};
 /// One tab.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Pane {
+    /// The model's card (ADR 0107, ADR 0108), opened first.
+    Overview,
     /// The pinned parameters.
     Controls,
-    Inspector,
     Diagram,
+    /// The selected block where it is defined (ADR 0108).
+    Definitions,
     /// One view, by its tile's id.
     View(u64),
     /// Views tiled together; `id` names the tab.
@@ -44,41 +47,45 @@ pub struct Dock {
 }
 
 impl Dock {
-    /// The arrangement a model without one opens with: the controls above
-    /// the inspector on the left; on the right the views tiled together,
-    /// with the diagram as a second tab.
+    /// The arrangement a model without one opens with: on the left the
+    /// controls and Definitions as tabs of one stack at full height (ADR
+    /// 0118); on the right the overview (ADR 0108), then the views tiled
+    /// together, then the diagram.
     pub fn standard(tiles: &[u64]) -> Self {
         let mut d = Self {
-            state: DockState::new(vec![Pane::Inspector]),
+            state: DockState::new(vec![Pane::Controls, Pane::Definitions]),
             popped: Vec::new(),
             next_group: 0,
         };
         let group = d.group(tiles.to_vec());
-        d.state
-            .main_surface_mut()
-            .split_right(NodeIndex::root(), 0.3, vec![group, Pane::Diagram]);
-        d.add_controls();
+        d.state.main_surface_mut().split_right(
+            NodeIndex::root(),
+            0.35,
+            vec![Pane::Overview, group, Pane::Diagram],
+        );
         d
     }
 
-    /// Put the controls above the inspector (or in the first stack).
+    /// Put the controls in front of Definitions, in its stack (or in the
+    /// first stack).
     fn add_controls(&mut self) {
-        let leaf = self
-            .find(|p| *p == Pane::Inspector)
+        if let Some(path) = self
+            .find(|p| *p == Pane::Definitions)
             .filter(|path| path.surface.is_main())
-            .map(|path| path.node_path().node);
-        match leaf {
-            Some(at) => {
-                self.state.main_surface_mut().split(
-                    at,
-                    Split::Above,
-                    // The new (upper) part's share.
-                    0.3,
-                    Node::leaf_with(vec![Pane::Controls]),
-                );
+        {
+            if let Some(leaf) = self
+                .state
+                .main_surface_mut()
+                .iter_mut()
+                .nth(path.node_path().node.0)
+                .and_then(|n| n.get_leaf_mut())
+            {
+                leaf.tabs.insert(0, Pane::Controls);
+                leaf.active = TabIndex(0);
+                return;
             }
-            None => self.state.push_to_first_leaf(Pane::Controls),
         }
+        self.state.push_to_first_leaf(Pane::Controls);
     }
 
     /// A new tab of views tiled together.
@@ -92,19 +99,34 @@ impl Dock {
 
     /// The arrangement saved in a file; `tile` gives the tile showing each
     /// saved view (`None` if it could not be shown). Tiles not placed join
-    /// the first tab of views; the inspector and the diagram are added if
-    /// missing.
+    /// the first tab of views; the controls, Definitions, the overview and
+    /// the diagram are added if missing. The inspector of files saved
+    /// before it was removed (ADR 0118 point 6) is read as Definitions,
+    /// where they name none.
     pub fn from_layout(layout: &Layout, tile: &dyn Fn(usize) -> Option<u64>, all: &[u64]) -> Self {
         let mut d = Self {
             state: DockState::new(Vec::new()),
             popped: Vec::new(),
             next_group: 0,
         };
+        fn names(l: &Layout, name: &str) -> bool {
+            match l {
+                Layout::Tabs { tabs, .. } => tabs
+                    .iter()
+                    .any(|p| matches!(p, FilePane::Named(n) if n == name)),
+                Layout::Split { first, second, .. } => names(first, name) || names(second, name),
+            }
+        }
+        let names_definitions = names(layout, FilePane::DEFINITIONS);
         let pane = |d: &mut Self, p: &FilePane| -> Option<Pane> {
             match p {
+                FilePane::Named(n) if n == FilePane::OVERVIEW => Some(Pane::Overview),
                 FilePane::Named(n) if n == FilePane::CONTROLS => Some(Pane::Controls),
-                FilePane::Named(n) if n == FilePane::INSPECTOR => Some(Pane::Inspector),
+                FilePane::Named(n) if n == FilePane::INSPECTOR => {
+                    (!names_definitions).then_some(Pane::Definitions)
+                }
                 FilePane::Named(n) if n == FilePane::DIAGRAM => Some(Pane::Diagram),
+                FilePane::Named(n) if n == FilePane::DEFINITIONS => Some(Pane::Definitions),
                 p => {
                     let tiles: Vec<u64> = p.views().into_iter().filter_map(tile).collect();
                     match (p, tiles.len()) {
@@ -174,19 +196,26 @@ impl Dock {
         }
         let (first, _) = tabs_of(&mut d, layout, &pane);
         d.state = DockState::new(if first.is_empty() {
-            vec![Pane::Inspector]
+            vec![Pane::Definitions]
         } else {
             first
         });
         place(&mut d, layout, NodeIndex::root(), &pane);
-        if d.find(|p| *p == Pane::Inspector).is_none() {
-            d.state.push_to_first_leaf(Pane::Inspector);
-        }
         if d.find(|p| *p == Pane::Diagram).is_none() {
             d.state.push_to_first_leaf(Pane::Diagram);
         }
         if d.find(|p| *p == Pane::Controls).is_none() {
             d.add_controls();
+        }
+        // Arrangements saved before the overview (ADR 0108) gain it in
+        // front of the diagram's stack.
+        if d.find(|p| *p == Pane::Overview).is_none() {
+            d.beside_diagram(Pane::Overview);
+        }
+        // And those saved before Definitions (ADR 0108) gain it beside the
+        // controls (ADR 0118).
+        if d.find(|p| *p == Pane::Definitions).is_none() {
+            d.beside_controls(Pane::Definitions);
         }
         d.sync(all);
         d
@@ -197,9 +226,10 @@ impl Dock {
     pub fn to_layout(&self, index: &dyn Fn(u64) -> Option<usize>) -> Option<Layout> {
         let pane = |p: &Pane| -> Option<FilePane> {
             match p {
+                Pane::Overview => Some(FilePane::Named(FilePane::OVERVIEW.into())),
                 Pane::Controls => Some(FilePane::Named(FilePane::CONTROLS.into())),
-                Pane::Inspector => Some(FilePane::Named(FilePane::INSPECTOR.into())),
                 Pane::Diagram => Some(FilePane::Named(FilePane::DIAGRAM.into())),
+                Pane::Definitions => Some(FilePane::Named(FilePane::DEFINITIONS.into())),
                 Pane::View(t) => index(*t).map(FilePane::view),
                 Pane::Views { tiles, .. } => {
                     let views: Vec<usize> = tiles.iter().filter_map(|t| index(*t)).collect();
@@ -332,6 +362,41 @@ impl Dock {
     }
 
     /// Add a tab in front of the diagram's stack (or to the first stack).
+    /// Put `pane` last in the diagram's stack, leaving its tab in front.
+    /// After the controls' tab, in their stack, behind them.
+    fn beside_controls(&mut self, pane: Pane) {
+        if let Some(path) = self.find(|p| *p == Pane::Controls) {
+            if let Some(leaf) = self
+                .state
+                .main_surface_mut()
+                .iter_mut()
+                .nth(path.node_path().node.0)
+                .and_then(|n| n.get_leaf_mut())
+            {
+                let at = path.tab.0 + 1;
+                leaf.tabs.insert(at.min(leaf.tabs.len()), pane);
+                return;
+            }
+        }
+        self.after_diagram(pane);
+    }
+
+    fn after_diagram(&mut self, pane: Pane) {
+        if let Some(path) = self.find(|p| *p == Pane::Diagram) {
+            if let Some(leaf) = self
+                .state
+                .main_surface_mut()
+                .iter_mut()
+                .nth(path.node_path().node.0)
+                .and_then(|n| n.get_leaf_mut())
+            {
+                leaf.tabs.push(pane);
+                return;
+            }
+        }
+        self.state.push_to_first_leaf(pane);
+    }
+
     fn beside_diagram(&mut self, pane: Pane) {
         if let Some(path) = self.find(|p| *p == Pane::Diagram) {
             if let Some(leaf) = self
@@ -457,9 +522,9 @@ mod tests {
     fn arrangements_round_trip_through_the_dock() {
         let l = layout(
             r#"{"split": "left_right", "fraction": 0.3,
-                "first": {"tabs": ["inspector", "controls"]},
+                "first": {"tabs": ["controls"]},
                 "second": {"split": "top_bottom", "fraction": 0.6,
-                    "first": {"tabs": [{"views": [0, 2]}, "diagram"], "active": 1},
+                    "first": {"tabs": ["overview", {"views": [0, 2]}, "diagram", "definitions"], "active": 2},
                     "second": {"tabs": ["view:1"]}}}"#,
         );
         // Views 0, 1, 2 are tiles 10, 11, 12.
@@ -467,8 +532,10 @@ mod tests {
         let d = Dock::from_layout(&l, &tile, &[10, 11, 12]);
         let index = |t: u64| Some((t - 10) as usize);
         assert_eq!(d.to_layout(&index), Some(l));
-        // An arrangement saved before the controls had a pane gets them
-        // above the inspector.
+        // An arrangement saved before the Inspector was removed (ADR 0118
+        // point 6) has Definitions in its place; before the controls had a
+        // pane, gets them in front of it; before the overview (ADR 0108),
+        // gets it in front of the diagram.
         let old = layout(
             r#"{"split": "left_right", "fraction": 0.3,
             "first": {"tabs": ["inspector"]}, "second": {"tabs": ["diagram"]}}"#,
@@ -476,11 +543,47 @@ mod tests {
         let d = Dock::from_layout(&old, &tile, &[]);
         let expected = layout(
             r#"{"split": "left_right", "fraction": 0.3,
-                "first": {"split": "top_bottom", "fraction": 0.3,
-                    "first": {"tabs": ["controls"]}, "second": {"tabs": ["inspector"]}},
-                "second": {"tabs": ["diagram"]}}"#,
+                "first": {"tabs": ["controls", "definitions"]},
+                "second": {"tabs": ["overview", "diagram"]}}"#,
         );
         assert_eq!(d.to_layout(&index), Some(expected));
+        // Where it names Definitions too, the inspector is dropped.
+        let both = layout(
+            r#"{"split": "left_right", "fraction": 0.3,
+            "first": {"tabs": ["controls", "definitions", "inspector"]}, "second": {"tabs": ["diagram"]}}"#,
+        );
+        let d = Dock::from_layout(&both, &tile, &[]);
+        let expected = layout(
+            r#"{"split": "left_right", "fraction": 0.3,
+                "first": {"tabs": ["controls", "definitions"]},
+                "second": {"tabs": ["overview", "diagram"]}}"#,
+        );
+        assert_eq!(d.to_layout(&index), Some(expected));
+    }
+
+    #[test]
+    fn the_standard_arrangement_has_definitions_beside_the_controls() {
+        // ADR 0118 point 6: the controls and Definitions are tabs of the
+        // left stack, at full height; the diagram on the right.
+        let d = Dock::standard(&[1]);
+        let l = d.to_layout(&|t| Some(t as usize)).unwrap();
+        let Layout::Split { first, second, .. } = l else {
+            panic!("{l:?}");
+        };
+        assert_eq!(
+            *first,
+            Layout::Tabs {
+                tabs: ["controls", "definitions"]
+                    .map(|n| FilePane::Named(n.into()))
+                    .to_vec(),
+                active: 0
+            }
+        );
+        let Layout::Tabs { tabs, .. } = *second else {
+            panic!("{second:?}");
+        };
+        assert!(tabs.contains(&FilePane::Named("diagram".into())));
+        assert!(!tabs.contains(&FilePane::Named("definitions".into())));
     }
 
     #[test]

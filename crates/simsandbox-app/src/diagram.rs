@@ -16,6 +16,7 @@ use eframe::egui;
 use simsandbox_core::registry::Registry;
 use simsandbox_file::{FilterEntry, ModelFile, ProbeEntry, ViewEntry};
 use simsandbox_session::diagram::{apply_in, Diagram, Edit, NodeKind, Scope};
+use simsandbox_session::diagram_paint::Detail;
 use simsandbox_session::edit_use::{self, Edited, How, Target};
 use simsandbox_session::undo::{canvas_state, change, Change};
 use simsandbox_session::Session;
@@ -27,6 +28,10 @@ const UNDO_DEPTH: usize = 100;
 /// What the app should do after a frame of the canvas.
 #[derive(Debug, PartialEq)]
 pub enum Outcome {
+    /// The ports a node shows changed (ADR 0115): saved, no restart.
+    Shown(Scope, String, Vec<String>),
+    /// A block dropped on another: offer the connections that fit.
+    Wire(String, String),
     /// Open this model file (it loads), from t = 0, then log the notes.
     Apply {
         text: String,
@@ -53,8 +58,6 @@ pub enum Outcome {
     },
     /// Put every node where this file has it (undoing a move).
     Layout(Box<ModelFile>),
-    /// Edit a filter in the Data window.
-    EditData(String),
     /// Show a view's tile.
     ShowView(usize),
     /// Which nodes show their values, to save (ADR 0055).
@@ -98,17 +101,14 @@ pub struct DiagramTab {
     /// Edits that do not load yet, and why.
     draft: Option<(ModelFile, String)>,
     cache: Option<Diagram>,
-    /// Hide the data layer (filters and views).
-    pub hide_data: bool,
+    /// Show the data layer (filters and views); off by default (the
+    /// Structure lens, ADR 0108 point 4).
+    pub show_data: bool,
     /// The filters and views the cached diagram shows, to redraw when
     /// they change elsewhere (the Data window, the Views tab).
     data_key: String,
     undo: Vec<Snapshot>,
     redo: Vec<Snapshot>,
-    /// A probe's settings, open from its node (ADR 0062).
-    probe: Option<crate::probe_editor::ProbeEditor>,
-    /// The recorder's settings, open from its node (ADR 0064).
-    recorder: Option<crate::recorder_editor::RecorderEditor>,
     /// The saved model's folder, where blocks read the files they name
     /// (ADR 0063); set by the app.
     pub folder: Option<std::path::PathBuf>,
@@ -334,7 +334,7 @@ impl DiagramTab {
     }
 
     /// The values of node `name` inside the model open at `path`, as its
-    /// file writes them (what the Inspector shows for a block inside a
+    /// file writes them (what Definitions shows for a block inside a
     /// study, whose model does not run).
     pub(crate) fn inside_values(
         &self,
@@ -356,6 +356,17 @@ impl DiagramTab {
         registry: &Registry,
         current: &dyn Fn() -> Result<String, String>,
     ) -> Vec<Outcome> {
+        // A person's change to a block's content is a review of what an
+        // agent made there (ADR 0107).
+        let mut edits = edits;
+        let reviews: Vec<Edit> = edits
+            .iter()
+            .filter_map(|e| e.edited_block())
+            .map(|b| Edit::Review {
+                block: b.to_string(),
+            })
+            .collect();
+        edits.extend(reviews);
         let mut out = Vec::new();
         match self.choices.get(&self.inside).cloned() {
             Some(target) => out.extend(self.edit_inside(None, &target, edits, registry, current)),
@@ -739,7 +750,7 @@ impl DiagramTab {
             self.cache = None;
         }
         // Filters and views change outside the canvas too.
-        let key = match self.hide_data {
+        let key = match !self.show_data {
             true => String::new(),
             false => serde_json::to_string(&(
                 views.0,
@@ -755,7 +766,7 @@ impl DiagramTab {
             self.cache = None;
         }
         let scope = self.scope.clone();
-        let hide_data = self.hide_data;
+        let hide_data = !self.show_data;
         let draft = self.draft.is_some();
         let expanded = self.expanded.clone();
         let folder = self.folder.clone();
@@ -797,10 +808,11 @@ impl DiagramTab {
         // What the toolbar needs, so it can borrow the tab.
         let (subsystems, bounds) = (built.subsystems.clone(), built.bounds());
         let mut step = None;
+        let mut arrange = false;
         ui.horizontal(|ui| {
             if ui
                 .add_enabled(!self.undo.is_empty(), egui::Button::new("Undo"))
-                .on_hover_text("Undo the last canvas edit (Ctrl+Z)")
+                .on_hover_text("Undo the last edit of the model (Ctrl+Z, from any pane)")
                 .clicked()
             {
                 step = Some(true);
@@ -823,36 +835,77 @@ impl DiagramTab {
             if ui.button("Fit").on_hover_text("Show every block").clicked() {
                 self.canvas.refit();
             }
-            if ui
-                .checkbox(&mut self.hide_data, "Hide data")
+            arrange = ui
+                .button("Arrange")
                 .on_hover_text(
-                    "Hide filters and views: they read recorded data and never feed the model \
-                     (dashed)",
+                    "Place the blocks by role: interaction on the left, the plant in the middle \
+                     by its signal flow, controllers below it so their loop shows, what only \
+                     reads it on the right, the data layer last. One edit: Undo puts them back.",
+                )
+                .clicked();
+            if ui
+                .checkbox(&mut self.show_data, "Data")
+                .on_hover_text(
+                    "Show filters, views and probes: they read recorded data and never feed the \
+                     model (dashed)",
                 )
                 .changed()
             {
                 // Redrawn from the next frame on.
                 self.data_key = "\u{0}".into();
             }
+            // How much of each node is drawn (the Structure lens, ADR 0108).
+            let now = (self.canvas.detail, self.canvas.all_ports);
+            let choices = [
+                (
+                    (None, false),
+                    "By zoom",
+                    "Components when zoomed out, wired ports nearer (all of a selected block's), every port when zoomed in to edit",
+                ),
+                (
+                    (Some(Detail::Components), false),
+                    "Components",
+                    "Each block as its role, name and type; the wires between two blocks as one bundle, named by their group",
+                ),
+                (
+                    (Some(Detail::Ports), false),
+                    "Wired ports",
+                    "Each block's wired ports; all of a selected block's, and every port while a wire is drawn",
+                ),
+                ((Some(Detail::Ports), true), "All ports", "Every port, wire and value"),
+            ];
+            let shown = choices
+                .iter()
+                .find(|(c, _, _)| *c == now)
+                .map_or("By zoom", |(_, name, _)| name);
+            egui::ComboBox::from_id_salt("diagram detail")
+                .selected_text(shown)
+                .show_ui(ui, |ui| {
+                    for (c, name, tip) in choices {
+                        if ui.selectable_label(now == c, name).on_hover_text(tip).clicked() {
+                            (self.canvas.detail, self.canvas.all_ports) = c;
+                        }
+                    }
+                })
+                .response
+                .on_hover_text("How much of each block the diagram draws");
             let hint = "Drag from an output to an input to connect · drag a wire off an \
                         input to remove it · Delete removes the selection · right-click for \
                         more · model edits restart the run, data edits do not";
             ui.add(egui::Label::new(egui::RichText::new(hint).weak()).truncate())
                 .on_hover_text(hint);
         });
-        let typing = ui.ctx().egui_wants_keyboard_input();
-        if !typing {
-            use egui::{Key, KeyboardShortcut, Modifiers};
-            let redo = KeyboardShortcut::new(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z);
-            let redo_y = KeyboardShortcut::new(Modifiers::COMMAND, Key::Y);
-            let undo = KeyboardShortcut::new(Modifiers::COMMAND, Key::Z);
-            ui.input_mut(|i| {
-                if i.consume_shortcut(&redo) || i.consume_shortcut(&redo_y) {
-                    step = Some(false);
-                } else if i.consume_shortcut(&undo) {
-                    step = Some(true);
-                }
-            });
+        // Ctrl+Z and Ctrl+Shift+Z are the app's, whatever pane is shown
+        // (`SimApp::shortcuts`, ADR 0118).
+        // "Arrange by role" (the Structure lens, ADR 0108 point 3): every
+        // node moved at once, one edit.
+        if arrange {
+            let roles = simsandbox_session::diagram::roles(source, registry);
+            let d = self.cache.as_mut().expect("built above");
+            let moves = simsandbox_session::diagram::arrange(d, &roles);
+            simsandbox_session::diagram::place_arranged(d, &roles);
+            edits.extend(moves);
+            self.canvas.refit();
         }
         let d = self.cache.as_mut().expect("built above");
         let (made, requests) = self.canvas.show(ui, d, registry);
@@ -864,32 +917,12 @@ impl DiagramTab {
         for r in requests {
             let name = match r {
                 Request::Open(name) => name,
-                Request::EditData(name) => {
-                    out.push(Outcome::EditData(name));
+                Request::Wire(from, to) => {
+                    out.push(Outcome::Wire(from, to));
                     continue;
                 }
                 Request::ShowView(k) => {
                     out.push(Outcome::ShowView(k));
-                    continue;
-                }
-                Request::EditRecorder => {
-                    let recorder = match &self.draft {
-                        Some((f, _)) => f.controls.recorder.clone(),
-                        None => model.recorder.clone(),
-                    };
-                    if let Some(r) = recorder {
-                        self.recorder = Some(crate::recorder_editor::RecorderEditor::new(&r));
-                    }
-                    continue;
-                }
-                Request::EditProbe(name) => {
-                    let probes = match &self.draft {
-                        Some((f, _)) => &f.controls.probes,
-                        None => &model.probes,
-                    };
-                    if let Some(p) = probes.iter().find(|p| p.name == name) {
-                        self.probe = Some(crate::probe_editor::ProbeEditor::new(p));
-                    }
                     continue;
                 }
                 // While edits wait as a draft, values go into it: the
@@ -982,20 +1015,25 @@ impl DiagramTab {
             };
             let node = d.node(&name).map(|k| d.nodes[k].clone());
             match node {
-                // A used model opens to its file, as written (ADR 0066); a
-                // study to the model it studies (ADR 0070).
-                Some(n)
-                    if (n.kind == NodeKind::Use || n.type_name == simsandbox_file::STUDY)
-                        && self.scope == Scope::Model =>
-                {
+                // A used model opens to its file, as written (ADR 0066). A
+                // study opens its design in Definitions (ADR 0118), which
+                // enters the model it studies (ADR 0070).
+                Some(n) if n.kind == NodeKind::Use && self.scope == Scope::Model => {
                     // Also a use inside an expanded one (`p/one`).
-                    self.inside = name.split('/').map(str::to_string).collect();
-                    self.inside_cache = None;
-                    self.canvas.selected = None;
-                    self.canvas.refit();
+                    self.enter(name.split('/').map(str::to_string).collect());
                     return out;
                 }
                 // A block inside an expanded use: `use/path::block`.
+                // A filter, a probe or the recorder: its settings in
+                // Definitions (ADR 0118 point 6).
+                Some(n)
+                    if matches!(
+                        n.kind,
+                        NodeKind::Filter | NodeKind::Probe | NodeKind::Recorder
+                    ) && self.scope == Scope::Model =>
+                {
+                    out.push(Outcome::Open(name))
+                }
                 Some(n) if n.kind == NodeKind::Block => {
                     out.push(Outcome::Open(match name.rsplit_once('/') {
                         Some((path, block)) => format!("{path}::{block}"),
@@ -1003,28 +1041,6 @@ impl DiagramTab {
                     }))
                 }
                 _ => {}
-            }
-        }
-        if let Some(ed) = &mut self.probe {
-            use crate::probe_editor::Done;
-            match ed.show(ui.ctx()) {
-                Some(Done::Apply(probe)) => {
-                    edits.push(Edit::SetProbe { probe: *probe });
-                    self.probe = None;
-                }
-                Some(Done::Close) => self.probe = None,
-                None => {}
-            }
-        }
-        if let Some(ed) = &mut self.recorder {
-            use crate::recorder_editor::Done;
-            match ed.show(ui.ctx()) {
-                Some(Done::Apply(recorder)) => {
-                    edits.push(Edit::SetRecorder { recorder });
-                    self.recorder = None;
-                }
-                Some(Done::Close) => self.recorder = None,
-                None => {}
             }
         }
         if expand_changed {
@@ -1070,6 +1086,14 @@ impl DiagramTab {
             self.undo.remove(0);
         }
         self.redo.clear();
+    }
+
+    /// Open the model used or studied at `path` to see inside it.
+    pub fn enter(&mut self, path: Vec<String>) {
+        self.inside = path;
+        self.inside_cache = None;
+        self.canvas.selected = None;
+        self.canvas.refit();
     }
 
     /// Undo (`back`) or redo one canvas edit.
@@ -1216,6 +1240,17 @@ impl DiagramTab {
                 top
             }
         };
+        // A person's change to a block's content is a review of what an
+        // agent made there (ADR 0107).
+        let mut edits = edits;
+        let reviews: Vec<Edit> = edits
+            .iter()
+            .filter_map(|e| e.edited_block())
+            .map(|b| Edit::Review {
+                block: b.to_string(),
+            })
+            .collect();
+        edits.extend(reviews);
         let base = match self.base(current) {
             Ok(f) => f,
             Err(e) => {
@@ -1227,7 +1262,7 @@ impl DiagramTab {
         let scope = self.scope.clone();
         let (moves, rest): (Vec<Edit>, Vec<Edit>) = edits
             .into_iter()
-            .partition(|e| matches!(e, Edit::Move { .. }));
+            .partition(|e| matches!(e, Edit::Move { .. } | Edit::ShowPorts { .. }));
         if self.draft.is_some() || rest.iter().any(Edit::changes_model) {
             self.rebuild(
                 base,
@@ -1241,6 +1276,11 @@ impl DiagramTab {
         let mut recorder_at = None;
         let mut model_moves = Vec::new();
         for e in moves {
+            // What a node shows: the file, no restart (ADR 0115).
+            if let Edit::ShowPorts { block, ports } = e {
+                out.push(Outcome::Shown(scope.clone(), block, ports));
+                continue;
+            }
             let Edit::Move { block, at } = e else {
                 continue;
             };

@@ -613,8 +613,10 @@ fn the_cartpole_balances_and_a_grab_replays_headless() {
     };
     let alone = run(&[]);
     let grabbed = run(&["--inputs", &grab]);
+    // A model using models (the grab spring, ADR 0115) gives its results
+    // under `models["."]`, run alone or replaying a run file.
     let angle = |out: &Output| -> Vec<f64> {
-        json(out)["outputs"]["cartpole.hinge_angle"]["values"]
+        json(out)["models"]["."]["outputs"]["cartpole.hinge_angle"]["values"]
             .as_array()
             .unwrap()
             .iter()
@@ -629,8 +631,11 @@ fn the_cartpole_balances_and_a_grab_replays_headless() {
     assert!(a.last().unwrap().abs() < 1e-3 && g.last().unwrap().abs() < 1e-3);
     let itself = simsandbox(&["run", &grab, "--t-end", "6", "--format", "json"]);
     assert_eq!(
-        bits(&itself, "cartpole.hinge_angle"),
-        bits(&grabbed, "cartpole.hinge_angle")
+        angle(&itself)
+            .iter()
+            .map(|v| v.to_bits())
+            .collect::<Vec<_>>(),
+        g.iter().map(|v| v.to_bits()).collect::<Vec<_>>()
     );
 }
 
@@ -659,4 +664,357 @@ fn a_mechanism_is_described_and_its_rows_are_checked_at_their_path() {
         "{}",
         json(&out)
     );
+}
+
+#[test]
+fn explain_prints_the_models_card() {
+    // ADR 0107: generated from the file; Markdown by default, JSON on ask.
+    let model = example("cartpole.ssbx.json");
+    let out = simsandbox(&["explain", &model]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let text = String::from_utf8_lossy(&out.stdout);
+    for wanted in [
+        "# cartpole",
+        "## Key parameters (pinned by the model)",
+        "### control — controller (`eq.equations`)",
+        "| `k1` | -10.0 N/m | tuning | gain on the cart's position |",
+        "- control → cartpole: F → slider_force",
+        "- grab → cartpole: fx → pole_fx, fy → pole_fy",
+    ] {
+        assert!(text.contains(wanted), "lacks {wanted:?}:\n{text}");
+    }
+    let card = json(&simsandbox(&["explain", &model, "--format", "json"]));
+    let part = |name: &str| {
+        card["parts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["name"] == name)
+            .unwrap()
+            .clone()
+    };
+    assert_eq!(part("cartpole")["role"], "system");
+    assert_eq!(part("grab")["role"], "model");
+    // A model that cannot load fails as check does; a bad format is usage.
+    let bad = scratch(
+        "explain-bad.json",
+        r#"{"format": 1, "blocks": [{"name": "a", "type": "eq.nope"}]}"#,
+    );
+    assert_eq!(simsandbox(&["explain", &bad]).status.code(), Some(1));
+    assert_eq!(
+        simsandbox(&["explain", &model, "--format", "html"])
+            .status
+            .code(),
+        Some(2)
+    );
+}
+
+#[test]
+fn a_view_file_is_checked_and_drawn_in_place_of_the_models_views() {
+    // ADR 0113 step 4.
+    let views = example("cartpole-sketch.ssbv.json");
+    let report = json(&simsandbox(&["check", &views]));
+    assert_eq!(report["ok"], true, "{report}");
+    assert_eq!(report["view_file"], true);
+    assert_eq!(report["views"], 2);
+    assert!(report["templates"]["stick"]["inputs"]["theta"].is_object());
+    let model = example("cartpole.ssbx.json");
+    let out = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join("sketch.png")
+        .to_string_lossy()
+        .into_owned();
+    let r = simsandbox(&[
+        "render", &model, "--views", &views, "--out", &out, "--t-end", "0.1",
+    ]);
+    assert!(r.status.success(), "{}", String::from_utf8_lossy(&r.stderr));
+    assert!(std::fs::metadata(&out).unwrap().len() > 0);
+    // A view file that does not read fails as a model does.
+    let bad = scratch("bad.ssbv.json", r#"{"format": 1, "blocks": []}"#);
+    let r = simsandbox(&["render", &model, "--views", &bad, "--out", &out]);
+    assert_eq!(r.status.code(), Some(1));
+    assert_eq!(simsandbox(&["check", &bad]).status.code(), Some(1));
+}
+
+#[test]
+fn explain_shows_one_level_and_opens_a_part() {
+    // ADR 0110: each used model is one part; --part and --depth go in.
+    let model = example("platoon.ssbx.json");
+    let out = simsandbox(&["explain", &model]);
+    let text = String::from_utf8_lossy(&out.stdout);
+    for wanted in [
+        "### car2 — model `follower`",
+        "| `mass` | 1500.0 kg | Mass of the car |",
+        "Inputs: `lead` ← `car1/v`.",
+        "Inside: car, control (its own card: `--part car2`).",
+    ] {
+        assert!(text.contains(wanted), "lacks {wanted:?}:\n{text}");
+    }
+    assert!(!text.contains("car2/car —"), "{text}");
+    let inner = json(&simsandbox(&[
+        "explain", &model, "--part", "car2", "--format", "json",
+    ]));
+    assert_eq!(inner["title"], "platoon > car2");
+    let deep = json(&simsandbox(&[
+        "explain", &model, "--depth", "2", "--format", "json",
+    ]));
+    assert_eq!(deep["parts"][1]["card"]["parts"][0]["path"], "car2/car");
+    let missing = simsandbox(&["explain", &model, "--part", "car9"]);
+    assert_eq!(missing.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&missing.stderr).contains("car1, car2, car3"));
+    assert_eq!(
+        simsandbox(&["explain", &model, "--depth", "0"])
+            .status
+            .code(),
+        Some(2)
+    );
+}
+
+#[test]
+fn check_for_an_agent_asks_for_notes_on_what_it_made() {
+    // ADR 0107: plain check passes; --agent fails at each missing note's
+    // path, and passes once they are written.
+    let bare = scratch(
+        "agent-bare.json",
+        r#"{"format": 1, "agent": true, "blocks": [{"name": "decay", "type": "eq.equations",
+            "agent": true, "params": {"k": 2}, "equations": ["dx/dt = -k*x"]}]}"#,
+    );
+    assert!(simsandbox(&["check", &bare]).status.success());
+    let out = simsandbox(&["check", &bare, "--agent"]);
+    assert_eq!(out.status.code(), Some(1));
+    let paths: Vec<String> = json(&out)["errors"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["path"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(
+        paths,
+        [
+            "description",
+            "blocks[0].notes.purpose",
+            "blocks[0].notes.reasons.k",
+            "blocks[0].equations"
+        ]
+    );
+    let noted = scratch(
+        "agent-noted.json",
+        r#"{"format": 1, "agent": true, "description": "Exponential decay.",
+            "blocks": [{"name": "decay", "type": "eq.equations", "agent": true, "params": {"k": 2},
+            "notes": {"purpose": "x decays at rate k", "reasons": {"k": "a half-life near 0.35 s"}},
+            "equations": ["param k [1/s] = 1  # the decay rate", "dx/dt = -k*x [1/s]"]}]}"#,
+    );
+    let out = simsandbox(&["check", &noted, "--agent"]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    let card = String::from_utf8_lossy(&simsandbox(&["explain", &noted]).stdout).to_string();
+    assert!(
+        card.contains("Made or last changed by an AI agent") && card.contains("Why these values")
+    );
+}
+
+#[test]
+fn render_draws_a_diagrams_components() {
+    // The Structure lens (ADR 0108): each node its header, the wires
+    // between two nodes one bundle.
+    let out_path = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("components.png");
+    let out_s = out_path.to_string_lossy().into_owned();
+    let cartpole = example("cartpole.ssbx.json");
+    let out = simsandbox(&[
+        "render",
+        &cartpole,
+        "--diagram",
+        "--components",
+        "--out",
+        &out_s,
+    ]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(std::fs::read(&out_path).unwrap().starts_with(b"\x89PNG"));
+    // Arranged by role, the file unchanged.
+    let before = std::fs::read(&cartpole).unwrap();
+    let out = simsandbox(&[
+        "render",
+        &cartpole,
+        "--diagram",
+        "--arrange",
+        "--components",
+        "--out",
+        &out_s,
+    ]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(std::fs::read(&cartpole).unwrap(), before);
+    let out = simsandbox(&["render", &cartpole, "--arrange", "--out", &out_s]);
+    assert_eq!(out.status.code(), Some(2));
+    // Wired ports only.
+    let out = simsandbox(&["render", &cartpole, "--diagram", "--wired", "--out", &out_s]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let out = simsandbox(&["render", &cartpole, "--wired", "--out", &out_s]);
+    assert_eq!(out.status.code(), Some(2));
+    // Without --diagram it is a usage error.
+    let out = simsandbox(&["render", &cartpole, "--components", "--out", &out_s]);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("add --diagram"));
+}
+
+#[test]
+fn sources_lists_what_fits_a_target_and_what_goes_between_blocks() {
+    let cartpole = example("cartpole.ssbx.json");
+    let out = simsandbox(&["sources", &cartpole, "cartpole.slider_force"]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let from: Vec<String> = json(&out)
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["from"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(from, ["control.F", "grab/fx", "grab/fy"]);
+    let out = simsandbox(&["sources", &cartpole, "control", "--from", "cartpole"]);
+    assert!(out.status.success());
+    assert!(json(&out)
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|p| p["to"].as_str().unwrap().starts_with("control.")));
+    let out = simsandbox(&["sources", &cartpole, "cartpole.nothing"]);
+    assert_eq!(out.status.code(), Some(1));
+    let out = simsandbox(&["sources", &cartpole]);
+    assert_eq!(out.status.code(), Some(2));
+}
+
+#[test]
+fn explain_gives_a_blocks_definition_with_its_values() {
+    // The Definitions projection (ADR 0108), headless.
+    let cartpole = example("cartpole.ssbx.json");
+    let out = simsandbox(&["explain", &cartpole, "--definition", "control"]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let d = json(&out);
+    assert_eq!(d["kind"], "equations");
+    let k1 = d["lines"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|l| l["name"] == "k1")
+        .unwrap();
+    assert_eq!(
+        (k1["what"].as_str(), k1["unit"].as_str()),
+        (Some("param"), Some("N/m"))
+    );
+    let out = simsandbox(&["explain", &cartpole, "--definition", "cartpole"]);
+    assert_eq!(json(&out)["kind"], "bodies");
+    let out = simsandbox(&["explain", &cartpole, "--definition", "nothing"]);
+    assert_eq!(out.status.code(), Some(1));
+    // No block: the model's own (ADR 0118 point 4).
+    let out = simsandbox(&["explain", &cartpole, "--definition", ""]);
+    let own = json(&out);
+    assert_eq!(own["kind"], "own");
+    assert_eq!(own["outputs"][0]["name"], "x");
+    // A filter by its node's name (ADR 0118 point 6).
+    let osc = example("coupled-oscillators.ssbx.json");
+    let energy = json(&simsandbox(&[
+        "explain",
+        &osc,
+        "--definition",
+        "filter:energy",
+    ]));
+    assert_eq!(
+        (energy["kind"].as_str(), energy["type"].as_str()),
+        (Some("filter"), Some("expression"))
+    );
+}
+
+#[test]
+fn the_cartpole_in_three_parts_runs_as_in_one() {
+    // ADR 0115 step 4: the example as its mechanism, its law and a grab
+    // spring used from a model gives the numbers of the single controller
+    // it replaced (the platform hashes' fixture), every column bit for bit,
+    // alone and with a grab.
+    let one = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/pinned/cartpole-one-controller.ssbx.json")
+        .to_string_lossy()
+        .into_owned();
+    let three = example("cartpole.ssbx.json");
+    let track = serde_json::json!([
+        [0.5, "hand.x", 0.6],
+        [0.5, "hand.y", 0.6],
+        [0.5, "hand.down", 1.0],
+        [0.5, "hand.picked", 0.0],
+        [1.0, "hand.down", 0.0],
+        [1.0, "hand.picked", -1.0]
+    ]);
+    let table = |out: &Output| -> (Vec<String>, Vec<Vec<String>>) {
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let text = String::from_utf8_lossy(&out.stdout).into_owned();
+        let mut rows = text
+            .lines()
+            .filter(|l| !l.starts_with('#') && !l.is_empty())
+            .map(|l| l.split(',').map(str::to_string).collect::<Vec<_>>());
+        let head = rows.next().unwrap();
+        (head, rows.collect())
+    };
+    // The spring's outputs moved from the controller into the use.
+    let renamed = |name: &str| match name {
+        "control.held" | "control.cx" | "control.cy" | "control.fx" | "control.fy" => {
+            name.replacen("control.", "grab/spring.", 1)
+        }
+        _ => name.to_string(),
+    };
+    for grabbed in [false, true] {
+        let run = |model: &str, file: &str| {
+            let mut args = vec![
+                "run".to_string(),
+                model.to_string(),
+                "--t-end".into(),
+                "6".into(),
+            ];
+            if grabbed {
+                args.push("--inputs".into());
+                args.push(run_file(file, model, track.clone()));
+            }
+            let args: Vec<&str> = args.iter().map(String::as_str).collect();
+            table(&simsandbox(&args))
+        };
+        let (h1, r1) = run(&one, "one-grab.run.json");
+        let (h3, r3) = run(&three, "three-grab.run.json");
+        assert_eq!(r1.len(), r3.len());
+        for (i, name) in h1.iter().enumerate() {
+            let j = h3
+                .iter()
+                .position(|n| *n == renamed(name))
+                .unwrap_or_else(|| panic!("{name} missing from {h3:?}"));
+            assert!(
+                r1.iter().zip(&r3).all(|(a, b)| a[i] == b[j]),
+                "{name} differs (grabbed: {grabbed})"
+            );
+        }
+    }
 }

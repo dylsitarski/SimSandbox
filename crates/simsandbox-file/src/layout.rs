@@ -45,16 +45,24 @@ pub enum SplitKind {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum Pane {
-    /// `"controls"`, `"inspector"`, `"diagram"` or `"view:K"`.
+    /// `"overview"`, `"controls"`, `"definitions"`, `"diagram"` or
+    /// `"view:K"`; `"inspector"` in files saved before it was removed.
     Named(String),
     /// Views tiled together in one tab.
     Views { views: Vec<usize> },
 }
 
 impl Pane {
+    /// The model's card (ADR 0108). A SimSandbox without it ignores it.
+    pub const OVERVIEW: &'static str = "overview";
     pub const CONTROLS: &'static str = "controls";
+    /// The Inspector, removed (ADR 0118 point 6): read as Definitions
+    /// where a file names none.
     pub const INSPECTOR: &'static str = "inspector";
     pub const DIAGRAM: &'static str = "diagram";
+    /// Each block where it is defined (ADR 0108). A SimSandbox without it
+    /// ignores it.
+    pub const DEFINITIONS: &'static str = "definitions";
 
     pub fn view(k: usize) -> Self {
         Pane::Named(format!("view:{k}"))
@@ -146,8 +154,14 @@ impl Layout {
                 for pane in tabs {
                     let pane = match pane {
                         Pane::Named(n)
-                            if [Pane::CONTROLS, Pane::INSPECTOR, Pane::DIAGRAM]
-                                .contains(&n.as_str()) =>
+                            if [
+                                Pane::OVERVIEW,
+                                Pane::CONTROLS,
+                                Pane::DEFINITIONS,
+                                Pane::INSPECTOR,
+                                Pane::DIAGRAM,
+                            ]
+                            .contains(&n.as_str()) =>
                         {
                             Some(Pane::Named(n))
                         }
@@ -163,8 +177,8 @@ impl Layout {
                             },
                             _ => {
                                 warnings.push(format!(
-                                    "controls.layout: unknown tab '{n}' (expected controls, \
-                                     inspector, diagram or view:K); dropped"
+                                    "controls.layout: unknown tab '{n}' (expected overview, \
+                                     controls, definitions, diagram or view:K); dropped"
                                 ));
                                 None
                             }
@@ -251,5 +265,10 @@ mod tests {
         );
         let l = l.checked(0, &|k| Some(k), &mut Vec::new()).unwrap();
         assert_eq!(l, parse(r#"{"tabs": ["diagram"]}"#));
+        // Every named pane is kept, the inspector of older files too.
+        let text = r#"{"tabs": ["overview", "controls", "definitions", "inspector", "diagram"]}"#;
+        let mut w = Vec::new();
+        let l = parse(text).checked(0, &|k| Some(k), &mut w).unwrap();
+        assert_eq!((l, w), (parse(text), Vec::<String>::new()));
     }
 }

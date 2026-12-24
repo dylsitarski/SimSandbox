@@ -61,6 +61,10 @@ fn port(p: &PortSpec) -> Value {
         "unit": p.unit.to_string(),
         "shape": shape(&p.shape),
     });
+    // Not suggested for its node (ADR 0115 point 5), when so.
+    if !p.shown {
+        v["shown"] = json!(false);
+    }
     if !p.axis_names.is_empty() {
         v["axes"] = json!(p.axis_names);
     }
@@ -75,6 +79,13 @@ fn port(p: &PortSpec) -> Value {
             .collect();
         v["coordinate_of"] = json!(of);
     }
+    // Its group and description (ADR 0109), when said.
+    if let Some(g) = &p.group {
+        v["group"] = json!(g);
+    }
+    if !p.description.is_empty() {
+        v["description"] = json!(p.description);
+    }
     v
 }
 
@@ -88,13 +99,20 @@ pub fn block(b: &dyn Block) -> Value {
     let s = b.spec();
     json!({
         "domain": format!("{:?}", s.domain),
+        // What the block is (ADR 0109): a typed-equations block's leading
+        // comment lines.
+        "summary": s.summary,
         "ports": s.ports.iter().map(port).collect::<Vec<_>>(),
         "params": s.params.iter().map(|p| json!({
             "name": p.name,
             "unit": p.unit.to_string(),
             "default": p.default,
             "suggested": [p.suggested_min, p.suggested_max],
-            "initial_condition": p.initial_condition,
+            "initial_condition": p.initial_condition(),
+            "role": p.role.name(),
+            "key": p.key,
+            "input": p.input,
+            "shown": p.input && p.shown,
             "description": p.description,
         })).collect::<Vec<_>>(),
         "states": s.states.len(),
@@ -153,6 +171,9 @@ pub fn block_type(r: &Registry, name: &str) -> Value {
         v["note"] =
             json!("Defined by its 'equations' lines: the interface below is the example's.");
     }
+    if let Some(editor) = &info.editor {
+        v["editor"] = json!(editor);
+    }
     if let Some(text) = &info.reference {
         v["reference"] = json!(text);
     }
@@ -167,6 +188,15 @@ pub fn block_type(r: &Registry, name: &str) -> Value {
     }
     if let Ok(b) = r.example(name) {
         v["interface"] = block(b.as_ref());
+        // The pictures it offers (ADR 0114), as its example offers them;
+        // each block builds its own from its configuration.
+        if let Some(p) = b.as_pictures() {
+            v["pictures"] = json!(p
+                .pictures()
+                .iter()
+                .map(|p| json!({"name": p.name, "description": p.description}))
+                .collect::<Vec<_>>());
+        }
     }
     v
 }
@@ -300,19 +330,47 @@ pub fn catalogue(r: &Registry, views: &ViewRegistry) -> Value {
         "filter_types": filter_types(),
         "units": units(),
         "file_schema": "simsandbox schema prints the model file's JSON Schema",
+        // What agents owe the people who read their models (ADR 0107).
+        "for_agents": "Mark what you make or change with \"agent\": true (the model, blocks, wires; Python's agent_mode does it), describe it (a model's description; a block's notes: purpose, assumptions, reasons for the values you set; `# …` after each typed-equations line, `as ROLE` on parameters), then run `simsandbox check FILE --agent` until it is ok and read `simsandbox explain FILE` as a person will.",
     })
 }
 
 /// A model file rewritten in the current form (ADR 0044): the text, the
 /// older forms it converted and what it dropped as unusable.
 pub fn upgrade(text: &str, r: &Registry) -> Result<(String, Vec<String>, Vec<String>), String> {
-    let loaded = simsandbox_file::load(text, r).map_err(|e| e.to_string())?;
+    // A model that uses models loads as one (ADR 0090), and keeps the file
+    // as written, converted (ADR 0110).
+    let loaded = if simsandbox_file::compose::is_composition(text) {
+        simsandbox_file::compose::load_merged(text, r, None)
+    } else {
+        simsandbox_file::load(text, r)
+    }
+    .map_err(|e| e.to_string())?;
     Ok((loaded.file.to_json(), loaded.conversions, loaded.warnings))
 }
 
 /// Check a model file: load it as the app does (building the model,
 /// evaluating its sweep) and report every problem found. `ok` is false
 /// when it cannot run.
+/// [`check`], and with `agent` also what agents must write for the parts
+/// they made (ADR 0107 point 3, [`crate::card::agent_problems`]): each is
+/// an error at its path, and the model is then not `ok`.
+pub fn check_with(text: &str, r: &Registry, agent: bool) -> Value {
+    let mut report = check(text, r);
+    if agent && report["ok"] == true {
+        let written = simsandbox_file::ModelFile::from_json(text).map(|(f, _)| f);
+        if let (Ok(s), Ok(written)) = (Session::load("check", text, r), written) {
+            let missing = crate::card::agent_problems(&s, &written);
+            report["agent"] = json!({"missing": missing.len()});
+            if !missing.is_empty() {
+                report["ok"] = json!(false);
+                report["errors"] = json!(missing);
+            }
+        }
+    }
+    report
+}
+
 pub fn check(text: &str, r: &Registry) -> Value {
     if simsandbox_file::compose::is_composition(text) {
         return crate::compose::check(text, r);
@@ -325,52 +383,108 @@ pub fn check(text: &str, r: &Registry) -> Value {
     }
     match Session::load("check", text, r) {
         Err(e) => json!({"ok": false, "errors": [{"message": e}], "warnings": []}),
-        Ok(s) => {
-            let labels = s.labels();
-            // Views that cannot be shown, as the app and `render` find
-            // them: a scene's layers at their paths (ADR 0093).
-            let mut warnings = s.warnings.clone();
-            {
-                let h = s.signals();
-                let mut views = crate::views::Views::new(crate::examples::view_registry());
-                warnings.extend(views.open(&s.available(&h), &s.file.controls.views));
+        Ok(s) => session_report(&s),
+    }
+}
+
+/// What `check` reports of a model that loads: its views and templates,
+/// what each block shows and offers, its parameters, groups and code. A
+/// model using models reports these too, beside its composition.
+pub fn session_report(s: &Session) -> Value {
+    let labels = s.labels();
+    // Views that cannot be shown, as the app and `render` find
+    // them: a scene's layers at their paths (ADR 0093).
+    let mut warnings = s.warnings.clone();
+    {
+        let h = s.signals();
+        let mut views = crate::views::Views::new(crate::examples::view_registry());
+        views.templates = s.templates();
+        warnings.extend(views.open(&s.available(&h), &s.file.controls.views));
+    }
+    // Templates that do not read, used or not (ADR 0113), and the
+    // pictures the blocks offer (ADR 0114).
+    let (templates, problems) = templates(&s.file);
+    warnings.extend(problems);
+    let (pictures, problems) =
+        templates_listed(&crate::session::block_pictures(s.sim_model(), &s.ids));
+    warnings.extend(problems);
+    json!({
+        "ok": true,
+        "errors": [],
+        "warnings": warnings,
+        "conversions": s.conversions,
+        "labels": labels.map(self::labels),
+        // What it offers to models that use it (ADR 0066 step 4b).
+        "declared_outputs": s.file.outputs.iter().map(|o| json!({"name": o.name, "from": o.from})).collect::<Vec<_>>(),
+        "fused_groups": s.groups.iter().map(|g| json!({"blocks": g.blocks, "method": g.method.to_string()})).collect::<Vec<_>>(),
+        // What views and probes can take (ADR 0063); what the history
+        // records follows the views.
+        "recorded": {
+            "signals": s.bindable_scalars(),
+            "fields": recorded_fields(s),
+        },
+        "params": s.params().iter().map(|p| json!({
+            "key": p.key,
+            "value": p.value,
+            "formula": p.formula,
+            "unit": p.unit,
+            "suggested": p.suggested,
+            "initial_condition": p.initial_condition,
+            "role": p.role.name(),
+            "suggested_key": p.suggested_key,
+            "input": p.input,
+            "description": p.description,
+            "driven_by": p.driven,
+        })).collect::<Vec<_>>(),
+        // Parameters driven by wires (ADR 0075).
+        "driven": crate::session::drives(s.sim_model()).into_iter().map(|(to, from)| json!({"param": to, "from": from})).collect::<Vec<_>>(),
+        "definitions": crate::compose::definitions(&s.file),
+        "blocks": s.flat.blocks.iter().map(|b| &b.name).collect::<Vec<_>>(),
+        // The ports each block's node shows (ADR 0115 point 5).
+        "shown": s.flat.blocks.iter().map(|b| (b.name.clone(), json!(s.shown_ports(&b.name)))).collect::<serde_json::Map<_, _>>(),
+        // How each block made from equations runs (ADR 0084, 0089).
+        "code": code(s.sim_model(), &s.ids, |n| n.to_string()),
+        "filters": s.filters().iter().map(|f| f.name.clone()).collect::<Vec<_>>(),
+        "views": s.file.controls.views.iter().map(|v| v.template.as_ref().map_or_else(|| v.type_name.clone(), |t| format!("template {t}"))).collect::<Vec<_>>(),
+        // Views with an interface (ADR 0113): what each takes.
+        "templates": templates,
+        // What the blocks offer to draw, by `block/name` (ADR 0114).
+        "pictures": pictures,
+    })
+}
+
+/// A file's templates (ADR 0113), as `check` lists them: each one's view
+/// type, inputs, parameters and offered frames; and the problems of those
+/// that do not read.
+pub fn templates(file: &simsandbox_file::ModelFile) -> (Value, Vec<String>) {
+    templates_listed(&file.templates)
+}
+
+/// Templates by name, as `check` lists them, and the problems of those
+/// that do not read.
+pub fn templates_listed(
+    templates: &std::collections::BTreeMap<String, Value>,
+) -> (Value, Vec<String>) {
+    let mut out = serde_json::Map::new();
+    let mut problems = Vec::new();
+    for (name, written) in templates {
+        match simsandbox_file::templates::Template::read(name, written) {
+            Ok(t) => {
+                out.insert(
+                    name.clone(),
+                    json!({
+                        "type": t.view.type_name,
+                        "description": t.description,
+                        "inputs": t.inputs.iter().map(|(n, i)| (n.clone(), json!({"unit": i.unit, "kind": i.kind, "description": i.description}))).collect::<serde_json::Map<_, _>>(),
+                        "params": t.params.iter().map(|(n, p)| (n.clone(), json!({"value": p.value, "unit": p.unit, "description": p.description}))).collect::<serde_json::Map<_, _>>(),
+                        "offers": t.offers,
+                    }),
+                );
             }
-            json!({
-                "ok": true,
-                "errors": [],
-                "warnings": warnings,
-                "conversions": s.conversions,
-                "labels": labels.map(self::labels),
-                // What it offers to models that use it (ADR 0066 step 4b).
-                "declared_outputs": s.file.outputs.iter().map(|o| json!({"name": o.name, "from": o.from})).collect::<Vec<_>>(),
-                "fused_groups": s.groups.iter().map(|g| json!({"blocks": g.blocks, "method": g.method.to_string()})).collect::<Vec<_>>(),
-                // What views and probes can take (ADR 0063); what the history
-                // records follows the views.
-                "recorded": {
-                    "signals": s.bindable_scalars(),
-                    "fields": recorded_fields(&s),
-                },
-                "params": s.params().iter().map(|p| json!({
-                    "key": p.key,
-                    "value": p.value,
-                    "formula": p.formula,
-                    "unit": p.unit,
-                    "suggested": p.suggested,
-                    "initial_condition": p.initial_condition,
-                    "description": p.description,
-                    "driven_by": p.driven,
-                })).collect::<Vec<_>>(),
-                // Parameters driven by wires (ADR 0075).
-                "driven": crate::session::drives(s.sim_model()).into_iter().map(|(to, from)| json!({"param": to, "from": from})).collect::<Vec<_>>(),
-                "definitions": crate::compose::definitions(&s.file),
-                "blocks": s.flat.blocks.iter().map(|b| &b.name).collect::<Vec<_>>(),
-                // How each block made from equations runs (ADR 0084, 0089).
-                "code": code(s.sim_model(), &s.ids, |n| n.to_string()),
-                "filters": s.filters().iter().map(|f| f.name.clone()).collect::<Vec<_>>(),
-                "views": s.file.controls.views.iter().map(|v| v.type_name.clone()).collect::<Vec<_>>(),
-            })
+            Err(e) => problems.push(e),
         }
     }
+    (Value::Object(out), problems)
 }
 
 /// How each block whose code SimSandbox makes from equations runs, by

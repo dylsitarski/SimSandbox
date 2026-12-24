@@ -40,12 +40,15 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 pub mod compose;
+pub mod encapsulate;
 pub mod hold;
+pub mod inputs;
 pub mod layout;
 pub mod runs;
 pub mod sampling;
 pub mod schedule;
 pub mod subsystems;
+pub mod templates;
 pub use subsystems::{
     Declared, Derived, InputPort, OutputPort, ParamDecl, ParamPlan, ParamValue, Subsystem,
 };
@@ -81,12 +84,44 @@ fn places_written_at(v: &Value) -> bool {
             })
 }
 
+/// What a model or block says about itself beyond its definition, for
+/// the model card (ADR 0107): agents must write them for what they make
+/// (`check --agent`); people may.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Notes {
+    /// What it is for. A model's purpose is its `description`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub purpose: Option<String>,
+    /// What it takes to be true.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub assumptions: Vec<String>,
+    /// Why a value was chosen, by parameter name.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub reasons: BTreeMap<String, String>,
+}
+
+impl Notes {
+    pub fn is_empty(&self) -> bool {
+        self.purpose.is_none() && self.assumptions.is_empty() && self.reasons.is_empty()
+    }
+}
+
 /// A model file as written on disk.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ModelFile {
     pub format: u32,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
+    /// The model's assumptions and reasons (ADR 0107); its purpose is its
+    /// description.
+    #[serde(skip_serializing_if = "Notes::is_empty")]
+    pub notes: Notes,
+    /// Made or last changed through an agent interface (ADR 0107): its
+    /// description, run settings, controls or declarations. A person's
+    /// edit or review clears it.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub agent: bool,
     #[serde(skip_serializing_if = "RunSettings::writes_nothing")]
     pub run: RunSettings,
     /// Parameters of the model itself, which block parameters can use in
@@ -100,6 +135,11 @@ pub struct ModelFile {
     /// each written like a model file, `format` optional.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub models: BTreeMap<String, Value>,
+    /// Views with an interface (ADR 0113), by name: each a view that
+    /// declares `inputs`, `params` and, for a scene, frames it `offers`.
+    /// Read by [`templates`].
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub templates: BTreeMap<String, Value>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub blocks: Vec<BlockEntry>,
     /// The outputs it offers to models that use it (ADR 0066 step 4b), by
@@ -1043,9 +1083,18 @@ pub struct BlockEntry {
     /// describe mech.planar`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub bodies: Vec<serde_json::Map<String, serde_json::Value>>,
+    /// Its purpose, assumptions and reasons for its values (ADR 0107).
+    #[serde(default, skip_serializing_if = "Notes::is_empty")]
+    pub notes: Notes,
+    /// Made or last changed through an agent interface, values included
+    /// (ADR 0107). A person's edit or review clears it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub agent: bool,
     /// Numbers, or formulas of the declared parameters in scope
-    /// (ADR 0043). For a subsystem: its declared parameters, and inner
-    /// values for this instance only as `"block.param"`.
+    /// (ADR 0043). For a use: its model's declared parameters (ADR 0110);
+    /// inner values by path (`"block.param"`) are an older form, converted
+    /// as the file is read ([`crate::encapsulate`]), or reported for a
+    /// separate model file. The loader's own subsystems still use them.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub params: BTreeMap<String, ParamValue>,
     /// Where the block sits on the node canvas, `[x, y]` in canvas units,
@@ -1062,6 +1111,14 @@ pub struct BlockEntry {
     /// `"field/grass"`).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub starts: BTreeMap<String, StartEntry>,
+    /// Parameters this model makes inputs (ADR 0115 point 4, "Make it an
+    /// input"): a wire may feed each, its value the default while unwired.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub inputs: Vec<String>,
+    /// The ports its node shows (ADR 0115 point 5); absent, those its type
+    /// suggests. A wired port is shown whatever this says.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub show: Vec<String>,
 }
 
 impl BlockEntry {
@@ -1212,6 +1269,9 @@ impl From<MethodSettings> for MethodEntry {
 pub struct ConnectionEntry {
     pub from: String,
     pub to: String,
+    /// Made or last changed through an agent interface (ADR 0107).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub agent: bool,
 }
 
 /// How the model is meant to be explored (ADR 0012). Never affects results.
@@ -1430,11 +1490,19 @@ fn cut_filter_from_selection(name: &str, grid: &str, selection: &Value) -> Optio
 /// One view: a registered view type, slot bindings and style values
 /// (ADR 0015). The file checks that bindings name real signals; the app
 /// checks types, slots and style names against its view registry.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct ViewEntry {
-    /// E.g. `plot.xy`, `plot.3d`.
-    #[serde(rename = "type")]
+    /// E.g. `plot.xy`, `plot.3d`; empty for a view that is a template's
+    /// (`template`).
+    #[serde(rename = "type", default, skip_serializing_if = "String::is_empty")]
     pub type_name: String,
+    /// A template this view is (ADR 0113): its `bind` then binds the
+    /// template's inputs, and `params` sets its parameters.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub template: Option<String>,
+    /// A template's parameters set for this view, by name.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub params: BTreeMap<String, Value>,
     /// Slot name to signal: `"t"`, `"block.port"` (scalar) or
     /// `"block.port[i]"`; a list for slots that take several.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -1746,12 +1814,8 @@ impl ViewControl {
         ViewEntry {
             type_name: type_name.into(),
             bind,
-            style: BTreeMap::new(),
             camera: self.camera,
-            selection: None,
-            canvas: None,
-            probe: None,
-            scene: SceneSettings::default(),
+            ..Default::default()
         }
     }
 
@@ -2089,7 +2153,8 @@ pub fn load_errors(text: &str, registry: &Registry) -> Vec<FileError> {
     };
     let all = (|| -> Option<Vec<FileError>> {
         let _reports = Reports::begin();
-        let (mut file, _) = ModelFile::from_json(text).ok()?;
+        let (text, _) = inputs::wired_parameters(text, registry, None);
+        let (mut file, _) = ModelFile::from_json(&text).ok()?;
         compose::runs_alone(&file).ok()?;
         if file.blocks.iter().any(BlockEntry::is_use) {
             return None;
@@ -2119,7 +2184,11 @@ fn load_in_folder(
 ) -> Result<Loaded, FileError> {
     // What blocks that load models of their own report as they are built.
     let _reports = Reports::begin();
+    // Older wires into parameters feed inputs (ADR 0115).
+    let (text, made_inputs) = inputs::wired_parameters(text, registry, folder);
+    let text = text.as_str();
     let (mut file, mut warnings) = ModelFile::from_json(text)?;
+    file.converted.extend(made_inputs);
     compose::runs_alone(&file)?;
     if let Some(k) = file.blocks.iter().position(BlockEntry::is_use) {
         return Err(invalid(
@@ -2353,6 +2422,10 @@ struct RawFile {
     #[serde(default)]
     description: Option<String>,
     #[serde(default)]
+    notes: Notes,
+    #[serde(default)]
+    agent: bool,
+    #[serde(default)]
     run: RunSettings,
     /// Removed (ADR 0071): read only to refuse it with what to write.
     #[serde(default)]
@@ -2363,6 +2436,8 @@ struct RawFile {
     subsystems: BTreeMap<String, Subsystem>,
     #[serde(default)]
     models: BTreeMap<String, Value>,
+    #[serde(default)]
+    templates: BTreeMap<String, Value>,
     #[serde(default)]
     blocks: Vec<BlockEntry>,
     #[serde(default)]
@@ -2385,10 +2460,13 @@ impl ModelFile {
         Self {
             format: FORMAT_VERSION,
             description: None,
+            notes: Notes::default(),
+            agent: false,
             run: RunSettings::default(),
             params: BTreeMap::new(),
             subsystems: BTreeMap::new(),
             models: BTreeMap::new(),
+            templates: BTreeMap::new(),
             blocks: Vec::new(),
             inputs: Vec::new(),
             outputs: Vec::new(),
@@ -2505,6 +2583,24 @@ impl ModelFile {
             return Err(invalid("run.t_end", format!("must be positive, got {t}")));
         }
         compose::check_uses(&raw.blocks, &raw.subsystems)?;
+        // A mechanism's forces and loads became parameters (ADR 0106): the
+        // lists of what had inputs go; wires to them now drive parameters
+        // of the same names.
+        for b in raw
+            .blocks
+            .iter_mut()
+            .filter(|b| b.type_name.starts_with("mech."))
+        {
+            for key in ["actuated", "loaded"] {
+                if b.settings.remove(key).is_some() {
+                    converted.push(format!(
+                        "{}: settings.{key} removed: a mechanism's forces and loads are \
+                         parameters, driven by wires of the same names (ADR 0106)",
+                        b.name
+                    ));
+                }
+            }
+        }
         compose::check_outputs(&raw.outputs, &raw.blocks)?;
         compose::check_inputs(&raw.inputs, &raw.outputs, &raw.blocks)?;
         compose::check_driven(&raw.params, &raw.inputs, &raw.outputs)?;
@@ -2554,10 +2650,13 @@ impl ModelFile {
             Self {
                 format: raw.format,
                 description: raw.description,
+                notes: raw.notes,
+                agent: raw.agent,
                 run: raw.run,
                 params: raw.params,
                 subsystems: raw.subsystems,
                 models: raw.models,
+                templates: raw.templates,
                 blocks: raw.blocks,
                 inputs: raw.inputs,
                 outputs: raw.outputs,
@@ -2756,6 +2855,33 @@ impl ModelFile {
                 }
                 _ => invalid(format!("{path}.method"), e),
             })?;
+        // What the model makes inputs and shows (ADR 0115) names what the
+        // block has.
+        let spec = block.spec();
+        for (k, name) in entry.inputs.iter().enumerate() {
+            if !spec.params.iter().any(|p| p.name == *name) {
+                return Err(invalid(
+                    format!("{path}.inputs[{k}]"),
+                    format!(
+                        "'{name}' is not a parameter of {} (only a parameter is made an input)",
+                        entry.name
+                    ),
+                ));
+            }
+        }
+        for (k, name) in entry.show.iter().enumerate() {
+            let port = spec.ports.iter().any(|p| p.name == *name);
+            let input = spec
+                .params
+                .iter()
+                .any(|p| p.name == *name && (p.input || entry.inputs.contains(name)));
+            if !port && !input {
+                return Err(invalid(
+                    format!("{path}.show[{k}]"),
+                    format!("'{name}' is not an input or output of {}", entry.name),
+                ));
+            }
+        }
         let start = entry
             .start
             .as_ref()
@@ -2806,11 +2932,32 @@ impl ModelFile {
             }
             None => port_ref(&c.from, ids).map_err(|m| invalid(format!("{path}.from"), m))?,
         };
-        // Into a parameter: it is driven (ADR 0075).
+        // Into a parameter: only one that is an input, by its type or as
+        // this model made it (ADR 0115); it is then driven (ADR 0075).
         let spec = model.block(to.0).map_err(|e| invalid(&path, e))?.spec();
-        let param =
-            !spec.inputs().any(|p| p.name == to.1) && spec.params.iter().any(|p| p.name == to.1);
-        if param {
+        let param = spec
+            .params
+            .iter()
+            .find(|p| p.name == to.1)
+            .filter(|_| !spec.inputs().any(|p| p.name == to.1));
+        if let Some(p) = param {
+            let block = c.to.rsplit_once('.').map_or(c.to.as_str(), |(b, _)| b);
+            let made = self
+                .blocks
+                .iter()
+                .find(|b| b.name == block)
+                .is_some_and(|b| b.inputs.contains(&p.name));
+            if !p.input && !made {
+                return Err(invalid(
+                    format!("{path}.to"),
+                    format!(
+                        "'{}' is a parameter, and a wire feeds only inputs (ADR 0115): make it an input by \
+                         listing \"{}\" in {block}'s \"inputs\" (in typed equations, write \
+                         'input {} [unit] = value')",
+                        c.to, p.name, p.name
+                    ),
+                ));
+            }
             model.drive(from, to).map_err(|e| invalid(&path, e))?;
         } else {
             model.connect(from, to).map_err(|e| invalid(&path, e))?;

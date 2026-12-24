@@ -21,7 +21,8 @@ import copy
 import functools
 import json
 import os
-from typing import TYPE_CHECKING, Any, Iterable, Iterator, cast
+import re
+from typing import TYPE_CHECKING, Any, Iterable, Iterator, Literal, cast, overload
 
 import numpy as np
 from numpy.typing import NDArray
@@ -45,6 +46,9 @@ __all__ = [
     "describe",
     "schema",
     "check",
+    "explain",
+    "agent_mode",
+    "is_agent_mode",
     "examples",
     "upgrade",
 ]
@@ -63,14 +67,84 @@ def schema() -> dict[str, Any]:
     return cast("dict[str, Any]", json.loads(_native.schema()))
 
 
-def check(model: "Model | dict[str, Any] | str | os.PathLike[str]") -> dict[str, Any]:
+def check(model: "Model | dict[str, Any] | str | os.PathLike[str]", agent: bool = False) -> dict[str, Any]:
     """Check a model (a :class:`Model`, a dict, JSON text or a path).
     Returns the report: ``ok``, ``errors`` (each with a ``path`` such as
     ``blocks[0].method``, or ``line`` and ``column``), ``warnings``,
     ``params``, what the model records and its views. Never raises for a
-    bad model: read ``ok``."""
+    bad model: read ``ok``.
+
+    With ``agent=True`` (ADR 0107), also not ``ok`` where a part an agent
+    made (``"agent": true``) does not explain itself: a model's
+    description, a block's purpose (:meth:`Model.note`), a reason for
+    each value set on it, a description for each parameter and input of
+    typed equations (``# …`` after its line). Agents run this before
+    handing a model over."""
     with _in_folder(_folder(model)):
-        return cast("dict[str, Any]", json.loads(_native.check(_text(model))))
+        return cast("dict[str, Any]", json.loads(_native.check(_text(model), agent)))
+
+
+_AGENT = os.environ.get("SIMSANDBOX_AGENT", "").strip().lower() in ("1", "true", "yes")
+
+
+def agent_mode(on: bool = True) -> None:
+    """Whether this program acts for an AI agent (ADR 0107). While on,
+    what a :class:`Model` adds or changes is marked ``"agent": true``
+    (blocks, wires, values, and the model for its settings, views and
+    declarations), so a person sees what an agent made and
+    ``check(model, agent=True)`` asks for its notes. Starts on if the
+    environment variable ``SIMSANDBOX_AGENT`` is ``1``."""
+    global _AGENT
+    _AGENT = bool(on)
+
+
+def is_agent_mode() -> bool:
+    """Whether :func:`agent_mode` is on."""
+    return _AGENT
+
+
+@overload
+def explain(
+    model: "Model | dict[str, Any] | str | os.PathLike[str]",
+    format: Literal["markdown"] = "markdown",
+    part: str = "",
+    depth: int = 1,
+) -> str: ...
+@overload
+def explain(
+    model: "Model | dict[str, Any] | str | os.PathLike[str]",
+    format: Literal["json"],
+    part: str = "",
+    depth: int = 1,
+) -> dict[str, Any]: ...
+def explain(
+    model: "Model | dict[str, Any] | str | os.PathLike[str]",
+    format: str = "markdown",
+    part: str = "",
+    depth: int = 1,
+) -> "str | dict[str, Any]":
+    """The model's card (ADR 0107): what it is, its parts by role, each
+    part's summary, equations or bodies, method and labels, parameters by
+    role, inputs and outputs; how the parts connect; its key parameters
+    (pinned, else suggested by the types); what its views show; how far
+    to trust it. Markdown (default) or, with ``format="json"``, a dict.
+
+    One level at a time (ADR 0110): each model used inside is one part,
+    with its interface for that use. ``part`` gives the card of a model
+    used inside, by its path of uses (``"car1"``, ``"vehicle/plant"``);
+    ``depth`` includes the cards of used models that many levels down
+    (1: this level only). What reads inside a used model by path is listed
+    under ``reaching_inside``.
+
+    Raises :class:`ModelError` if the model cannot load or has no such
+    part."""
+    if format not in ("markdown", "json"):
+        raise ValueError(f"format is 'markdown' or 'json', not {format!r}")
+    with _in_folder(_folder(model)):
+        if depth < 1:
+            raise ValueError(f"depth is a whole number from 1, not {depth!r}")
+        text = _native.explain(_text(model), format == "json", part, depth)
+    return cast("dict[str, Any]", json.loads(text)) if format == "json" else text
 
 
 def upgrade(model: "Model | dict[str, Any] | str | os.PathLike[str]") -> tuple["Model", list[str]]:
@@ -243,6 +317,8 @@ class Model:
             block["canvas"] = [float(canvas[0]), float(canvas[1])]
         if settings:
             block["settings"] = {k: str(v) for k, v in settings.items()}
+        if _AGENT:
+            block["agent"] = True
         if bodies is not None:
             if not type.startswith("mech."):
                 raise ModelError(f"a {type} block has no bodies: only mechanisms (mech.*) do")
@@ -265,6 +341,7 @@ class Model:
         for what, key in (("source", source), ("target", target)):
             if not isinstance(key, str):
                 raise TypeError(f"the {what} is a name such as 'block.port', not {type(key).__name__}")
+        self._not_inside(source)
         for c in self.data.get("connections", []):
             if c.get("to") == target:
                 raise ModelError(
@@ -274,7 +351,10 @@ class Model:
             problem = _native.connection_problem(self.to_json(), source, target)
         if problem is not None:
             raise ModelError(problem)
-        self.data.setdefault("connections", []).append({"from": source, "to": target})
+        wire: dict[str, Any] = {"from": source, "to": target}
+        if _AGENT:
+            wire["agent"] = True
+        self.data.setdefault("connections", []).append(wire)
         return self
 
     def add_scene(
@@ -321,6 +401,117 @@ class Model:
         if problem is not None:
             raise ModelError(problem)
         self.data.setdefault("controls", {}).setdefault("views", []).append(view)
+        self._marked()
+        return self
+
+    def expose(self, model: str | None, key: str, name: str | None = None) -> str:
+        """Make a value inside ``model`` (a model defined in this file, or
+        ``None`` for this model) a parameter of that model (ADR 0110):
+        ``key`` is ``"block.param"`` or a path into a model it uses
+        (``"plant/k"``, ``"plant/car.m"``). It is named ``name``, or after
+        the parameter, with the value the model gives it as its default;
+        returns the name, which each use then sets
+        (``add_model(..., params={name: value})``). A use sets only what
+        its model exposes."""
+        with _in_folder(self.folder):
+            text, made = _native.expose(self.to_json(), model, key, name)
+        self.data = json.loads(text)
+        self._marked()
+        return made
+
+    def offer(self, model: str | None, signal: str, name: str | None = None) -> str:
+        """Make an output inside ``model`` (a model defined in this file, or
+        ``None`` for this model) an output of that model (ADR 0110):
+        ``signal`` is ``"block.port"`` or a path into a model it uses
+        (``"plant/car.v"``). It is named ``name``, or after the port;
+        returns the name, which a use's wires and links read as
+        ``"use/name"``. Views and probes that only record may still read
+        inside by path."""
+        text, made = _native.offer_output(self.to_json(), model, signal, name)
+        self.data = json.loads(text)
+        self._marked()
+        return made
+
+    def _model_of(self, use: str) -> str | None:
+        for b in self.data.get("blocks", []):
+            if b.get("name") == use and _is_use(b):
+                return cast("str | None", b.get("model"))
+        return None
+
+    def _not_inside(self, signal: str) -> None:
+        """Refuse a signal read from inside a used model (ADR 0110)."""
+        use, slash, rest = signal.partition("/")
+        if not slash or ("." not in rest and "/" not in rest):
+            return
+        if any(b.get("name") == use and _is_use(b) for b in self.data.get("blocks", [])):
+            model = self._model_of(use)
+            fix = f"m.offer({model!r}, {rest!r})" if model else "offer it as an output in that model file"
+            raise ModelError(
+                f"{signal!r} reads inside {use!r}: what feeds a result reads a model's outputs "
+                f"(ADR 0110); {fix}, then read {use}/<name>"
+            )
+
+    def define_template(
+        self,
+        name: str,
+        view: dict[str, Any],
+        inputs: dict[str, dict[str, Any]] | None = None,
+        params: dict[str, dict[str, Any]] | None = None,
+        offers: Iterable[str] | None = None,
+        description: str | None = None,
+    ) -> "Model":
+        """Define a template (ADR 0113): ``view`` is a view (a scene, a
+        plot) that names its ``inputs`` (``{"x": {"unit": "m"}}``; ``kind``
+        ``"rows"`` or ``"pointer"`` for a grab) and ``params`` (``{"colour":
+        {"value": "blue"}}``) with a ``$`` (``"$x"``) and binds no signal of
+        its own; a scene may ``offer`` frames a parent draws in. Use it with
+        :meth:`add_view` (``template=``) or as a scene's layer
+        (``{"draw": "template", "name": ..., "template": name, "bind":
+        {...}}``). Problems are reported by :meth:`check`."""
+        t: dict[str, Any] = dict(copy.deepcopy(view))
+        if inputs:
+            t["inputs"] = copy.deepcopy(dict(inputs))
+        if params:
+            t["params"] = copy.deepcopy(dict(params))
+        if offers:
+            t["offers"] = list(offers)
+        if description:
+            t["description"] = description
+        self.data.setdefault("templates", {})[name] = t
+        self._marked()
+        return self
+
+    def add_view(
+        self,
+        type: str | None = None,
+        bind: dict[str, "str | list[str]"] | None = None,
+        template: str | None = None,
+        params: dict[str, "float | str"] | None = None,
+    ) -> "Model":
+        """Add a view after the model's others: of a registered ``type``
+        with ``bind`` binding its slots, or a ``template`` of the model
+        (:meth:`define_template`) with ``bind`` binding its inputs and
+        ``params`` setting its parameters (ADR 0113)."""
+        if (type is None) == (template is None):
+            raise ValueError("a view has a type or a template, one of the two")
+        view: dict[str, Any] = {"type": type} if type is not None else {"template": template}
+        if bind:
+            view["bind"] = copy.deepcopy(dict(bind))
+        if params:
+            view["params"] = dict(params)
+        self.data.setdefault("controls", {}).setdefault("views", []).append(view)
+        self._marked()
+        return self
+
+    def add_views(self, file: "str | os.PathLike[str]") -> "Model":
+        """Add a view file's templates and views (``*.ssbv.json``, ADR
+        0113) to the model's, after its own views. :meth:`render` with
+        ``views=`` draws a view file in place of the model's views without
+        changing the model."""
+        with open(file, encoding="utf-8") as f:
+            text = _native.apply_views(self.to_json(), f.read(), False)
+        self.data = json.loads(text)
+        self._marked()
         return self
 
     def block(self, name: str) -> dict[str, Any]:
@@ -337,11 +528,53 @@ class Model:
         may be a formula of declared parameters (``"2*size"``)."""
         if key in self.data.get("params", {}):
             self.data["params"][key]["value"] = float(value)
+            self._marked()
             return self
         block, param = _split(key)
+        if "/" in block:
+            use = block.split("/")[0]
+            raise ModelError(_reaching(use, key.split("/", 1)[1], self._model_of(use)))
+        entry = self.block(block)
+        if _is_use(entry) and ("." in param or "/" in param):
+            raise ModelError(_reaching(block, param, entry.get("model")))
         v = value if isinstance(value, str) else float(value)
-        self.block(block).setdefault("params", {})[param] = v
+        entry.setdefault("params", {})[param] = v
+        self._marked(block)
         return self
+
+    def note(
+        self,
+        part: str | None = None,
+        purpose: str | None = None,
+        assumptions: Iterable[str] | None = None,
+        reasons: dict[str, str] | None = None,
+    ) -> "Model":
+        """Say what a block (``part``) or, without one, the model is for,
+        what it assumes and why its values were chosen (ADR 0107): shown
+        on its card (:func:`explain`). A model's purpose is its
+        ``description``. Agents must write these for what they make;
+        ``check(model, agent=True)`` says what is missing."""
+        if part is None:
+            if purpose is not None:
+                self.data["description"] = purpose
+            notes = self.data.setdefault("notes", {})
+        else:
+            notes = self.block(part).setdefault("notes", {})
+            if purpose is not None:
+                notes["purpose"] = purpose
+        if assumptions is not None:
+            notes["assumptions"] = list(assumptions)
+        if reasons:
+            notes.setdefault("reasons", {}).update({k: str(v) for k, v in reasons.items()})
+        if not notes:
+            (self.data if part is None else self.block(part)).pop("notes")
+        return self
+
+    def _marked(self, block: str | None = None) -> None:
+        """In :func:`agent_mode`, mark the block (or the model) as made or
+        changed by an agent."""
+        if _AGENT:
+            (self.data if block is None else self.block(block))["agent"] = True
 
     def get(self, key: str) -> float:
         """A parameter's value: as set in the file, else the type's
@@ -364,13 +597,41 @@ class Model:
         for key, value in (("dt", dt), ("t_end", t_end), ("seed", seed)):
             if value is not None:
                 run[key] = value
+        self._marked()
         return self
 
     # Using it
 
-    def check(self) -> dict[str, Any]:
+    def check(self, agent: bool = False) -> dict[str, Any]:
         """See :func:`check`."""
-        return check(self)
+        return check(self, agent)
+
+    @overload
+    def explain(self, format: Literal["markdown"] = "markdown", part: str = "", depth: int = 1) -> str: ...
+    @overload
+    def explain(self, format: Literal["json"], part: str = "", depth: int = 1) -> dict[str, Any]: ...
+    def explain(self, format: str = "markdown", part: str = "", depth: int = 1) -> "str | dict[str, Any]":
+        """See :func:`explain`."""
+        return cast("str | dict[str, Any]", explain(self, format, part, depth))  # type: ignore[call-overload]
+
+    def definition(self, block: str = "") -> dict[str, Any]:
+        """Block ``block`` where it is defined, with its values at the start
+        (the Definitions projection, ADR 0108): for typed equations
+        ``{"kind": "equations", "lines": [...]}``, each line with ``what``
+        it declares (``param``, ``state``, ``input``, ``rate``, ``map``,
+        ``defined``, ``note``), its ``name``, ``unit`` and ``value``; for a
+        mechanism its ``bodies`` and ``pictures``; for a study its
+        ``sample``; for a used model its ``model``; else its ``params``.
+        With no block, the model's own (ADR 0118): ``{"kind": "own"}`` with
+        its ``params``, the ``outputs`` and ``inputs`` it offers and its
+        ``uses``. A node of the data layer by its name, ``probe:NAME``,
+        ``filter:NAME`` or ``recorder``, gives its settings (``{"kind":
+        "probe"}`` with its ``probe`` entry, and so on).
+        Raises :class:`ModelError` if the model cannot load or has no such
+        block."""
+        with _in_folder(self.folder):
+            found: dict[str, Any] = json.loads(_native.definition(self.to_json(), block))
+        return found
 
     def run(
         self,
@@ -451,14 +712,16 @@ class Model:
         """Use a model file in this model (ADR 0066), under ``name``, which
         prefixes everything in it (``"plant/car.v"``). ``file`` is found
         from this model's folder (or is a full path) and may itself use
-        model files. ``params`` set its parameter values for this use only,
-        by path at any depth (``"car.m"``, ``"plant/car.m"``), each a number
-        or a formula of this model's declared parameters (``"2*mass"``);
+        model files. ``params`` set its declared parameters for this use
+        only, each a number or a formula of this model's declared parameters
+        (``"2*mass"``); a value inside it is set by exposing it first
+        (:meth:`expose`, ADR 0110);
         it runs on its own clock, every ``dt`` (the file's ``run.dt`` if not
         given); link it to other models with :meth:`link`. With ``shared``,
         it runs on this model's clock instead, flattened into it like a
         subsystem: :meth:`connect` wires straight into its input blocks
-        (``"plant/force"``) and from its blocks' outputs (``"plant/car.v"``).
+        (``"plant/force"``) and from the outputs its model offers
+        (``"plant/v"``; :meth:`offer` offers one, ADR 0110).
         ``files`` replaces the files of models used inside it, by path
         (``{"plant": "car-2.ssbx.json"}``), found from this model's folder;
         only this use sees them, and the used file is left alone.
@@ -476,6 +739,9 @@ class Model:
         else:
             use["model"] = model
         if params:
+            for k in params:
+                if "." in k or "/" in k:
+                    raise ModelError(_reaching(name, k, model))
             use["params"] = {k: v if isinstance(v, str) else float(v) for k, v in params.items()}
         if files:
             use["files"] = {k: os.fspath(v) for k, v in files.items()}
@@ -502,11 +768,13 @@ class Model:
         it (every step if not given), and drives the input block ``to``
         (``"controller/speed"``, an ``input.value``) with its samples, held
         between them."""
+        self._not_inside(signal)
         name = probe or "link_" + signal.replace("/", "_").replace(".", "_")
         self.add_probe(name, [signal], every=every)
         self.data.setdefault("connections", []).append(
             {"from": f"probe:{name}.{signal}", "to": to}
         )
+        self._marked()
         return self
 
     def add_probe(
@@ -532,6 +800,7 @@ class Model:
         if to is not None:
             probe["to"] = to
         self.data.setdefault("controls", {}).setdefault("probes", []).append(probe)
+        self._marked()
         return self
 
     def run_probes(
@@ -572,6 +841,7 @@ class Model:
         self.data.setdefault("run", {}).setdefault("inputs", []).append(
             {"t": float(t), "set": key, "to": float(value)}
         )
+        self._marked()
         return self
 
     def declare(
@@ -593,7 +863,69 @@ class Model:
         if range is not None:
             d["range"] = [float(range[0]), float(range[1])]
         self.data.setdefault("params", {})[name] = d
+        self._marked()
         return self
+
+    def make_input(self, key: str) -> str:
+        """Make parameter ``key`` (``"block.param"``) an input with a default
+        (ADR 0115, "Make it an input"): a wire may then feed it, its value
+        the default while unwired. In typed equations its ``param`` line
+        becomes an ``input`` line; in another block it is listed in the
+        block's ``inputs``. Returns a note. A wire feeds only inputs."""
+        block, _, name = key.partition(".")
+        b = self.block(block)
+        if not name:
+            raise ValueError(f"'{key}' is not 'block.param'")
+        if b.get("type") == "eq.equations":
+            lines = b.get("equations", [])
+            for k, line in enumerate(lines):
+                head = line.lstrip()
+                rest = head[len("param "):].lstrip() if head.startswith("param ") else None
+                if rest is not None and re.match(rf"{re.escape(name)}(\b|\s|\[|=|$)", rest):
+                    indent = line[: len(line) - len(head)]
+                    lines[k] = indent + "input " + head[len("param "):]
+                    return f"{block}: 'param {name}' is now 'input {name}'"
+            raise ValueError(f"{block} declares no 'param {name}' line")
+        inputs = b.setdefault("inputs", [])
+        if name not in inputs:
+            inputs.append(name)
+        return f"{block}: {name} is an input, its value the default"
+
+    def make_parameter(self, key: str) -> str:
+        """Make input ``key`` a parameter again (ADR 0115): refused while a
+        wire feeds it. Returns a note."""
+        block, _, name = key.partition(".")
+        b = self.block(block)
+        if any(c.get("to") == key for c in self.data.get("connections", [])):
+            raise ValueError(f"a wire feeds {key}: remove it first")
+        if b.get("type") == "eq.equations":
+            lines = b.get("equations", [])
+            for k, line in enumerate(lines):
+                head = line.lstrip()
+                rest = head[len("input "):].lstrip() if head.startswith("input ") else None
+                if rest is not None and "=" in rest and re.match(rf"{re.escape(name)}(\b|\s|\[|=|$)", rest):
+                    indent = line[: len(line) - len(head)]
+                    lines[k] = indent + "param " + head[len("input "):]
+                    return f"{block}: 'input {name}' is now 'param {name}'"
+            raise ValueError(f"{block} has no 'input {name} = …' line")
+        inputs = b.get("inputs", [])
+        if name not in inputs:
+            raise ValueError(f"{key} is not an input this model made (its type's inputs stay inputs)")
+        inputs.remove(name)
+        if not inputs:
+            del b["inputs"]
+        return f"{block}: {name} is a parameter"
+
+    def show(self, block: str, ports: Iterable[str] | None) -> None:
+        """Choose the inputs and outputs ``block``'s node shows (ADR 0115);
+        ``None`` shows what its type suggests. A wired port is shown
+        whatever this says; ``check`` refuses a name the block does not
+        have."""
+        b = self.block(block)
+        if ports is None:
+            b.pop("show", None)
+        else:
+            b["show"] = list(ports)
 
     def duplicate(self, blocks: Iterable[str]) -> str:
         """Copy ``blocks`` (blocks or uses of models) beside themselves, with
@@ -604,6 +936,29 @@ class Model:
         self.data = json.loads(text)
         return note
 
+    def sources(self, target: str, from_block: str | None = None) -> list[dict[str, Any]]:
+        """What can feed ``target`` (an input ``"block.port"``, a used model's
+        ``"use/port"``, or a parameter ``"block.param"``, which it then
+        drives): outputs of the model's blocks and uses with the same unit
+        and shape, those with its name first, each ``{"from", "unit",
+        "same_name"}``. With ``from_block``, ``target`` is a block or use:
+        every connection from ``from_block`` into it that fits, each
+        ``{"from", "to", "replaces", "drives"}`` (connecting by intent, ADR
+        0108). Make one with :meth:`connect`."""
+        found: list[dict[str, Any]] = json.loads(_native.sources(self.to_json(), target, from_block))
+        return found
+
+    def arrange(self) -> int:
+        """Place every block and use on the canvas by role, as "Arrange by
+        role" does (the Structure lens, ADR 0108): interaction on the left,
+        the plant (systems and used models) in the middle, controllers below
+        it so their loop is drawn as a loop, what only reads it to the
+        right. Changes only positions (``canvas``). Returns how many moved; see
+        it with ``render(diagram=True)``."""
+        text, moved = _native.arrange(self.to_json())
+        self.data = json.loads(text)
+        return int(moved)
+
     def study(self, use: str) -> str:
         """Add a study block beside the used model ``use`` (ADR 0070), as
         "Study this model" does on the canvas: it runs the same model at 20
@@ -611,6 +966,28 @@ class Model:
         Change its ``sample`` in ``data`` to study something else. Returns a
         note naming it."""
         text, note = _native.study(self.to_json(), use)
+        self.data = json.loads(text)
+        return note
+
+    def mass_from_shape(self, block: str, body: str, density: float | None = None) -> str:
+        """Write a uniform body's mass properties from its shape into its row
+        (ADR 0116): the centre of mass where the shape is centred (a rod's
+        middle), the moment of inertia about it and, given ``density`` per
+        area of the plane (kg/m²), the mass. The numbers are written once,
+        not linked; values set beside the rows for them go. The body needs
+        a ``shape`` (``rod``, ``box`` or ``disc``). Returns a note."""
+        text, note = _native.mass_from_shape(self.to_json(), block, body, density)
+        self.data = json.loads(text)
+        return note
+
+    def repeat_body(self, block: str, body: str, n: int) -> str:
+        """Repeat a mechanism's body ``n`` times (ADR 0116), as the sketcher's
+        Repeat does: each copy hangs from the one before (the first from
+        ``body``) by a copy of its joint, a rod's copy at the far end of the
+        one before, so rods make a chain; names are numbered on
+        (``link1`` → ``link2``, …). The rows stay explicit: no generator is
+        written. Returns a note."""
+        text, note = _native.repeat_body(self.to_json(), block, body, n)
         self.data = json.loads(text)
         return note
 
@@ -810,7 +1187,10 @@ class Model:
         data: bool = True,
         values: bool = False,
         expand: "list[str] | None" = None,
+        components: bool = False,
+        wired: bool = False,
         inputs: "Iterable[tuple[float, str, float]] | Run | None" = None,
+        views: "str | os.PathLike[str] | None" = None,
     ) -> bytes:
         """Run to ``t_end`` and draw the model's views (``controls.views``,
         or ``view`` alone) as a PNG, as the app shows them; with
@@ -821,15 +1201,26 @@ class Model:
         the file lists in ``controls.expand``. The model's diagram
         includes its filters and views (ADR 0050) unless ``data`` is false.
         A diagram shows the values of the nodes the file opens
-        (``controls.open``), or of every node with ``values``. ``inputs`` are
+        (``controls.open``), or of every node with ``values``. With
+        ``components`` a diagram draws each node as its header and the wires
+        between two nodes as one bundle, named by its ports' group or count
+        (the Structure lens, ADR 0108); with ``wired``, each block's wired
+        ports only, with how many more it has. ``inputs`` are
         changes made during the run, as for :meth:`run`: ``(t, key, value)``
-        tuples or a :class:`Run` (the CLI's ``--inputs``). Writes it to ``path`` if given; returns the PNG bytes."""
+        tuples or a :class:`Run` (the CLI's ``--inputs``). ``views`` names a
+        view file (``*.ssbv.json``, ADR 0113) whose views are drawn in place
+        of the model's (the CLI's ``--views``); the model is left as it is.
+        Writes it to ``path`` if given; returns the PNG bytes."""
         if inside is not None and not diagram:
             raise ValueError("inside draws a used model's diagram: add diagram=True")
         if expand and not diagram:
             raise ValueError("expand draws uses in place on a diagram: add diagram=True")
         if values and not diagram:
             raise ValueError("values shows values on a diagram: add diagram=True")
+        if components and not diagram:
+            raise ValueError("components draws a diagram's components: add diagram=True")
+        if wired and not diagram:
+            raise ValueError("wired draws a diagram's wired ports: add diagram=True")
         if diagram:
             if t_end is not None or view is not None:
                 raise ValueError("t_end and view do not apply to a diagram")
@@ -846,10 +1237,17 @@ class Model:
                     data,
                     values,
                     list(expand or []),
+                    components,
+                    wired,
                 )
             warnings: list[str] = []
         else:
             model, track = self._with_inputs(inputs)
+            if views is not None:
+                with open(views, encoding="utf-8") as f:
+                    shown = _native.apply_views(model.to_json(), f.read(), True)
+                model = Model.from_json(shown)
+                model.folder = self.folder
             with _in_folder(self.folder):
                 image, warnings = _native.render(
                     model.to_json(), t_end, view, float(width), float(height), float(scale), light, track
@@ -1007,6 +1405,23 @@ class Run:
         rel = os.path.relpath(self.model_path, os.path.dirname(os.path.abspath(path)))
         with open(path, "w", encoding="utf-8") as f:
             f.write(self.to_json(rel) + "\n")
+
+
+def _is_use(entry: dict[str, Any]) -> bool:
+    return "type" not in entry and ("model" in entry or "file" in entry)
+
+
+def _reaching(use: str, key: str, model: str | None) -> str:
+    """Why a use cannot set a value inside its model, and the fix."""
+    fix = (
+        f"m.expose({model!r}, {key!r}) declares it, then set {use}.<name>"
+        if model
+        else "expose it as a parameter in that model file, then set that"
+    )
+    return (
+        f"{use} sets {key!r} inside its model: a use sets only what its model exposes "
+        f"(ADR 0110); {fix}"
+    )
 
 
 def _split(key: str) -> tuple[str, str]:

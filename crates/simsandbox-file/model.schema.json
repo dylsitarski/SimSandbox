@@ -15,6 +15,35 @@
     "description": {
       "type": "string"
     },
+    "notes": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "purpose": {
+          "type": "string",
+          "description": "What it is for. A model's purpose is its description."
+        },
+        "assumptions": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "What it takes to be true."
+        },
+        "reasons": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Why a value was chosen, by parameter name."
+        }
+      },
+      "description": "What it says about itself for the model card (ADR 0107); agents must write them for what they make (simsandbox check --agent)."
+    },
+    "agent": {
+      "type": "boolean",
+      "description": "Made or last changed through an agent interface (ADR 0107); a person's edit or review clears it. Agents writing files set it on what they make."
+    },
     "run": {
       "$ref": "#/$defs/run"
     },
@@ -32,6 +61,82 @@
         "description": "Written like a model file ('format' optional): blocks, connections, params, outputs, groups, fusion, optionally run, sample and its own models. Its controls hold only probes. Its input blocks are its inputs, its declared outputs its outputs."
       },
       "description": "Models defined in this file, used from 'blocks' by name with 'model' (ADR 0068), any number of times. A use finds a definition in the model it is written in, then in the models holding it."
+    },
+    "templates": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "required": [
+          "type"
+        ],
+        "properties": {
+          "type": {
+            "type": "string",
+            "description": "The view type, e.g. 'plot.scene', 'plot.xy'."
+          },
+          "description": {
+            "type": "string"
+          },
+          "inputs": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "unit": {
+                  "type": "string"
+                },
+                "kind": {
+                  "enum": [
+                    "scalar",
+                    "rows",
+                    "pointer"
+                  ],
+                  "description": "A signal or a number; a quantity over a table's rows; an input.pointer block, for a layer's grab."
+                },
+                "description": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Signals it needs, named inside with a $ ('$x'); each use binds every one."
+          },
+          "params": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "required": [
+                "value"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "value": {
+                  "type": [
+                    "number",
+                    "string"
+                  ]
+                },
+                "unit": {
+                  "type": "string"
+                },
+                "description": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Constants with a default (a colour, a size), named inside with a $; a use may set them."
+          },
+          "offers": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "A scene's frames a parent scene may draw in, as LAYER/FRAME."
+          }
+        },
+        "description": "A view with an interface: written as a view, its own names with a $."
+      },
+      "description": "Views with an interface (ADR 0113), by name: used as a whole view ('template' in controls.views) or as a scene's layer ({'draw': 'template', 'name', 'template', 'in', 'bind', 'params'}). A template computes nothing; it binds no signal of its own."
     },
     "blocks": {
       "type": "array",
@@ -420,6 +525,61 @@
                 "minItems": 2,
                 "maxItems": 2,
                 "description": "The coordinate and its rate at the start (rad, rad/s or m, m/s); default [0, 0]."
+              },
+              "limits": {
+                "type": "array",
+                "items": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "minItems": 2,
+                "maxItems": 2,
+                "description": "Hard stops (ADR 0117): the lowest and highest coordinate (rad or m), either null for none; the start between them. The joint stops dead at one, or bounces with 'restitution'."
+              },
+              "restitution": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1,
+                "description": "The share of its speed a joint keeps, reversed, when it hits a stop (ADR 0117); default 0, stopping dead. Needs 'limits'."
+              },
+              "shape": {
+                "enum": [
+                  "point",
+                  "rod",
+                  "box",
+                  "disc"
+                ],
+                "description": "What the body looks like, drawn true to size and never simulated (ADR 0116): 'point' (the default) a stick to the centre of mass, 'rod' from the joint to 'end', 'box' of 'size' and 'disc' of 'radius' about the centre of mass."
+              },
+              "end": {
+                "type": "array",
+                "items": {
+                  "type": "number"
+                },
+                "minItems": 2,
+                "maxItems": 2,
+                "description": "A rod's far end in the body's frame (m), its near end the joint; default twice the centre of mass."
+              },
+              "width": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "description": "A rod's thickness (m); default a twentieth of its length."
+              },
+              "size": {
+                "type": "array",
+                "items": {
+                  "type": "number"
+                },
+                "minItems": 2,
+                "maxItems": 2,
+                "description": "A box's sides along the body's x and y (m), about the centre of mass."
+              },
+              "radius": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "description": "A disc's radius about the centre of mass (m)."
               }
             }
           },
@@ -437,7 +597,17 @@
           "additionalProperties": {
             "$ref": "#/$defs/paramValue"
           },
-          "description": "Values in each parameter's declared unit; omitted parameters take their defaults. A value may be a formula of the declared parameters of the model it is written in, e.g. \"2*capacity\". For a use of a model: its declared parameters, and values inside it for this use only by path ('block.param', 'plant/car.m'), numbers or formulas."
+          "description": "Values in each parameter's declared unit; omitted parameters take their defaults. A value may be a formula of the declared parameters of the model it is written in, e.g. \"2*capacity\". For a use of a model: its declared parameters, for this use only (ADR 0110). Values set inside it by path ('block.param', 'plant/car.m') are an older form: for a model defined in the file they become its declared parameters as the file is read; into a separate model file they still load, with a warning to expose them there."
+        },
+        "inputs": {
+          "type": "array",
+          "items": {"type": "string"},
+          "description": "Parameters this model makes inputs (ADR 0115, 'Make it an input'): a wire may feed each, its value in params the default while unwired. A wire feeds only inputs: those of the block's type, those written 'input NAME [unit] = value' in typed equations, and these."
+        },
+        "show": {
+          "type": "array",
+          "items": {"type": "string"},
+          "description": "The inputs and outputs the block's node shows (ADR 0115); absent, those its type suggests. A wired port is shown whatever this says."
         },
         "starts": {
           "type": "object",
@@ -539,6 +709,35 @@
         "restart": {
           "type": "boolean",
           "description": "A use of a model: true gives it a 'restart' input; it starts again when the input rises (ADR 0088)."
+        },
+        "agent": {
+          "type": "boolean",
+          "description": "Made or last changed through an agent interface (ADR 0107); a person's edit or review clears it. Agents writing files set it on what they make."
+        },
+        "notes": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "purpose": {
+              "type": "string",
+              "description": "What it is for. A model's purpose is its description."
+            },
+            "assumptions": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "What it takes to be true."
+            },
+            "reasons": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              },
+              "description": "Why a value was chosen, by parameter name."
+            }
+          },
+          "description": "What it says about itself for the model card (ADR 0107); agents must write them for what they make (simsandbox check --agent)."
         }
       },
       "description": "A block of a registered type (e.g. 'eq.equations', see simsandbox describe), or a use of a model: a 'file', or a 'model' defined in this file (ADR 0066, ADR 0068)."
@@ -557,6 +756,10 @@
         "to": {
           "$ref": "#/$defs/ref",
           "description": "An input, `block.port`, or a parameter, `block.param`, which the wire then drives in place of its value (ADR 0075); a used model's input or declared parameter is `use/name`, a study's parameter `study.name`. A wired parameter keeps its own value, unused while the wire is there."
+        },
+        "agent": {
+          "type": "boolean",
+          "description": "Made or last changed through an agent interface (ADR 0107); a person's edit or review clears it. Agents writing files set it on what they make."
         }
       }
     },
@@ -722,9 +925,6 @@
           "description": "Views the model opens with; the app shows the first (ADR 0015).",
           "items": {
             "type": "object",
-            "required": [
-              "type"
-            ],
             "properties": {
               "type": {
                 "type": "string",
@@ -855,9 +1055,11 @@
                         "points",
                         "segments",
                         "boxes",
-                        "discs"
+                        "rods",
+                        "discs",
+                        "template"
                       ],
-                      "description": "The primitive."
+                      "description": "The primitive, or 'template': a template of the file drawn in this layer's frame (ADR 0113)."
                     },
                     "in": {
                       "type": "string",
@@ -873,6 +1075,28 @@
                     "grab": {
                       "type": "string",
                       "description": "The input.pointer block that pressing on one of the layer's instances sends the pointer to (ADR 0093 point 6): x and y in the scene's own frame, down, and picked (the instance's row id, 0 for a layer of one instance; -1 once let go), until released. The topmost grabbing layer wins. The app records what is sent as input; a run file replays it."
+                    },
+                    "name": {
+                      "type": "string",
+                      "description": "A template layer's name: its frames are named under it (NAME/frame), and a parent draws in those it offers."
+                    },
+                    "template": {
+                      "type": "string",
+                      "description": "The template a 'template' layer draws (ADR 0113); its 'bind' binds the template's inputs."
+                    },
+                    "params": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": [
+                          "number",
+                          "string"
+                        ]
+                      },
+                      "description": "A template layer's parameters, by name."
+                    },
+                    "grab_in": {
+                      "type": "string",
+                      "description": "The frame the pointer is sent in when the layer is grabbed: the scene's own if absent. A template's layers grab in the frame the template is drawn in (ADR 0113), so its model's pointer means what it means in its own scene."
                     }
                   }
                 }
@@ -880,8 +1104,35 @@
               "view_from": {
                 "type": "string",
                 "description": "plot.scene: draw the picture in this frame's coordinates (it stands still)."
+              },
+              "template": {
+                "type": "string",
+                "description": "A template of this file (`templates`) this view is (ADR 0113): its 'bind' then binds the template's inputs, one signal each."
+              },
+              "params": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": [
+                    "number",
+                    "string"
+                  ]
+                },
+                "description": "A template's parameters set for this view, by name (ADR 0113)."
               }
-            }
+            },
+            "description": "A view: a registered view 'type', or a 'template' of the file (ADR 0113) whose inputs 'bind' binds and whose parameters 'params' sets.",
+            "anyOf": [
+              {
+                "required": [
+                  "type"
+                ]
+              },
+              {
+                "required": [
+                  "template"
+                ]
+              }
+            ]
           }
         },
         "view": {

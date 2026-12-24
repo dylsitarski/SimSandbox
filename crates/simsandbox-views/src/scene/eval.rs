@@ -89,7 +89,7 @@ impl Read {
 
 /// The primitive drawn from one instance's attribute values (in the
 /// order the primitive declares them, NaN for an unbound optional one).
-fn instance(primitive: &str, v: &[f64], colour: Color32) -> Instance {
+fn instance(primitive: &str, v: &[f64], colour: Color32, outline: Option<Color32>) -> Instance {
     match primitive {
         "points" => Instance::Point {
             at: [v[0], v[1]],
@@ -108,12 +108,26 @@ fn instance(primitive: &str, v: &[f64], colour: Color32) -> Instance {
             width: v[3],
             height: v[4],
             colour,
+            outline,
         },
+        // A rod is a box along its two ends (ADR 0116 point 2).
+        "rods" => {
+            let (dx, dy) = (v[2] - v[0], v[3] - v[1]);
+            Instance::Box {
+                centre: [(v[0] + v[2]) / 2.0, (v[1] + v[3]) / 2.0],
+                angle: dy.atan2(dx),
+                width: dx.hypot(dy),
+                height: v[4],
+                colour,
+                outline,
+            }
+        }
         "discs" => Instance::Disc {
             centre: [v[0], v[1]],
             radius: v[2],
             angle: v[3].is_finite().then_some(v[3]),
             colour,
+            outline,
         },
         other => unreachable!("no primitive '{other}'"),
     }
@@ -129,8 +143,11 @@ impl Scene {
             angle: angle.at(id),
         };
         match self.frames[f].parent {
-            // Parents are never over rows (checked).
-            Some(p) => self.pose(reads, p, None).of(local),
+            // A parent over rows is placed for the same row.
+            Some(p) => {
+                let row = self.frames[p].table.as_ref().and(id);
+                self.pose(reads, p, row).of(local)
+            }
             None => local,
         }
     }
@@ -169,9 +186,15 @@ impl Scene {
                 .flatten()
                 .find_map(Read::ids)
                 .or_else(|| {
-                    layer
-                        .frame
-                        .and_then(|f| frames[f].iter().find_map(Read::ids))
+                    // Its frame's, or the rows of a frame its frame is in.
+                    let mut at = layer.frame;
+                    while let Some(f) = at {
+                        if let Some(ids) = frames[f].iter().find_map(Read::ids) {
+                            return Some(ids);
+                        }
+                        at = self.frames[f].parent;
+                    }
+                    None
                 })
                 .map(<[u64]>::to_vec);
             let rows: Vec<Option<u64>> = match ids {
@@ -179,11 +202,19 @@ impl Scene {
                 None => vec![None],
             };
             let colour_at = layer.primitive.attribute("colour");
+            let outline_at = layer.primitive.attribute("outline");
             for id in rows {
                 let mut values = Vec::with_capacity(reads.len());
                 let mut colour = None;
+                let mut outline = None;
                 let mut ok = true;
                 for (a, r) in reads.iter().enumerate() {
+                    if Some(a) == outline_at {
+                        // Optional: unbound, or unreadable, no line.
+                        outline = r.as_ref().and_then(|r| r.colour(id));
+                        values.push(f64::NAN);
+                        continue;
+                    }
                     if Some(a) == colour_at {
                         colour = r.as_ref().and_then(|r| r.colour(id));
                         ok &= colour.is_some();
@@ -213,7 +244,7 @@ impl Scene {
                 out.push(Placed {
                     layer: k,
                     id,
-                    shape: instance(layer.primitive.name, &values, colour).moved(pose),
+                    shape: instance(layer.primitive.name, &values, colour, outline).moved(pose),
                 });
             }
         }
@@ -253,6 +284,12 @@ pub fn picked<'p>(scene: &Scene, placed: &'p [Placed], p: P, scale: f64) -> Opti
         .iter()
         .rev()
         .find(|i| scene.layers[i.layer].grab.is_some() && i.shape.contains(p, scale))
+}
+
+/// The topmost instance of any layer that contains `p`: what a press
+/// selects (ADR 0108, one selection).
+pub fn touched(placed: &[Placed], p: P, scale: f64) -> Option<&Placed> {
+    placed.iter().rev().find(|i| i.shape.contains(p, scale))
 }
 
 /// What a scene draws, in the coordinates it is drawn in, and the box

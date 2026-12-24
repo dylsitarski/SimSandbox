@@ -1,6 +1,6 @@
 //! The view tiles (ADR 0053): each view with its title bar, style menu and
 //! slot pickers, laid out in a grid; and what views send back, a clicked
-//! curve (shown in the inspector) or a pointer (ADR 0058), or a scene's
+//! curve (shown in Definitions) or a pointer (ADR 0058), or a scene's
 //! grabs (ADR 0093).
 
 use super::*;
@@ -40,6 +40,30 @@ impl SimApp {
             probes: &probes,
             derived: &derived,
         };
+        // One selection (ADR 0108): the block picked anywhere, at the
+        // model's own level, is shown where views draw it.
+        let selected_block = match (
+            &self.diagram.canvas.selected,
+            self.diagram.inside.is_empty(),
+        ) {
+            (Some(crate::canvas::Selection::Block(b)), true) => Some(b.clone()),
+            _ => None,
+        };
+        // The Stage's own bar (ADR 0108): views are made here.
+        if grouped {
+            drop(history);
+            ui.horizontal(|ui| {
+                ui.menu_button("+ view", |ui| self.add_view_items(ui))
+                    .response
+                    .on_hover_text("Add a view to the Stage: a plot or picture of what the model records, or a view file's");
+                ui.weak("Press on a picture to select what it shows; grab what can be grabbed; drag an output from the Overview onto a view to show it");
+            });
+            if self.add_views_asked {
+                self.add_views_asked = false;
+                self.add_views_dialog();
+            }
+            return self.view_tiles(ui, ids, false, actions);
+        }
         let views = &mut self.views;
         let (text, error) = (&mut self.param_edits, &mut self.error);
         let area = ui.available_rect_before_wrap();
@@ -83,11 +107,26 @@ impl SimApp {
             )
             .shrink(3.0);
             let selected = views.selected == Some(tile.id);
+            // The selected block, if this view draws it: its definition
+            // is one step away (ADR 0108).
+            let defined = selected_block
+                .clone()
+                .filter(|b| super::definition::draws(tile, b));
+            // A signal dragged here binds to it (ADR 0108 point 4).
+            let dropping = egui::DragAndDrop::payload::<super::DraggedSignal>(ui.ctx())
+                .filter(|_| ui.rect_contains_pointer(cell));
+            if let Some(p) = &dropping {
+                if ui.input(|i| i.pointer.any_released()) {
+                    actions.push(DockAction::Bind(tile.id, p.0.clone()));
+                }
+            }
             let builder = egui::UiBuilder::new()
                 .id_salt(("tile", tile.id))
                 .max_rect(cell);
             ui.scope_builder(builder, |ui| {
-                let stroke = if selected {
+                let stroke = if dropping.is_some() {
+                    egui::Stroke::new(2.0, ui.visuals().selection.stroke.color)
+                } else if selected {
                     ui.visuals().selection.stroke
                 } else {
                     ui.visuals().widgets.noninteractive.bg_stroke
@@ -130,6 +169,20 @@ impl SimApp {
                                     if ui.small_button(label).on_hover_text(hint).clicked() {
                                         actions.push(action);
                                     }
+                                    if let Some(b) = &defined {
+                                        if ui
+                                            .small_button("definition")
+                                            .on_hover_text(format!(
+                                                "Show where {b}, selected, is defined: its equation sheet, its bodies, its design, its model or its place on the diagram"
+                                            ))
+                                            .clicked()
+                                        {
+                                            actions.push(DockAction::ShowDefinition(b.clone()));
+                                        }
+                                        // From what is drawn to a controller
+                                        // (ADR 0108, connecting by intent).
+                                        super::wiring::handle(ui, b);
+                                    }
                                     let id = tile.id;
                                     ui.menu_button("style", |ui| {
                                         style_editor(ui, t, &mut tile.state, recorded, id, text, error);
@@ -155,6 +208,7 @@ impl SimApp {
                         slot_editors(ui, t, &mut tile.state, &available, &history);
                         let sender = senders.get(&tile.id);
                         tile.state.sends_pointer = sender.is_some();
+                        tile.state.selected.clone_from(&selected_block);
                         tile.state.show(ui, t, recorded);
                         if let Some(signal) = tile.state.picked() {
                             actions.push(DockAction::Inspect(signal));
@@ -171,6 +225,80 @@ impl SimApp {
             });
         }
         ui.allocate_rect(area, egui::Sense::hover());
+    }
+
+    /// A plot of these signals against time on the Stage (ADR 0108: a view
+    /// is made from where a thing is shown), brought to the front.
+    pub(super) fn stage_plot(&mut self, signals: Vec<String>) {
+        let Some(live) = &self.session else {
+            return;
+        };
+        let (m, history) = (live.model(), live.history());
+        let available = m.available(&history);
+        let bind: simsandbox_views::Bindings = [
+            ("x".to_string(), vec!["t".to_string()]),
+            ("y".to_string(), signals),
+        ]
+        .into();
+        if self.views.add_bound("plot.xy", bind, &available) {
+            if let Some(id) = self.views.selected {
+                self.focus = Some(Focus::Tile(id));
+            }
+        } else {
+            self.error = Some("nothing here can be plotted against time".into());
+        }
+    }
+
+    /// A signal dropped on a view: bound where it fits, or why not.
+    pub(super) fn bind_dropped(&mut self, tile: u64, signal: &str) {
+        let Some(live) = &self.session else {
+            return;
+        };
+        let (m, history) = (live.model(), live.history());
+        let available = m.available(&history);
+        match self.views.bind_dropped(tile, signal, &available) {
+            Ok(slot) => self.log.info(format!("{signal} shown as {slot}")),
+            Err(e) => self.error = Some(e),
+        }
+    }
+
+    /// A picture (a template a part offers: a used model's `left/cartpole`,
+    /// ADR 0113, or a block's `cartpole/bodies`, ADR 0114) on the Stage:
+    /// into a new scene of its unit, or into scene tile `into` as a new
+    /// layer on top. The view is brought to the front.
+    pub(super) fn stage_draw(&mut self, template: &str, into: Option<u64>) {
+        if let Some(tile) = into {
+            self.edit_scene(
+                tile,
+                &crate::scene_edit::SceneEdit::AddPicture(template.into()),
+            );
+            match self.scene_drafts.get(&tile) {
+                Some(d) => self.error = Some(format!("{template}: {}", d.error)),
+                None => self.focus = Some(Focus::Tile(tile)),
+            }
+            return;
+        }
+        let Some(live) = &self.session else {
+            return;
+        };
+        let (m, history) = (live.model(), live.history());
+        let available = m.available(&history);
+        let mut scene = simsandbox_file::SceneSettings {
+            unit: Some(self.views.template_unit(template)),
+            ..Default::default()
+        };
+        scene
+            .layers
+            .push(crate::scene_edit::picture_layer(&scene, template));
+        let entry = simsandbox_file::ViewEntry {
+            scene,
+            type_name: simsandbox_views::scene::SCENE.to_string(),
+            ..Default::default()
+        };
+        match self.views.add_entry(&entry, &available) {
+            Ok(id) => self.focus = Some(Focus::Tile(id)),
+            Err(e) => self.error = Some(format!("{template}: {e}")),
+        }
     }
 
     /// Live input from keys or a view (ADR 0058): recorded when it changes
@@ -196,7 +324,7 @@ impl SimApp {
         }
     }
 
-    /// A curve was clicked: show the block it comes from in the inspector,
+    /// A curve was clicked: show the block it comes from in Definitions,
     /// and select it on the diagram when that shows the model level
     /// (`car1/car.v` comes from the use `car1`). Signals of filters have no
     /// block.
@@ -205,14 +333,33 @@ impl SimApp {
             return;
         };
         let m = live.model();
-        let Some((node, _)) = signal.split_once('.') else {
-            self.log
-                .info(format!("{signal} is computed by a filter: see Data…"));
-            return;
+        // A block's port, or what a used model offers by name (`left/x`,
+        // ADR 0110), which selects that use.
+        let node = match signal.split_once('.') {
+            Some((node, _)) => node,
+            None if signal.contains('/') => signal,
+            None => {
+                self.log
+                    .info(format!("{signal} is computed by a filter: see Data…"));
+                return;
+            }
         };
         let top = node.split('/').next().unwrap_or(node);
         if !m.file.blocks.iter().any(|b| b.name == top) {
             return;
+        }
+        // A body or joint picked: it is selected in the mechanism's editor
+        // (the interface report, section 6; ADR 0119).
+        if let (Some(entry), Some((_, key))) = (
+            m.file
+                .blocks
+                .iter()
+                .find(|b| b.name == top && !b.bodies.is_empty()),
+            signal.split_once('.'),
+        ) {
+            if let Some(p) = super::definition::part_of(&entry.bodies, key) {
+                self.mech_open = Some((top.to_string(), p));
+            }
         }
         self.picked = vec![(None, top.to_string())];
         self.inspected_view = None;
@@ -375,5 +522,76 @@ pub(super) fn slot_editor(
             })
             .response
             .on_hover_text(slot.description);
+    }
+}
+
+/// Where a picture can be drawn on the Stage (ADR 0114 point 4): a new
+/// view, or a scene of its unit. Read before the parts are shown.
+pub(super) struct PictureTargets {
+    /// Each picture's unit, and the scenes in each unit as (tile id, place).
+    units: std::collections::BTreeMap<String, String>,
+    scenes: std::collections::BTreeMap<String, Vec<(u64, usize)>>,
+}
+
+impl PictureTargets {
+    pub(super) fn of(views: &simsandbox_session::views::Views) -> Self {
+        let units: std::collections::BTreeMap<String, String> = views
+            .templates
+            .keys()
+            .map(|t| (t.clone(), views.template_unit(t)))
+            .collect();
+        let scenes = units
+            .values()
+            .map(|u| (u.clone(), views.scenes_in(u)))
+            .collect();
+        Self { units, scenes }
+    }
+
+    /// "Draw NAME": a button for a new view if no scene can take it, else
+    /// a menu, "New view" or "Into view N". The picture and where it goes
+    /// (`None` a new view), when chosen.
+    pub(super) fn menu(
+        &self,
+        ui: &mut egui::Ui,
+        template: &str,
+        label: &str,
+    ) -> Option<(String, Option<u64>)> {
+        let hover = format!("Its picture {template}, on the Stage");
+        let scenes = self
+            .units
+            .get(template)
+            .and_then(|u| self.scenes.get(u))
+            .filter(|s| !s.is_empty());
+        let Some(scenes) = scenes else {
+            return ui
+                .small_button(label)
+                .on_hover_text(format!("{hover}, in a view of its own"))
+                .clicked()
+                .then(|| (template.to_string(), None));
+        };
+        let mut chosen = None;
+        ui.menu_button(label, |ui| {
+            if ui
+                .button("New view")
+                .on_hover_text("A scene holding it alone")
+                .clicked()
+            {
+                chosen = Some((template.to_string(), None));
+                ui.close();
+            }
+            for &(id, k) in scenes {
+                if ui
+                    .button(format!("Into view {}", k + 1))
+                    .on_hover_text("On top of what that scene draws, in its own frame")
+                    .clicked()
+                {
+                    chosen = Some((template.to_string(), Some(id)));
+                    ui.close();
+                }
+            }
+        })
+        .response
+        .on_hover_text(hover);
+        chosen
     }
 }

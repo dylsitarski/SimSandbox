@@ -27,9 +27,11 @@ Commands:
   run FILE          run a model, or replay a run file, and print its outputs (CSV or JSON)
   check FILE        check a model or run file and print a JSON report
   describe [TYPE]   every block, view and filter type and the units as JSON, or one type
+  explain FILE      the model's card: its parts, equations, methods, parameters and views
   schema [run]      the model file's, or a run file's, JSON Schema
   render FILE       draw the model's views, or its block diagram, to a PNG
   start-from FILE   the model file that starts from the state reached at a time
+  sources FILE TO   what can feed an input or drive a parameter, or go from a block to one
   upgrade FILE      the file in the current form of the format
   help [COMMAND]    this text, or a command's options (also: COMMAND --help)
 
@@ -71,11 +73,17 @@ row per run (ADR 0071). Notes, warnings and labels go to standard error.
     ),
     (
         "check",
-        "usage: simsandbox check FILE
+        "usage: simsandbox check FILE [--agent]
 
 Check a model file, or a run file with its model, and print a JSON report on standard
 output: `ok`, `errors` (each with its `path`, or `line` and `column`), `warnings`,
-parameters, labels and what views can take. Exit status 1 if the model cannot run.",
+parameters, labels and what views can take. Exit status 1 if the model cannot run.
+
+  --agent   also fail where a part an agent made (`\"agent\": true`) does not explain
+            itself (ADR 0107): a model's description, a block's notes.purpose, a reason
+            for each value set on it, a description for each parameter and input of
+            typed equations; each an error at its path. Agents run this before handing
+            a model over.",
     ),
     (
         "describe",
@@ -83,6 +91,32 @@ parameters, labels and what views can take. Exit status 1 if the model cannot ru
 
 Print, as JSON, every block, view and filter type and the units; or one block or view
 type (its ports, parameters, methods and labels); or with `units` every unit symbol.",
+    ),
+    (
+        "explain",
+        "usage: simsandbox explain FILE [--format markdown|json] [--part PATH] [--depth N]
+                        [--definition BLOCK]
+
+Print the model's card (ADR 0107), one level at a time (ADR 0110): what it is, its parts
+by role (interaction, model, system, controller, formulas, study), each block's summary,
+equations or bodies, method with its labels and what it is solved with, its parameters
+grouped by role and its inputs and outputs; each model it uses as one part with its
+interface for that use (parameters, inputs, outputs) and what it holds; how the parts
+connect, wires between two parts as one bundle; the key parameters (those the model
+declares, then those it pins, else those its types suggest); what each view shows; what
+reads inside a used model by path; and how far to trust it. Markdown (default) or JSON.
+
+  --part PATH   the card of a model used inside, by its path of uses (car1, vehicle/plant)
+  --depth N     include the cards of used models N - 1 levels down (default 1)
+  --definition BLOCK  instead, as JSON, the block where it is defined (ADR 0108): typed
+                equations line by line with what each declares, its unit and value at the
+                start; a mechanism's bodies and pictures; a study's design; else its
+                parameters. --definition \"\" gives the model's own (ADR 0118): its
+                parameters, the outputs and inputs it offers, and its uses. A probe,
+                a filter or the recorder by its node's name (probe:NAME, filter:NAME,
+                recorder) gives its settings
+
+Exit status 1 if the model cannot load or has no such part.",
     ),
     (
         "schema",
@@ -93,24 +127,35 @@ Print the model file's JSON Schema, or with `run` the run file's.",
     (
         "render",
         "usage: simsandbox render FILE --out IMAGE.png [--t-end SECONDS] [--view N] [--inputs RUN]
-                         [--width POINTS] [--height POINTS] [--scale S] [--light]
+                         [--views VIEWS.ssbv.json] [--width POINTS] [--height POINTS] [--scale S] [--light]
        simsandbox render FILE --out IMAGE.png --diagram [--inside PATH] [--expand PATHS]
-                         [--no-data] [--values] [--width POINTS] [--height POINTS] [--scale S] [--light]
+                         [--no-data] [--values] [--components] [--arrange] [--wired] [--width POINTS] [--height POINTS] [--scale S] [--light]
+       simsandbox render FILE --out IMAGE.png --definition BLOCK [--width POINTS] [--height POINTS] [--scale S] [--light]
 
 Run a model file to a time and draw its views to a PNG, placed as the file's layout
-arranges them; or with --diagram draw its block diagram (also for a file that cannot run).
+arranges them; or with --diagram draw its block diagram (also for a file that cannot run);
+or with --definition BLOCK draw that block's own pictures at the start (a mechanism's bodies
+true to size, ADR 0116).
 
   --out IMAGE.png   the image to write (required)
   --t-end SECONDS   run to this time before drawing
   --view N          only the view at this index
   --inputs RUN      replay a run file's recorded events on this model file
+  --views FILE      draw this view file's views (and templates) in place of the model's
+                    (ADR 0113); a run file keeps its identity, as views change no result
   --width, --height the size in points; --scale pixels per point
   --light           the light theme
   --diagram         the block diagram instead of the views
   --inside PATH     with --diagram, the inside of the model used at PATH (car1, vehicle/plant)
   --expand PATHS    with --diagram, these uses (comma-separated) expanded in place
   --no-data         with --diagram, without the data layer (filters, views, probes)
-  --values          with --diagram, every node's values",
+  --components      with --diagram, components: each node its header, the wires between
+                    two nodes one bundle named by its ports' group or count
+  --arrange         with --diagram, the nodes placed by role (interaction left, the plant in
+                    the middle, controllers below it, readers right); the file is unchanged
+  --wired           with --diagram, each block's wired ports only, with how many more it has
+  --values          with --diagram, every node's values
+  --definition BLOCK  instead, the block's own pictures at the start, nothing run",
     ),
     (
         "start-from",
@@ -118,6 +163,18 @@ arranges them; or with --diagram draw its block diagram (also for a file that ca
 
 Run a model file to time t and write the model file that starts from the state reached
 there (ADR 0042): to --out, or standard output.",
+    ),
+    (
+        "sources",
+        "usage: simsandbox sources FILE TARGET [--from BLOCK]
+
+Print, as JSON, the outputs of the model's blocks and used models that can feed TARGET,
+an input (`block.port`, `use/port`) or a parameter (`block.param`, which it then drives,
+ADR 0075): same unit and shape, those with TARGET's name first (connecting by intent, ADR
+0108). With --from BLOCK, TARGET is a block or use: every connection from BLOCK's outputs
+into its inputs and parameters that fits, each with whether it replaces what sets it now.
+Make one with Python's Model.connect or by adding it to the file's `connections`. Exit
+status 1 if the model cannot load or has no such target.",
     ),
     (
         "upgrade",
@@ -317,9 +374,13 @@ impl Flags {
                 }));
             }
             let value = if flag == "--light"
+                || flag == "--agent"
                 || flag == "--diagram"
                 || flag == "--no-data"
                 || flag == "--values"
+                || flag == "--components"
+                || flag == "--arrange"
+                || flag == "--wired"
             {
                 String::new()
             } else {
@@ -500,7 +561,11 @@ fn run_file(args: &[String]) -> Result<()> {
         note(None, n);
     }
     let mut out = BufWriter::new(io::stdout().lock());
-    let written = if json {
+    let written = if json && composed {
+        // A model using models gives its results by model, as without
+        // inputs; run as one, they are one table, the top level's (`.`).
+        r.write_json_by_model(&mut out).and_then(|()| writeln!(out))
+    } else if json {
         r.write_json(&mut out).and_then(|()| writeln!(out))
     } else {
         for p in r.populations.iter().filter(|p| !p.rows) {
@@ -662,12 +727,34 @@ fn run_file_probes(
     written.and_then(|()| out.flush()).map_err(stdout_failed)
 }
 
-/// The `check` report of a model or run file.
-fn check_report(path: &str) -> Result<Value> {
+/// The `check` report of a model or run file; with `agent`, also what
+/// agents must write for what they made (ADR 0107).
+fn check_report(path: &str, agent: bool) -> Result<Value> {
     Ok(if is_run_file(path) {
         runs::check_run(path, &registry())
+    } else if path.ends_with(simsandbox_file::templates::VIEW_FILE_EXTENSION) {
+        // A view file (ADR 0113): its templates and views read; what they
+        // bind is checked where it is applied.
+        match simsandbox_file::templates::read_view_file(&read(path)?) {
+            Ok(v) => {
+                let as_model = simsandbox_file::ModelFile {
+                    templates: v.templates.clone(),
+                    ..Default::default()
+                };
+                serde_json::json!({
+                    "ok": true,
+                    "errors": [],
+                    "warnings": [],
+                    "view_file": true,
+                    "description": v.description,
+                    "templates": describe::templates(&as_model).0,
+                    "views": v.views.len(),
+                })
+            }
+            Err(e) => serde_json::json!({"ok": false, "errors": [{"message": e}], "warnings": []}),
+        }
     } else {
-        describe::check(&read(path)?, &registry())
+        describe::check_with(&read(path)?, &registry(), agent)
     })
 }
 
@@ -675,9 +762,9 @@ fn check_report(path: &str) -> Result<Value> {
 /// 1) if the model cannot run.
 fn check(args: &[String]) -> Result<()> {
     let (path, rest) = file_arg("check", args)?;
-    Flags::parse(rest, &[])?;
+    let flags = Flags::parse(rest, &["--agent"])?;
     readable(path)?;
-    let report = check_report(path)?;
+    let report = check_report(path, flags.has("--agent"))?;
     print_json(&report)?;
     if report["ok"] == true {
         Ok(())
@@ -686,6 +773,63 @@ fn check(args: &[String]) -> Result<()> {
             Failure::model(format!("{path} cannot run (see \"errors\")"), path)
                 .with("errors", report["errors"].clone()),
         )
+    }
+}
+
+/// Print a model's card (ADR 0107), as Markdown or JSON.
+fn explain(args: &[String]) -> Result<()> {
+    let (path, rest) = file_arg("explain", args)?;
+    let flags = Flags::parse(rest, &["--format", "--part", "--depth", "--definition"])?;
+    let part = flags.get("--part").unwrap_or("").trim_matches('/');
+    let depth = match flags.get("--depth") {
+        None => 1,
+        Some(d) => d.parse::<usize>().ok().filter(|&d| d >= 1).ok_or_else(|| {
+            Failure::usage(format!("--depth is a whole number from 1, not '{d}'"))
+        })?,
+    };
+    let json = match flags.get("--format") {
+        None | Some("markdown") => false,
+        Some("json") => true,
+        Some(other) => {
+            return Err(Failure::usage(format!(
+                "--format is markdown or json, not '{other}'"
+            )))
+        }
+    };
+    let text = read(path)?;
+    let title = std::path::Path::new(path)
+        .file_name()
+        .map_or_else(|| path.to_string(), |n| n.to_string_lossy().into_owned());
+    let title = title
+        .strip_suffix(".ssbx.json")
+        .unwrap_or(&title)
+        .to_string();
+    let session = simsandbox_session::Session::load_in(
+        &title,
+        &text,
+        &registry(),
+        model_folder(path).as_deref(),
+    )
+    .map_err(|e| Failure::model(format!("{path} cannot load: {e}"), path))?;
+    let r = registry();
+    // One block where it is defined, with its values (ADR 0108).
+    if let Some(block) = flags.get("--definition") {
+        let d = simsandbox_session::definition::definition(&session, block)
+            .map_err(|e| Failure::model(format!("{path}: --definition {block}: {e}"), path))?;
+        return print_json(&d);
+    }
+    let card = simsandbox_session::card::card_at(
+        &session,
+        &|t| r.info(t).map(|i| i.summary.clone()),
+        part,
+        depth,
+    )
+    .map_err(|e| Failure::model(format!("{path}: --part {part}: {e}"), path))?;
+    if json {
+        print_json(&card)
+    } else {
+        print!("{}", simsandbox_session::card::markdown(&card));
+        Ok(())
     }
 }
 
@@ -745,7 +889,12 @@ fn render_file(args: &[String]) -> Result<()> {
             "--expand",
             "--no-data",
             "--values",
+            "--components",
+            "--arrange",
+            "--wired",
             "--inputs",
+            "--views",
+            "--definition",
         ],
     )?;
     let out = flags
@@ -762,10 +911,45 @@ fn render_file(args: &[String]) -> Result<()> {
             "--inside draws a used model's diagram: add --diagram",
         ));
     }
+    if flags.has("--components") && !flags.has("--diagram") {
+        return Err(Failure::usage(
+            "--components draws the diagram's components: add --diagram",
+        ));
+    }
+    if flags.has("--wired") && !flags.has("--diagram") {
+        return Err(Failure::usage(
+            "--wired draws the diagram's wired ports: add --diagram",
+        ));
+    }
+    if flags.has("--arrange") && !flags.has("--diagram") {
+        return Err(Failure::usage(
+            "--arrange places the diagram's nodes by role: add --diagram",
+        ));
+    }
     if flags.has("--values") && !flags.has("--diagram") {
         return Err(Failure::usage(
             "--values shows values on the diagram: add --diagram",
         ));
+    }
+    if let Some(block) = flags.get("--definition") {
+        // A block's own pictures at the start (ADR 0116 point 8).
+        if flags.has("--diagram") || flags.has("--t-end") || flags.has("--view") {
+            return Err(Failure::usage(
+                "--definition draws a block at the start: not with --diagram, --t-end or --view",
+            ));
+        }
+        let text = read(path)?;
+        let o = RenderOptions {
+            width: size("--width", defaults.width)?,
+            height: size("--height", defaults.height)?,
+            scale: size("--scale", defaults.scale)?,
+            light: flags.has("--light"),
+            ..RenderOptions::default()
+        };
+        let image =
+            simsandbox_session::render::render_definition(path, &text, &registry(), block, &o)
+                .map_err(|e| Failure::model(format!("{path}: --definition {block}: {e}"), path))?;
+        return write_file(out, png(&image).map_err(|e| Failure::run(e, path))?);
     }
     if flags.has("--diagram") && (flags.has("--t-end") || flags.has("--view")) {
         return Err(Failure::usage(
@@ -773,6 +957,16 @@ fn render_file(args: &[String]) -> Result<()> {
         ));
     }
     let (text, track) = model_and_track(path, flags.get("--inputs"))?;
+    // Another set of views on the same model or run (ADR 0113 point 8).
+    let text = match flags.get("--views") {
+        None => text,
+        Some(views) => {
+            let read = simsandbox_file::templates::read_view_file(&read(views)?)
+                .map_err(|e| Failure::model(format!("{views}: {e}"), views))?;
+            simsandbox_file::templates::apply_views(&text, &read, true)
+                .map_err(|e| Failure::model(format!("{views}: {e}"), views))?
+        }
+    };
     if flags.has("--diagram") {
         // The diagram is drawn even if the model cannot run.
         let (file, _) = simsandbox_file::ModelFile::from_json(&text)
@@ -795,6 +989,9 @@ fn render_file(args: &[String]) -> Result<()> {
                 .unwrap_or_default(),
             data: !flags.has("--no-data"),
             values: flags.has("--values"),
+            components: flags.has("--components"),
+            arrange: flags.has("--arrange"),
+            wired: flags.has("--wired"),
         };
         let image = render_diagram(&file, &registry(), &o).map_err(|e| Failure::run(e, path))?;
         return write_file(out, png(&image).map_err(|e| Failure::run(e, path))?);
@@ -816,6 +1013,9 @@ fn render_file(args: &[String]) -> Result<()> {
         expand: Vec::new(),
         data: false,
         values: false,
+        components: false,
+        arrange: false,
+        wired: false,
     };
     // Warnings reach standard error even if the run or the drawing fails.
     let mut warnings = Vec::new();
@@ -853,6 +1053,48 @@ fn start_from_file(args: &[String]) -> Result<()> {
 
 /// Write a model file in the current form (ADR 0044): to `--out`, or
 /// standard output. What was converted or dropped goes to standard error.
+/// What can feed a target, or go from one block into another (ADR 0108).
+fn sources(args: &[String]) -> Result<()> {
+    let (path, rest) = file_arg("sources", args)?;
+    let Some((target, rest)) = rest.split_first().filter(|(t, _)| !t.starts_with("--")) else {
+        return Err(Failure::usage(
+            "sources needs a TARGET: block.port, block.param or a block",
+        ));
+    };
+    let flags = Flags::parse(rest, &["--from"])?;
+    let (file, _) = simsandbox_file::ModelFile::from_json(&read(path)?)
+        .map_err(|e| Failure::model(format!("{path}: {e}"), path))?;
+    let d = simsandbox_session::diagram::Diagram::new(&file, &registry());
+    let out = match flags.get("--from") {
+        Some(from) => {
+            if d.node(from).is_none() || d.node(target).is_none() {
+                return Err(Failure::model(
+                    format!(
+                        "{path}: no block or use '{}'",
+                        if d.node(from).is_none() { from } else { target }
+                    ),
+                    path,
+                ));
+            }
+            let pairs = simsandbox_session::wiring::pairs(&d, from, target);
+            serde_json::json!(pairs
+                .iter()
+                .map(|p| serde_json::json!({"from": p.from, "to": p.to, "replaces": p.replaces, "drives": p.drives}))
+                .collect::<Vec<_>>())
+        }
+        None => {
+            let found = simsandbox_session::wiring::sources(&d, target)
+                .map_err(|e| Failure::model(format!("{path}: {e}"), path))?;
+            serde_json::json!(found
+                .iter()
+                .map(|s| serde_json::json!({"from": s.signal, "unit": s.unit, "same_name": s.same_name}))
+                .collect::<Vec<_>>())
+        }
+    };
+    println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
+    Ok(())
+}
+
 fn upgrade_file(args: &[String]) -> Result<()> {
     let (path, rest) = file_arg("upgrade", args)?;
     let flags = Flags::parse(rest, &["--out"])?;
@@ -970,7 +1212,7 @@ fn with_check_errors(mut f: Failure, args: &[String]) -> Failure {
     else {
         return f;
     };
-    if let Ok(report) = check_report(&path) {
+    if let Ok(report) = check_report(&path, false) {
         if report["ok"] != true {
             f.kind = Kind::Model;
             f.fields.insert("errors".into(), report["errors"].clone());
@@ -1036,10 +1278,12 @@ fn command(args: &[String], rest: &[String]) -> Result<()> {
         "run" => run_file(rest),
         "check" => check(rest),
         "describe" => describe_types(rest),
+        "explain" => explain(rest),
         "schema" => schema(rest),
         "render" => render_file(rest),
         "start-from" => start_from_file(rest),
         "upgrade" => upgrade_file(rest),
+        "sources" => sources(rest),
         other => Err(Failure::usage(format!("unknown command '{other}'"))),
     }
 }

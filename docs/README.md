@@ -163,6 +163,20 @@ This page is the map of every document in the repository and the rules for keepi
 | [decisions/0087-implicit-lu-on-the-matrix-pattern.md](decisions/0087-implicit-lu-on-the-matrix-pattern.md) | Decision record | Implicit methods' own sparse LU on the matrix's pattern, faer's as fallback |
 | [decisions/0104-implicit-structure-independent-of-the-state.md](decisions/0104-implicit-structure-independent-of-the-state.md) | Decision record | Implicit methods' Jacobian structure when a system does not give it: dense when small, probed at three states when large |
 | [decisions/0105-mechanism-file-form.md](decisions/0105-mechanism-file-form.md) | Decision record | Accepted: the mechanism block's file form (bodies table, numbers as parameters, ports by joint kind) |
+| [decisions/0106-mechanism-forces-are-parameters.md](decisions/0106-mechanism-forces-are-parameters.md) | Decision record | Accepted: a mechanism's forces and loads are parameters, not inputs |
+| [decisions/0107-model-cards-and-agent-notes.md](decisions/0107-model-cards-and-agent-notes.md) | Decision record | Accepted: generated model cards; notes required only of agents; agents' parts marked |
+| [decisions/0108-interface-synchronized-projections.md](decisions/0108-interface-synchronized-projections.md) | Decision record | Accepted: the interface's direction and order of work |
+| [decisions/0109-parameter-roles-key-parameters-port-groups.md](decisions/0109-parameter-roles-key-parameters-port-groups.md) | Decision record | Accepted: parameter roles, key parameters, port groups, descriptions in typed equations |
+| [decisions/0110-encapsulated-models.md](decisions/0110-encapsulated-models.md) | ADR | Encapsulated models: changes and what feeds a result through the interface only; reading inside marked; surfaces by level |
+| [decisions/0111-a-declarative-modelling-language.md](decisions/0111-a-declarative-modelling-language.md) | ADR | SimSandbox is a declarative modelling language, not a library |
+| [decisions/0112-experiments-may-reach-inside.md](decisions/0112-experiments-may-reach-inside.md) | ADR | Experiments may set values inside a used model, marked |
+| [decisions/0113-views-bind-to-interfaces.md](decisions/0113-views-bind-to-interfaces.md) | ADR | Views bind to interfaces: templates, component pictures, view files |
+| [decisions/0114-block-types-bring-default-pictures.md](decisions/0114-block-types-bring-default-pictures.md) | ADR | Block types bring default pictures |
+| [decisions/0115-parameters-are-set-inputs-are-wired.md](decisions/0115-parameters-are-set-inputs-are-wired.md) | ADR | Parameters are set, inputs are wired; a node shows its interface |
+| [decisions/0116-mechanism-sketcher.md](decisions/0116-mechanism-sketcher.md) | ADR | A mechanism built in a sketcher, its block's own editor |
+| [decisions/0117-joint-limits-and-located-events.md](decisions/0117-joint-limits-and-located-events.md) | ADR | Joint limits as hard stops; events located within a step |
+| [decisions/0118-definitions-is-the-block-editor.md](decisions/0118-definitions-is-the-block-editor.md) | ADR | Definitions is where a block is edited; a double-click opens it; the Inspector retires |
+| [decisions/0119-mechanism-editor-shows-the-selection.md](decisions/0119-mechanism-editor-shows-the-selection.md) | ADR | The mechanism editor shows the selection; bodies and joints selected apart; the file form kept |
 | [decisions/0088-activation.md](decisions/0088-activation.md) | Decision record | Activation of used models and studies: `activate` modes and `restart` |
 | [decisions/0089-native-code-for-typed-equations.md](decisions/0089-native-code-for-typed-equations.md) | Decision record | Native code for typed equations: generated Rust compiled where a toolchain exists |
 | [decisions/0090-one-engine-for-nested-models.md](decisions/0090-one-engine-for-nested-models.md) | Decision record | One engine for nested models: the merged simulator |
@@ -188,6 +202,7 @@ This page is the map of every document in the repository and the rules for keepi
 | --- | --- | --- |
 | [guides/development-setup.md](guides/development-setup.md) | Guide | Toolchain on Windows, macOS, Linux and WSL; commands |
 | [guides/changing-the-file-format.md](guides/changing-the-file-format.md) | Guide | Adding to or changing the model file format without breaking older files |
+| [guides/building-a-mechanism.md](guides/building-a-mechanism.md) | Guide | Building a mechanism by drawing it in its sketcher, trying it, choosing its ports; the same headless |
 | [guides/headless.md](guides/headless.md) | Guide | Describe, check, run and render models from the CLI and Python, with the JSON formats |
 | [guides/verification-policy.md](guides/verification-policy.md) | Guide | Rules and tests every numerical method must meet |
 | [guides/adding-an-integrator.md](guides/adding-an-integrator.md) | Guide | Worked steps for adding a method to the equation domain |
@@ -202,9 +217,19 @@ This page is the map of every document in the repository and the rules for keepi
 | [research/market-landscape.md](research/market-landscape.md) | Research | Existing tools and the gap SimSandbox targets |
 | [research/2026-11-14-code-review.md](research/2026-11-14-code-review.md) | Research | Whole-project review of 2026-11-14: vision, correctness, structure, performance, usability; work items W1–W13 |
 | [research/2026-11-19-rigid-body-spike.md](research/2026-11-19-rigid-body-spike.md) | Research | The rigid-body spike of 2026-11-19: Rapier against MuJoCo on accuracy, rewind, determinism, speed, contacts, build; the recommendation and its risks; the follow-up with a native articulated-body solver, mechanisms as typed equations and Featherstone as a typed-equations function (estimated) |
+| [research/2026-11-20-interface-report.md](research/2026-11-20-interface-report.md) | Research | The interface from concept to a legible model: the cart-pole's problems, paradigms of other tools, five architectures compared, synchronized projections recommended, order of work |
+| [research/2026-11-25-encapsulation-and-composition.md](research/2026-11-25-encapsulation-and-composition.md) | Research | Whether the interface work adds housekeeping, how far models are encapsulated, properties from computer science (encapsulation, presentation by level, extension, replaceable parts, replication, contracts), and structure-first against the planned direction |
 | [sessions/README.md](sessions/README.md) | Session note | Index of session notes and how to write one |
 | [sessions/_template.md](sessions/_template.md) | Session note | Template |
 | [sessions/2026-11-20-mechanism-block.md](sessions/2026-11-20-mechanism-block.md) | Session note | The mechanism block built (ADR 0103, ADR 0105): `simsandbox-mech`, the `bodies` field, the cart-pole example |
+| [sessions/2026-11-25-encapsulation.md](sessions/2026-11-25-encapsulation.md) | Session note | The interface direction revisited; ADRs 0110 (encapsulated models) and 0111 (a declarative modelling language) accepted |
+| [sessions/2026-12-08-exposure-at-the-top-level.md](sessions/2026-12-08-exposure-at-the-top-level.md) | Session note | Ports exposed to models using this one by a click at the top level too (ADR 0074 amended) |
+| [sessions/2026-12-22-definitions-step-2.md](sessions/2026-12-22-definitions-step-2.md) | Session note | ADR 0118 steps 2–3: a block's intent, parameters and interface in Definitions; equations edited in place |
+| [sessions/2026-12-23-mechanism-editor-selection.md](sessions/2026-12-23-mechanism-editor-selection.md) | Session note | ADR 0118 steps 4–5: the mechanism editor shows the selection (ADR 0119); the model's own definition, pins and Find |
+| [sessions/2026-12-23-inspector-removed.md](sessions/2026-12-23-inspector-removed.md) | Session note | ADR 0118 step 6: filters, probes and the recorder in Definitions; the Inspector removed; the Python package installed |
+| [sessions/2026-12-11-definitions-editor.md](sessions/2026-12-11-definitions-editor.md) | Session note | ADR 0118 (Definitions as the block editor) and ADR 0119 (the mechanism editor shows the selection) accepted; ADR 0116 finished with its guide |
+| [sessions/2026-12-10-mechanism-sketcher.md](sessions/2026-12-10-mechanism-sketcher.md) | Session note | ADR 0116 accepted; step 1: bodies' shapes, Mass from shape, `render --definition` |
+| [sessions/2026-12-10-joint-limits.md](sessions/2026-12-10-joint-limits.md) | Session note | ADR 0117: joint limits as hard stops, events located within a step; the cart-pole's scene from its mechanism's picture |
 | [sessions/2026-11-19-vector-registers-after-faer.md](sessions/2026-11-19-vector-registers-after-faer.md) | Session note | Why typed models slowed after implicit methods ran: faer's AVX kernels and `vzeroupper` |
 | [sessions/2026-11-19-implicit-structure-replay.md](sessions/2026-11-19-implicit-structure-replay.md) | Session note | Implicit methods' undeclared Jacobian structure made independent of the state (ADR 0104) |
 | [sessions/2026-11-15-equation-front-end.md](sessions/2026-11-15-equation-front-end.md) | Session note | Review W6: typed-equation faults fixed, front end restructured |

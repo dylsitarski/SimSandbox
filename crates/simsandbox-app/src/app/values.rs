@@ -1,10 +1,13 @@
-//! The Inspector and the Controls (ADR 0053): search, what is selected,
-//! every parameter where it is set, the studies' models (ADR 0070); and
-//! applying what they change to the running model.
+//! Values shown and set: the Controls (ADR 0053); in Definitions, a
+//! block's intent and parameters, the model's own definition, a draft's,
+//! and a selection of several blocks or of a block inside a used model or
+//! a study (ADR 0118); what a study can vary (ADR 0070); and applying what
+//! they change to the running model. (Before ADR 0118 point 6, the
+//! Inspector.)
 
 use super::*;
 
-/// What the inspector's rows and forms collect in a frame, carried out
+/// What value rows and forms collect in a frame, carried out
 /// once it is drawn.
 #[derive(Default)]
 struct Collected {
@@ -35,6 +38,9 @@ macro_rules! edits {
         }
     };
 }
+
+/// A block's rows by intent (ADR 0108).
+mod intent;
 
 impl SimApp {
     /// Apply typed or dragged parameter values to the running model.
@@ -106,7 +112,7 @@ impl SimApp {
             .collect();
         if pinned.is_empty() {
             ui.weak(
-                "Nothing pinned. Pin a value with 📌 in the inspector to keep it here, \
+                "Nothing pinned. Pin a value with 📌 in Definitions or the Overview to keep it here, \
                  with a slider if you like.",
             );
         }
@@ -146,8 +152,8 @@ impl SimApp {
             .unwrap_or_default()
     }
 
-    /// The model the study `name` of `file` studies: what it can vary and
-    /// its blocks' values, worked out again only when it changed.
+    /// The model the study `name` of `file` studies: what it can vary,
+    /// worked out again only when it changed.
     pub(super) fn studied(
         &mut self,
         file: &simsandbox_file::ModelFile,
@@ -157,11 +163,9 @@ impl SimApp {
             .blocks
             .iter()
             .find(|b| b.name == name && b.type_name == simsandbox_file::STUDY)?;
-        let label = match (&b.model, &b.file) {
-            (Some(m), _) => m.clone(),
-            (None, Some(f)) => f.clone(),
-            _ => return None,
-        };
+        if b.model.is_none() && b.file.is_none() {
+            return None;
+        }
         let folder = self.path.as_deref().and_then(Path::parent);
         let model =
             simsandbox_session::edit_use::model_at(file, folder, &[name.to_string()]).ok()?;
@@ -173,129 +177,14 @@ impl SimApp {
         }
         let at = model.folder.as_deref().or(folder);
         let keys = simsandbox_session::diagram::study_parameters(&model, &self.registry, at);
-        let d = Diagram::new(&model, &self.registry);
-        let blocks = d
-            .nodes
-            .into_iter()
-            .filter(|n| !n.is_observer() && !n.values.is_empty())
-            .map(|n| (n.name, n.values))
-            .collect();
-        let s = std::sync::Arc::new(Studied {
-            model: label,
-            keys,
-            blocks,
-        });
+        let s = std::sync::Arc::new(Studied { keys });
         self.study_keys.insert(name.to_string(), (text, s.clone()));
         Some(s)
     }
 
-    /// The inspector (ADR 0053): search, what is selected, and every
-    /// parameter where it is set.
-    pub(super) fn param_panel(&mut self, ui: &mut egui::Ui) {
-        let Some(live) = self.session.as_ref() else {
-            return;
-        };
-        let m = live.model();
-        let mut c = Collected::default();
-        // Where a file reader's data is named from (ADR 0063).
-        let folder = self
-            .path
-            .as_deref()
-            .and_then(Path::parent)
-            .map(Path::to_path_buf);
-        let folder = folder.as_deref();
-        ui.horizontal(|ui| {
-            let width = (ui.available_width() - 100.0).max(80.0);
-            ui.add(
-                egui::TextEdit::singleline(&mut self.inspect_query)
-                    .hint_text("Search parameters")
-                    .desired_width(width),
-            );
-            ui.checkbox(&mut self.show_computed, "computed")
-                .on_hover_text("Also list the values formulas set (shown, not edited)");
-        });
-        let query = self.inspect_query.trim().to_string();
-        if !query.is_empty() {
-            let found = crate::inspector::search(&m.params, &query);
-            ui.weak(match found.len() {
-                0 => "Nothing matches".to_string(),
-                1 => "1 parameter".to_string(),
-                n => format!("{n} parameters"),
-            });
-            egui::Grid::new("found")
-                .num_columns(4)
-                .spacing([6.0, 4.0])
-                .show(ui, |ui| {
-                    for row in found {
-                        let mut r = row.clone();
-                        r.name = r.key.clone();
-                        param_row(ui, &m, &r, Place::Tree, None, edits!(self, c));
-                    }
-                });
-        } else {
-            let o = crate::inspector::organise(&m.params, &m.file, self.show_computed);
-            // What was picked last, on the diagram or in a plot (ADR 0053).
-            self.follow_canvas();
-            let picked = self.picked.clone();
-            // A study picked: what its model can vary, for its form.
-            let keys = match picked.as_slice() {
-                [(None, name)] => self.study_keys(&m.file, name),
-                _ => Vec::new(),
-            };
-            // Every study's model, for the tree (ADR 0070).
-            let studies: HashMap<String, std::sync::Arc<Studied>> = m
-                .file
-                .blocks
-                .iter()
-                .filter(|b| b.type_name == simsandbox_file::STUDY)
-                .map(|b| b.name.clone())
-                .collect::<Vec<_>>()
-                .into_iter()
-                .filter_map(|n| self.studied(&m.file, &n).map(|s| (n, s)))
-                .collect();
-            if let Some(tile) = self.inspected_scene() {
-                self.scene_section(ui, tile);
-            }
-            if !picked.is_empty() {
-                self.selected_section(ui, &m, &picked, &keys, folder, &mut c);
-            }
-            let small = m.params.len() <= 16;
-            self.model_section(ui, &m, &o, &mut c);
-            for t in &o.tables {
-                let title = format!("{} × {}", t.subsystem, t.uses.len());
-                egui::CollapsingHeader::new(egui::RichText::new(title).strong())
-                    .id_salt(("uses", &t.subsystem))
-                    .default_open(small || t.rows.len() <= 6)
-                    .show(ui, |ui| {
-                        uses_table(ui, t, &m.file.controls.params, edits!(self, c));
-                    })
-                    .header_response
-                    .on_hover_text(format!(
-                        "The subsystem {} is used {} times: a column per use",
-                        t.subsystem,
-                        t.uses.len()
-                    ));
-            }
-            for g in &o.groups {
-                self.group_section(ui, &m, &o, g, &studies, &mut c);
-            }
-            // Blocks added on the diagram that wait, as a draft, for the
-            // model to load.
-            self.draft_sections(ui, &m, &mut c);
-            if o.computed > 0 && !self.show_computed {
-                ui.add_space(4.0);
-                ui.weak(format!(
-                    "{} values set by formulas are not listed (tick \"computed\")",
-                    o.computed
-                ));
-            }
-        }
-        self.apply_collected(c);
-    }
-
     /// The blocks picked on the diagram, when its selection changed since
     /// last looked at.
-    fn follow_canvas(&mut self) {
+    pub(super) fn follow_canvas(&mut self) {
         let canvas = self.diagram.canvas.selected.clone();
         // A view picked alone on the canvas (`view:K`): its tile, for a
         // scene's editor; anything else picked leaves it. A canvas edit
@@ -342,6 +231,39 @@ impl SimApp {
         }
     }
 
+    /// What Definitions shows for a selection that is not one block of the
+    /// model (ADR 0118 point 6): several blocks, each with its values; a
+    /// block inside a used model, its values in every use; inside a
+    /// study, the studied model's values. `false` when no block is picked
+    /// (a wire, say).
+    pub(super) fn selection_definition(&mut self, ui: &mut egui::Ui) -> bool {
+        self.follow_canvas();
+        let picked = self.picked.clone();
+        if picked.is_empty() {
+            return false;
+        }
+        let Some(live) = self.session.as_ref() else {
+            return false;
+        };
+        let m = live.model();
+        let folder = self
+            .path
+            .as_deref()
+            .and_then(Path::parent)
+            .map(Path::to_path_buf);
+        let keys = match picked.as_slice() {
+            [(None, name)] => self.study_keys(&m.file, name),
+            _ => Vec::new(),
+        };
+        let mut c = Collected::default();
+        ui.checkbox(&mut self.show_computed, "computed")
+            .on_hover_text("Also list the values formulas set (shown, not edited)");
+        self.selected_section(ui, &m, &picked, &keys, folder.as_deref(), &mut c);
+        drop(m);
+        self.apply_collected(c);
+        true
+    }
+
     /// The blocks picked: their values and forms, from the running model,
     /// the diagram's draft or the used model they are inside.
     fn selected_section(
@@ -373,6 +295,20 @@ impl SimApp {
                         .as_ref()
                         .and_then(|f| block_entry(f, scope.as_deref(), name));
                     let mut shown = false;
+                    // What an agent made, until a person reviews it (ADR 0107).
+                    if let (None, Some(b)) = (scope, running.filter(|b| b.agent)) {
+                        if let Some(e) = agent_mark(ui, "this block", &b.name) {
+                            c.canvas.push((at.clone(), e));
+                        }
+                    }
+                    // A block of the model itself, by intent (ADR 0108):
+                    // what it does first.
+                    let plain = running.filter(|b| {
+                        scope.is_none() && !b.is_use() && b.type_name != simsandbox_file::STUDY
+                    });
+                    if let Some(b) = plain {
+                        self.what_it_does(ui, &b.name);
+                    }
                     // A mechanism's bodies, as a table (ADR 0105): as the
                     // draft has them while one waits, since edits build on it.
                     if let (None, Some(b)) =
@@ -383,9 +319,23 @@ impl SimApp {
                             c.canvas.push((at.clone(), e));
                         }
                     }
+                    // Then its parameters by intent.
+                    if plain.is_some() {
+                        let rows: Vec<(String, ParamRow)> = m
+                            .params
+                            .iter()
+                            .filter(|r| {
+                                r.owner == *name && (self.show_computed || r.formula.is_none())
+                            })
+                            .map(|r| (r.name.clone(), r.clone()))
+                            .collect();
+                        self.intent_rows(ui, m, &format!("selected {name}"), &rows, None, c);
+                        shown = !rows.is_empty();
+                    }
                     if let Some(b) = running {
                         if let Some(t) =
-                            crate::inspector::selected(&m.params, &m.file, scope.as_deref(), name)
+                            crate::params::selected(&m.params, &m.file, scope.as_deref(), name)
+                                .filter(|_| plain.is_none())
                         {
                             uses_table(ui, &t, &m.file.controls.params, edits!(self, c));
                             shown = true;
@@ -426,7 +376,7 @@ impl SimApp {
                     // A block inside a used model: its values by path.
                     if running.is_none() && drafted.is_none() {
                         if let Some(t) =
-                            crate::inspector::selected(&m.params, &m.file, scope.as_deref(), name)
+                            crate::params::selected(&m.params, &m.file, scope.as_deref(), name)
                         {
                             uses_table(ui, &t, &m.file.controls.params, edits!(self, c));
                             shown = true;
@@ -451,189 +401,214 @@ impl SimApp {
         ui.add_space(6.0);
     }
 
-    /// The model's own parameters, a form to declare one, and the outputs
-    /// it offers to models using it (ADR 0073).
-    fn model_section(
+    /// The model's own: an agent's mark until reviewed, its parameters, a
+    /// form to declare one, and the outputs it offers (ADR 0073).
+    fn model_rows(
         &mut self,
         ui: &mut egui::Ui,
         m: &Model,
-        o: &crate::inspector::Organised,
+        o: &crate::params::Organised,
         c: &mut Collected,
     ) {
-        egui::CollapsingHeader::new(egui::RichText::new("Model").strong())
-            .id_salt("model-params")
-            .default_open(true)
-            .show(ui, |ui| {
-                egui::Grid::new("model")
-                    .num_columns(4)
-                    .spacing([6.0, 4.0])
-                    .show(ui, |ui| {
-                        for row in &o.model {
-                            let used = o.used_by.get(&row.key);
-                            param_row(ui, m, row, Place::Tree, used, edits!(self, c));
-                        }
-                    });
-                if let Some(e) = declare_form(ui, &mut self.new_param, &mut self.error) {
-                    c.canvas.push((Scope::Model, e));
-                }
-                // What models using this one see of it (ADR 0073).
-                for e in offered_outputs(ui, m) {
-                    c.canvas.push((Scope::Model, e));
-                }
-            })
-            .header_response
-            .on_hover_text(
-                "Parameters of the model itself: block values read them with \
-                 '= expression'",
-            );
-    }
-
-    /// One block or use with its parameters: its update order or
-    /// equations, its form, a study's model, then its values by path.
-    fn group_section(
-        &mut self,
-        ui: &mut egui::Ui,
-        m: &Model,
-        o: &crate::inspector::Organised,
-        g: &crate::inspector::Group,
-        studies: &HashMap<String, std::sync::Arc<Studied>>,
-        c: &mut Collected,
-    ) {
-        let small = m.params.len() <= 16;
-        let entry = m.file.blocks.iter().find(|b| b.name == g.name);
-        let typed = entry
-            .filter(|b| b.type_name == simsandbox_eq::registry::EQUATIONS)
-            .map(|b| b.equations.join("\n"));
-        let agents = entry.filter(|b| b.type_name.starts_with("agents."));
-        let convert = entry.filter(|b| b.type_name == simsandbox_eq::convert::CONVERT);
-        let studied = studies.get(&g.name);
-        let kind = match entry.filter(|b| b.is_use()).map(|b| b.file.as_deref()) {
-            _ if studied.is_some() => {
-                format!("study of {}", studied.map_or("", |s| s.model.as_str()))
+        if m.file.agent {
+            if let Some(e) = agent_mark(ui, "the model's settings, views or declarations", "") {
+                c.canvas.push((Scope::Model, e));
             }
-            Some(Some(file)) => format!("uses {file}"),
-            Some(None) => format!(
-                "uses the model {}",
-                entry.and_then(|b| b.model.as_deref()).unwrap_or_default()
-            ),
-            None if g.instance => format!("subsystem {}", g.type_name),
-            None => g.type_name.clone(),
-        };
-        let header = egui::RichText::new(format!("{}  ({kind})", g.name)).strong();
-        egui::CollapsingHeader::new(header)
-            .id_salt(("group", &g.name))
-            .default_open(small || g.rows.len() <= 4)
+        }
+        egui::Grid::new("model")
+            .num_columns(4)
+            .spacing([6.0, 4.0])
             .show(ui, |ui| {
-                if agents.is_some() || typed.is_some() {
-                    ui.horizontal(|ui| {
-                        if let Some(b) = agents {
-                            // The update order is part of the model
-                            // (ADR 0034).
-                            let now = simsandbox_agents::Update::from_setting(b.update.as_deref())
-                                .unwrap_or_default();
-                            egui::ComboBox::from_id_salt(("update", &g.name))
-                                .selected_text(now.name())
-                                .show_ui(ui, |ui| {
-                                    for u in simsandbox_agents::Update::ALL {
-                                        if ui
-                                            .selectable_label(u == now, u.name())
-                                            .on_hover_text(u.description())
-                                            .clicked()
-                                            && u != now
-                                        {
-                                            c.update = Some((g.name.clone(), u));
-                                        }
-                                    }
-                                })
-                                .response
-                                .on_hover_text(
-                                    "The order agents act in each step; it changes \
-                                     results. Changing it restarts the run.",
-                                );
-                        }
-                        if let Some(text) = &typed {
-                            if ui
-                                .small_button("Edit equations…")
-                                .on_hover_text("Change this block's equations")
-                                .clicked()
-                            {
-                                c.open_editor = Some((g.name.clone(), text.clone()));
-                            }
-                        }
-                    });
-                }
-                // A mechanism's bodies are a table where it is selected.
-                if entry.is_some_and(|b| b.type_name.starts_with("mech.")) {
-                    ui.weak("Select it on the canvas to edit its bodies");
-                }
-                if let Some(b) = convert {
-                    for e in unit_fields(ui, b, &mut self.param_edits) {
-                        c.canvas.push((Scope::Model, e));
-                    }
-                }
-                // When a used model acts (ADR 0088).
-                if let Some(b) = entry.filter(|b| b.is_use() && studied.is_none()) {
-                    for e in use_activation(ui, b) {
-                        c.canvas.push((Scope::Model, e));
-                    }
-                }
-                // Starting values come last, each marked ↻; a used
-                // model's parameters nest by path (ADR 0066).
-                // A study's model, nested: its blocks' values as
-                // written (ADR 0070).
-                if let Some(st) = studied {
-                    studied_tree(ui, &g.name, st);
-                }
-                let nested = crate::inspector::nest(&g.rows);
-                nested_rows(ui, &nested, &g.name, &mut |ui, name, row| {
-                    let mut r = row.clone();
-                    r.name = name.to_string();
+                for row in &o.model {
                     let used = o.used_by.get(&row.key);
-                    param_row(ui, m, &r, Place::Tree, used, edits!(self, c));
-                });
+                    param_row(ui, m, row, Place::Tree, used, edits!(self, c));
+                }
             });
-    }
-
-    /// Blocks added on the diagram that wait, as a draft, for the model to
-    /// load.
-    fn draft_sections(&mut self, ui: &mut egui::Ui, m: &Model, c: &mut Collected) {
-        if let Some(f) = self.diagram.draft_file().cloned() {
-            let d = Diagram::of(&f, &Scope::Model, &self.registry);
-            for n in d
-                .nodes
-                .iter()
-                .filter(|n| n.is_block() && !m.file.blocks.iter().any(|b| b.name == n.name))
-            {
-                let header =
-                    egui::RichText::new(format!("{}  ({}, not running yet)", n.name, n.type_name))
-                        .strong();
-                egui::CollapsingHeader::new(header)
-                    .id_salt(("draft", &n.name))
-                    .default_open(true)
-                    .show(ui, |ui| {
-                        for e in draft_rows(ui, n, &mut self.param_edits, &mut self.error) {
-                            c.canvas.push((Scope::Model, e));
-                        }
-                        if let Some(b) = f.blocks.iter().find(|b| b.name == n.name) {
-                            for e in unit_fields(ui, b, &mut self.param_edits) {
-                                c.canvas.push((Scope::Model, e));
-                            }
-                        }
-                    })
-                    .header_response
-                    .on_hover_text(format!(
-                        "Added on the diagram; it joins the run once the model loads: {}",
-                        self.diagram.draft_problem().unwrap_or_default()
-                    ));
-            }
+        if let Some(e) = declare_form(ui, &mut self.new_param, &mut self.error) {
+            c.canvas.push((Scope::Model, e));
+        }
+        // What models using this one see of it (ADR 0073).
+        for e in offered_outputs(ui, m) {
+            c.canvas.push((Scope::Model, e));
         }
     }
 
-    /// Carry out what the inspector collected this frame.
+    /// The uses tables: a model used more than once, a column per use.
+    fn uses_tables(
+        &mut self,
+        ui: &mut egui::Ui,
+        m: &Model,
+        o: &crate::params::Organised,
+        c: &mut Collected,
+    ) {
+        let small = m.params.len() <= 16;
+        for t in &o.tables {
+            let title = format!("{} × {}", t.subsystem, t.uses.len());
+            egui::CollapsingHeader::new(egui::RichText::new(title).strong())
+                .id_salt(("uses", &t.subsystem))
+                .default_open(small || t.rows.len() <= 6)
+                .show(ui, |ui| {
+                    uses_table(ui, t, &m.file.controls.params, edits!(self, c));
+                })
+                .header_response
+                .on_hover_text(format!(
+                    "The subsystem {} is used {} times: a column per use",
+                    t.subsystem,
+                    t.uses.len()
+                ));
+        }
+    }
+
+    /// Definitions with nothing selected (ADR 0118 point 4): the model
+    /// itself, its own parameters, the outputs it offers and its uses.
+    pub(super) fn model_definition(&mut self, ui: &mut egui::Ui) {
+        let Some(live) = self.session.as_ref() else {
+            return;
+        };
+        let m = live.model();
+        let o = crate::params::organise(&m.params, &m.file, self.show_computed);
+        let mut c = Collected::default();
+        ui.horizontal(|ui| {
+            ui.heading(&m.title);
+            ui.weak("the model");
+        });
+        ui.weak(
+            "Nothing is selected: the model's own settings. Select a block or a view to edit it.",
+        );
+        ui.separator();
+        ui.strong("Its parameters");
+        self.model_rows(ui, &m, &o, &mut c);
+        if !o.tables.is_empty() {
+            ui.add_space(6.0);
+            ui.strong("Models it uses more than once");
+            self.uses_tables(ui, &m, &o, &mut c);
+        }
+        drop(m);
+        self.apply_collected(c);
+    }
+
+    /// A block added on the diagram that waits, as a draft, for the model
+    /// to load (ADR 0118 point 4): why, and its values.
+    pub(super) fn draft_definition(&mut self, ui: &mut egui::Ui, name: &str) -> bool {
+        let Some(f) = self.diagram.draft_file().cloned() else {
+            return false;
+        };
+        let d = Diagram::of(&f, &Scope::Model, &self.registry);
+        let Some(n) = d.nodes.iter().find(|n| n.is_block() && n.name == name) else {
+            return false;
+        };
+        let mut c = Collected::default();
+        ui.horizontal(|ui| {
+            ui.heading(name);
+            ui.weak(format!("{}, not running yet", n.type_name));
+        });
+        if let Some(p) = self.diagram.draft_problem() {
+            ui.label("It joins the run once the model loads, which waits for:");
+            ui.colored_label(ui.visuals().warn_fg_color, p);
+        }
+        ui.separator();
+        for e in draft_rows(ui, n, &mut self.param_edits, &mut self.error) {
+            c.canvas.push((Scope::Model, e));
+        }
+        if let Some(b) = f.blocks.iter().find(|b| b.name == n.name) {
+            for e in unit_fields(ui, b, &mut self.param_edits) {
+                c.canvas.push((Scope::Model, e));
+            }
+        }
+        self.apply_collected(c);
+        true
+    }
+
+    /// A block of the model in Definitions, first (ADR 0118 point 2): an
+    /// agent's mark until reviewed, then what it does with Plot, Draw,
+    /// Wire into it and its interface; a study or use, its interface.
+    pub(super) fn block_intent(&mut self, ui: &mut egui::Ui, name: &str) {
+        let Some(live) = self.session.as_ref() else {
+            return;
+        };
+        let m = live.model();
+        let Some(b) = block_entry(&m.file, None, name).cloned() else {
+            return;
+        };
+        drop(m);
+        let mut c = Collected::default();
+        if b.agent {
+            if let Some(e) = agent_mark(ui, "this block", &b.name) {
+                c.canvas.push((Scope::Model, e));
+            }
+        }
+        if b.is_use() {
+            // A use's interface is its own level's (ADR 0110).
+        } else if b.type_name == simsandbox_file::STUDY {
+            ui.horizontal(|ui| self.interface_menus(ui, name));
+        } else {
+            self.what_it_does(ui, name);
+        }
+        self.apply_collected(c);
+    }
+
+    /// A block of the model in Definitions, after its editor (ADR 0118
+    /// point 2): its parameters and inputs by intent (`intent_rows`), then
+    /// its units and file. A study's design and a use's values are their
+    /// own sections.
+    pub(super) fn block_parameters(&mut self, ui: &mut egui::Ui, name: &str) {
+        let Some(live) = self.session.as_ref() else {
+            return;
+        };
+        let m = live.model();
+        let Some(b) = block_entry(&m.file, None, name).cloned() else {
+            return;
+        };
+        if b.is_use() || b.type_name == simsandbox_file::STUDY {
+            return;
+        }
+        let folder = self
+            .path
+            .as_deref()
+            .and_then(Path::parent)
+            .map(Path::to_path_buf);
+        let rows: Vec<(String, ParamRow)> = m
+            .params
+            .iter()
+            .filter(|r| r.owner == *name && (self.show_computed || r.formula.is_none()))
+            .map(|r| (r.name.clone(), r.clone()))
+            .collect();
+        let mut c = Collected::default();
+        egui::CollapsingHeader::new(egui::RichText::new("Parameters and inputs").strong())
+            .id_salt(("definition parameters", name))
+            .default_open(true)
+            .show(ui, |ui| {
+                ui.checkbox(&mut self.show_computed, "computed")
+                    .on_hover_text("Also list the values formulas set (shown, not edited)");
+                let mut shown = !rows.is_empty();
+                self.intent_rows(ui, &m, &format!("definition {name}"), &rows, None, &mut c);
+                for e in unit_fields(ui, &b, &mut self.param_edits) {
+                    c.canvas.push((Scope::Model, e));
+                    shown = true;
+                }
+                for e in file_fields(ui, &b, &mut self.param_edits, folder.as_deref()) {
+                    c.canvas.push((Scope::Model, e));
+                }
+                shown |= b.type_name == simsandbox_eq::convert::CONVERT
+                    || b.type_name == simsandbox_eq::file_input::FILE;
+                if !shown {
+                    ui.weak("Nothing to set");
+                }
+            });
+        drop(m);
+        self.apply_collected(c);
+    }
+
+    /// Carry out what the rows and forms collected this frame.
     fn apply_collected(&mut self, c: Collected) {
         if let Some((block, text)) = c.open_editor {
+            // Edited in place in Definitions (ADR 0118 step 3).
+            if !block.contains("::") {
+                self.select(&block);
+                self.focus = Some(Focus::Pane(crate::dock::Pane::Definitions));
+            }
             self.editor = Some(Editor {
-                block: Some(block),
+                block,
                 text,
                 error: None,
             });
@@ -797,49 +772,35 @@ pub(super) fn studied_rows(
     out
 }
 
-/// A study's model in the model tree: each block's values as written, to
-/// read; changed by opening the study's node.
-pub(super) fn studied_tree(ui: &mut egui::Ui, study: &str, s: &Studied) {
-    egui::CollapsingHeader::new(format!("model {}", s.model))
-        .id_salt(("studied", study))
-        .default_open(false)
-        .show(ui, |ui| {
-            ui.weak("Its values as written; open the study's node and pick a block to change them");
-            for (block, values) in &s.blocks {
-                ui.strong(block);
-                egui::Grid::new(("studied-tree", study, block))
-                    .num_columns(2)
-                    .spacing([8.0, 2.0])
-                    .show(ui, |ui| {
-                        for v in values {
-                            ui.label(&v.name);
-                            let text = match (&v.driven, &v.formula) {
-                                (Some(from), _) => format!("from {from}"),
-                                (None, Some(f)) => format!("= {f}"),
-                                (None, None) => format!(
-                                    "{} {}",
-                                    simsandbox_views::values::number(v.value),
-                                    v.unit
-                                ),
-                            };
-                            ui.monospace(text);
-                            ui.end_row();
-                        }
-                    });
-            }
-        })
-        .header_response
-        .on_hover_text("The model this study runs at each of its points");
-}
-
-/// The model a study studies, as the Inspector shows it: its name, what
-/// it can vary, and each block's values as its file writes them.
+/// The model a study studies: what it can vary.
 pub(super) struct Studied {
-    pub(super) model: String,
     pub(super) keys: Vec<StudyKey>,
-    pub(super) blocks: Vec<(String, Vec<simsandbox_session::diagram::NodeValue>)>,
 }
 
 /// A parameter a study can vary: its key, a range for it and whether it
 /// is an initial condition.
 pub(super) type StudyKey = (String, [f64; 2], bool);
+
+/// A note that an agent made or last changed `what`, with a button to
+/// mark it reviewed (ADR 0107): the edit to apply, if pressed. `block`
+/// is empty for the model's own mark.
+pub(super) fn agent_mark(ui: &mut egui::Ui, what: &str, block: &str) -> Option<Edit> {
+    let mut review = None;
+    ui.horizontal(|ui| {
+        ui.colored_label(ui.visuals().warn_fg_color, "Made by an AI agent")
+            .on_hover_text(format!(
+                "An agent made or last changed {what}; its notes are on the model's card. \
+                 Editing it, or marking it reviewed, clears this."
+            ));
+        if ui
+            .small_button("Mark as reviewed")
+            .on_hover_text("You have read it and take it as yours")
+            .clicked()
+        {
+            review = Some(Edit::Review {
+                block: block.to_string(),
+            });
+        }
+    });
+    review
+}

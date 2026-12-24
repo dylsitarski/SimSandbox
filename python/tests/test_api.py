@@ -3,6 +3,7 @@ run, study and render, with results checked against known answers."""
 
 import math
 import os
+import pathlib
 import re
 import struct
 
@@ -286,6 +287,49 @@ def test_a_scene_is_added_checked_saved_and_drawn(tmp_path):
     assert png[1:4] == b"PNG"
     # Its node on the canvas, wired from what it binds and grabs with.
     assert m.render(diagram=True, width=600, height=300)[1:4] == b"PNG"
+    # As components (the Structure lens, ADR 0108): headers and bundles.
+    assert m.render(diagram=True, components=True, width=600, height=300)[1:4] == b"PNG"
+    with pytest.raises(ValueError, match="diagram=True"):
+        m.render(components=True)
+    assert m.render(diagram=True, wired=True, width=600, height=300)[1:4] == b"PNG"
+    with pytest.raises(ValueError, match="diagram=True"):
+        m.render(wired=True)
+    # Arranged by role (ADR 0108): positions only, and settled once done.
+    def rest(data: dict[str, object]) -> dict[str, object]:
+        return {k: v for k, v in data.items() if k != "blocks" and v not in ([], {})}
+
+    before = rest(m.data)
+    assert m.arrange() > 0
+    assert all("canvas" in b for b in m.data["blocks"])
+    assert rest(m.data) == before
+    assert m.arrange() == 0
+    # Connecting by intent (ADR 0108): what fits, by unit and shape.
+    path = pathlib.Path(__file__).resolve().parents[2] / "examples" / "cartpole.ssbx.json"
+    if path.exists():
+        cp = ss.Model.load(path)
+        assert [s["from"] for s in cp.sources("cartpole.slider_force")] == ["control.F", "grab/fx", "grab/fy"]
+        pairs = cp.sources("grab", from_block="cartpole")
+        assert pairs and all(p["to"].startswith("grab/") for p in pairs)
+        with pytest.raises(ss.ModelError):
+            cp.sources("cartpole.nothing")
+        # Where a block is defined, with its values (ADR 0108).
+        sheet = cp.definition("control")
+        assert sheet["kind"] == "equations"
+        k1 = next(line for line in sheet["lines"] if line.get("name") == "k1")
+        assert (k1["what"], k1["unit"]) == ("param", "N/m")
+        assert cp.definition("cartpole")["pictures"] == ["cartpole/bodies"]
+        with pytest.raises(ss.ModelError):
+            cp.definition("nothing")
+        # With no block, the model's own (ADR 0118): what it offers.
+        own = cp.definition()
+        assert own["kind"] == "own"
+        assert [o["name"] for o in own["outputs"]] == ["x", "theta"]
+    # A filter by its node's name (ADR 0118 point 6).
+    osc = ss.Model.example("Coupled oscillators")
+    energy = osc.definition("filter:energy")
+    assert (energy["kind"], energy["outputs"]) == ("filter", ["energy"])
+    with pytest.raises(ss.ModelError):
+        osc.definition("probe:none")
 
 
 def test_a_scenes_form_and_names_are_refused_at_once():
@@ -630,14 +674,28 @@ def test_a_composition_runs_models_on_their_own_clocks(tmp_path):
     car, pi = cruise.data["blocks"]
     plant = ss.Model({"format": 1, "run": {"dt": 0.05}, "blocks": [car], "connections": []})
     plant.add_block("force", "input.value", settings={"unit": "N"}).connect("force.y", "car.F")
+    # What uses it reads and sets goes through its interface (ADR 0110).
+    assert plant.offer(None, "car.v") == "v"
+    assert plant.expose(None, "car.m") == "m"
     plant.save(tmp_path / "car.ssbx.json")
     controller = ss.Model({"format": 1, "run": {"dt": 0.05}, "blocks": [pi], "connections": []})
     controller.add_block("speed", "input.value", settings={"unit": "m/s"}).connect("speed.y", "cruise.v")
+    assert controller.offer(None, "cruise.F") == "F"
+    assert controller.expose(None, "cruise.kp") == "kp"
     controller.save(tmp_path / "cruise.ssbx.json")
     c = ss.Model({"format": 1, "run": {"t_end": 10}, "blocks": []})
     c.add_model("plant", "car.ssbx.json")
-    c.add_model("controller", "cruise.ssbx.json", params={"cruise.kp": 600}, dt=0.5)
-    c.link("plant/car.v", "controller/speed").link("controller/cruise.F", "plant/force")
+    # A use sets only what its model exposes, and reads only its outputs.
+    with pytest.raises(ss.ModelError, match="expose"):
+        c.add_model("controller", "cruise.ssbx.json", params={"cruise.kp": 600}, dt=0.5)
+    c.add_model("controller", "cruise.ssbx.json", params={"kp": 600}, dt=0.5)
+    with pytest.raises(ss.ModelError, match="offer"):
+        c.link("plant/car.v", "controller/speed")
+    c.link("plant/v", "controller/speed").link("controller/F", "plant/force")
+    c.save(tmp_path / "both.ssbx.json")
+    # Exposed through it in turn, for what uses it.
+    assert c.expose(None, "controller/kp") == "kp"
+    assert c.expose(None, "plant/m") == "m"
     c.save(tmp_path / "both.ssbx.json")
     report = c.check()
     assert report["ok"], report
@@ -663,11 +721,12 @@ def test_a_composition_runs_models_on_their_own_clocks(tmp_path):
     # parameters.
     deep = ss.Model({"format": 1, "run": {"t_end": 10}, "blocks": [],
                      "params": {"half": {"value": 300, "unit": "N*s/m"}}})
-    deep.add_model("vehicle", "both.ssbx.json", params={"controller/cruise.kp": "2*half"})
+    deep.add_model("vehicle", "both.ssbx.json", params={"kp": "2*half"})
     deep.save(tmp_path / "deep.ssbx.json")
     assert np.array_equal(deep.run()["vehicle/plant/car.v"], r["plant/car.v"])
     # A copy of the car replaces the one inside, for this use only.
     heavy = ss.Model.load(tmp_path / "car.ssbx.json")
+    # Its block's own value, not its declared m, which both.ssbx.json sets.
     heavy.set("car.m", 2000.0)
     heavy.save(tmp_path / "car-2.ssbx.json")
     swapped = ss.Model({"format": 1, "run": {"t_end": 10}, "blocks": []})
@@ -675,14 +734,14 @@ def test_a_composition_runs_models_on_their_own_clocks(tmp_path):
     swapped.save(tmp_path / "swapped.ssbx.json")
     assert swapped.check()["replaced_files"] == {"vehicle/plant": "car-2.ssbx.json"}
     by_params = ss.Model({"format": 1, "run": {"t_end": 10}, "blocks": []})
-    by_params.add_model("vehicle", "both.ssbx.json", params={"plant/car.m": 2000})
+    by_params.add_model("vehicle", "both.ssbx.json", params={"m": 2000})
     by_params.save(tmp_path / "by_params.ssbx.json")
     assert np.array_equal(swapped.run()["vehicle/plant/car.v"], by_params.run()["vehicle/plant/car.v"])
     # On one clock: the files flattened into this model, wired directly.
     one = ss.Model({"format": 1, "run": {"dt": 0.05, "t_end": 10}, "blocks": []})
     one.add_model("plant", "car.ssbx.json", shared=True)
     one.add_model("controller", "cruise.ssbx.json", shared=True)
-    one.connect("plant/car.v", "controller/speed").connect("controller/cruise.F", "plant/force")
+    one.connect("plant/v", "controller/speed").connect("controller/F", "plant/force")
     one.save(tmp_path / "one.ssbx.json")
     flat = one.run()
     assert list(flat.models) == ["."]
@@ -844,7 +903,6 @@ def test_a_mechanism_is_built_from_rows_checked_at_the_call():
     m.add_block(
         "cartpole",
         "mech.planar",
-        settings={"actuated": "slider"},
         bodies=[
             {"name": "cart", "parent": "ground", "joint": "slider", "kind": "prismatic", "mass": 1.0},
             {"name": "pole", "parent": "cart", "joint": "hinge", "kind": "revolute",
@@ -867,3 +925,192 @@ def test_a_mechanism_is_built_from_rows_checked_at_the_call():
         )
     with pytest.raises(ss.ModelError, match="only mechanisms"):
         ss.Model().add_block("l", "eq.lorenz", bodies=[])
+
+
+def test_bodies_have_shapes_and_mass_from_them():
+    # ADR 0116: a shape is drawn, never simulated; its sizes are geometry
+    # parameters; mass from shape writes a uniform body's numbers once.
+    m = ss.Model()
+    m.add_block(
+        "arm",
+        "mech.planar",
+        bodies=[{"name": "rod", "parent": "ground", "joint": "pin", "kind": "revolute",
+                 "mass": 1.0, "centre": [0, -0.5], "inertia": 0.08, "shape": "rod", "end": [0, -1],
+                 "width": 0.05}],
+    )
+    note = m.mass_from_shape("arm", "rod")
+    assert "inertia" in note
+    row = m.block("arm")["bodies"][0]
+    assert row["centre"] == [0.0, -0.5]
+    assert abs(row["inertia"] - (1 + 0.0025) / 12) < 1e-15
+    note = m.mass_from_shape("arm", "rod", density=20.0)
+    assert abs(m.block("arm")["bodies"][0]["mass"] - 1.0) < 1e-12, note
+    assert "arm.rod_width" in ss.check(m)["params"] or ss.check(m)["ok"]
+    with pytest.raises(ss.ModelError, match="only a disc"):
+        ss.Model().add_block(
+            "m", "mech.planar",
+            bodies=[{"name": "a", "parent": "ground", "joint": "ja", "kind": "revolute",
+                     "mass": 1, "centre": [0, -1], "radius": 0.1}],
+        )
+
+
+def test_repeat_body_makes_a_chain_in_one_call():
+    # ADR 0116 point 7: a 50-link chain from one rod.
+    m = ss.Model()
+    m.add_block(
+        "chain", "mech.planar",
+        bodies=[{"name": "link1", "parent": "ground", "joint": "pin1", "kind": "revolute",
+                 "mass": 0.1, "centre": [0, -0.05], "shape": "rod", "end": [0, -0.1]}],
+    )
+    note = m.repeat_body("chain", "link1", 49)
+    assert note == "chain: repeated link1 49 times: link2 to link50"
+    rows = m.block("chain")["bodies"]
+    assert len(rows) == 50 and rows[-1]["parent"] == "link49" and rows[-1]["at"] == [0, -0.1]
+    assert ss.check(m)["ok"]
+    with pytest.raises(ss.ModelError, match="no body 'nope'"):
+        m.repeat_body("chain", "nope", 1)
+
+
+def test_a_model_explains_itself():
+    # ADR 0107: the card, generated from the file, as Markdown and as a dict.
+    m = ss.Model.example("Cart-pole")
+    text = m.explain()
+    assert "## Parts" in text and "control — controller" in text and "| `k1` |" in text
+    card = m.explain(format="json")
+    roles = {p["name"]: p["role"] for p in card["parts"]}
+    assert roles == {"hand": "interaction", "cartpole": "system", "control": "controller", "grab": "model"}
+    assert [k["key"] for k in card["key_parameters"]["params"]] == ["cartpole.pole_mass", "control.umax"]
+    tuning = [p["name"] for p in next(p for p in card["parts"] if p["name"] == "control")["params"]["tuning"]]
+    # The grab spring's ks and cs are its own model's now (ADR 0115).
+    assert tuning == ["k1", "k2", "k3", "k4", "umax"]
+    with pytest.raises(ValueError):
+        m.explain(format="html")  # type: ignore[call-overload]
+
+
+def test_the_card_shows_one_level_and_opens_its_parts():
+    # ADR 0110: each used model is one part with its interface; its own
+    # card is a part path away, or nested with depth.
+    m = ss.Model.example("Platoon")
+    card = m.explain(format="json")
+    uses = [p for p in card["parts"] if p["kind"] == "use"]
+    assert [p["name"] for p in uses] == ["car1", "car2", "car3"]
+    car2 = uses[1]
+    assert car2["model"] == "follower" and car2["inside"] == ["car", "control"]
+    assert {p["name"]: p["value"] for p in car2["params"]["property"]}["mass"] == 1500.0
+    assert car2["inputs"][0]["from"] == ["car1/v"] and car2["outputs"][0]["to"] == ["car3/lead"]
+    assert [k["key"] for k in card["key_parameters"]["params"]][:2] == ["ki", "kp"]
+    assert card["reaching_inside"] == []
+    inner = m.explain(format="json", part="car2")
+    assert inner["part"] == "car2" and [p["name"] for p in inner["parts"]] == ["car", "control"]
+    assert "car2.mass" in [k["key"] for k in inner["key_parameters"]["params"]]
+    deep = m.explain(format="json", depth=2)
+    assert next(p for p in deep["parts"] if p["name"] == "car1")["card"]["part"] == "car1"
+    assert "### car1 — model `follower`" in m.explain()
+    with pytest.raises(ss.ModelError, match="no model named 'car9'"):
+        m.explain(part="car9")
+    with pytest.raises(ValueError):
+        m.explain(depth=0)
+
+
+def test_agent_mode_marks_what_it_makes_and_check_asks_for_notes():
+    # ADR 0107: what an agent makes is marked; check(agent=True) asks for
+    # what explains it, and passes once the notes are written.
+    ss.agent_mode(True)
+    try:
+        m = ss.Model()
+        m.add_block("decay", "eq.equations", equations=["dx/dt = -k*x"])
+        m.set("decay.k", 2.0)
+        m.set_run(dt=0.01)
+    finally:
+        ss.agent_mode(False)
+    assert m.data["agent"] and m.block("decay")["agent"]
+    assert m.check()["ok"]
+    report = m.check(agent=True)
+    assert not report["ok"]
+    paths = {e["path"] for e in report["errors"]}
+    assert paths == {"description", "blocks[0].notes.purpose", "blocks[0].notes.reasons.k", "blocks[0].equations"}
+    m.block("decay")["equations"] = ["param k [1/s] = 1  # the decay rate", "dx/dt = -k*x [1/s]"]
+    m.note(purpose="Exponential decay.")
+    m.note("decay", purpose="x decays at rate k", reasons={"k": "a half-life near 0.35 s"})
+    assert m.check(agent=True)["ok"], m.check(agent=True)["errors"]
+    card = m.explain(format="json")
+    assert card["agent"] and card["parts"][0]["notes"]["reasons"] == {"k": "a half-life near 0.35 s"}
+    assert not ss.is_agent_mode()
+
+
+def test_a_template_draws_as_the_view_it_stands_for():
+    # ADR 0113: the cart-pole's picture is a template its scene draws.
+    m = ss.Model.example("Cart-pole")
+    report = m.check()
+    assert report["ok"] and report["warnings"] == [], report["warnings"]
+    rig = report["templates"]["cartpole"]
+    assert rig["type"] == "plot.scene" and set(rig["inputs"]) == {"x", "theta", "hand"}
+    # A second rig in the same scene, beside the first, set by its parameters.
+    m.add_scene(
+        [
+            {"draw": "template", "name": "rig", "template": "cartpole",
+             "bind": {"x": "cartpole.slider_position", "theta": "cartpole.hinge_angle", "hand": "hand"},
+             "params": {"pole_colour": "green"}},
+        ]
+    )
+    assert m.check()["warnings"] == []
+    with pytest.raises(ss.ModelError, match="theta"):
+        m.add_scene([{"draw": "template", "name": "r", "template": "cartpole",
+                      "bind": {"x": "cartpole.slider_position", "hand": "hand"}}])
+    # A plot as a template, used as a whole view.
+    m.define_template("phase", {"type": "plot.xy", "bind": {"x": "$a", "y": ["$b"]}},
+                      inputs={"a": {"unit": "rad"}, "b": {}})
+    m.add_view(template="phase", bind={"a": "cartpole.hinge_angle", "b": "control.F"})
+    report = m.check()
+    assert report["warnings"] == [] and report["views"][-1] == "template phase"
+    with pytest.raises(ValueError):
+        m.add_view()
+
+
+def test_a_view_file_adds_views_or_draws_in_place_of_the_models(tmp_path):
+    # ADR 0113 step 4: a view file's templates and views, added to a model
+    # or drawn in place of its views; the model is left as it is.
+    import pathlib
+
+    sketch = pathlib.Path(__file__).resolve().parents[2] / "examples" / "cartpole-sketch.ssbv.json"
+    m = ss.Model.example("Cart-pole")
+    before = m.to_json()
+    png = m.render(t_end=0.1, views=sketch)
+    assert png[:4] == b"\x89PNG" and m.to_json() == before
+    m.add_views(sketch)
+    assert "stick" in m.data["templates"] and len(m.data["controls"]["views"]) == 4
+    assert m.check()["warnings"] == []
+
+
+
+def test_a_parameter_is_made_an_input_and_back_and_a_node_shows_what_is_chosen() -> None:
+    # ADR 0115: parameters are set, inputs are wired and may have defaults.
+    m = ss.Model()
+    m.add_block("src", "eq.equations", equations=["param g0 [N] = 5", "G = g0"])
+    m.add_block(
+        "a",
+        "eq.equations",
+        equations=["param F [N] = 2", "param k [N] = 1", "state x [N*s] = 0", "dx/dt = F + k"],
+    )
+    assert "input F" in m.make_input("a.F")
+    assert "input F [N] = 2" in m.block("a")["equations"]
+    m.connect("src.G", "a.F")
+    assert m.check()["ok"]
+    with pytest.raises(ValueError, match="wire feeds"):
+        m.make_parameter("a.F")
+    m.data["connections"] = []
+    assert "param F" in m.make_parameter("a.F")
+    # Another block type lists it in its inputs.
+    m.add_block("mech", "mech.planar", bodies=[
+        {"name": "cart", "parent": "ground", "joint": "slider", "kind": "prismatic", "mass": 1}
+    ])
+    m.make_input("mech.cart_mass")
+    assert m.block("mech")["inputs"] == ["cart_mass"]
+    m.make_parameter("mech.cart_mass")
+    assert "inputs" not in m.block("mech")
+    m.show("mech", ["slider_position", "slider_force"])
+    assert m.check()["ok"], m.check()["errors"]
+    m.show("mech", ["nothing"])
+    assert not m.check()["ok"]
+    m.show("mech", None)
+    assert "show" not in m.block("mech")
