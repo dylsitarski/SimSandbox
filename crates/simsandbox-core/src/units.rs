@@ -141,7 +141,7 @@ impl Unit {
 
     /// Factor `k` such that `value_in_other = k * value_in_self`.
     pub fn conversion_to(&self, other: &Unit) -> Option<f64> {
-        self.compatible(other).then(|| self.scale / other.scale)
+        self.compatible(other).then_some(self.scale / other.scale)
     }
 
     fn powi(self, n: i8) -> Option<Unit> {
