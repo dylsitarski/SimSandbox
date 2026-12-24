@@ -147,7 +147,7 @@ impl SimApp {
                 ui.label(d);
             }
             if card["agent"] == true {
-                if let Some(e) = inspector::agent_mark(ui, "the model's settings, views or declarations", "") {
+                if let Some(e) = values::agent_mark(ui, "the model's settings, views or declarations", "") {
                     edits.push(e);
                 }
             }
@@ -243,7 +243,7 @@ impl SimApp {
                             }
                         });
                         if part["agent"] == true {
-                            if let Some(e) = inspector::agent_mark(ui, "this block", name) {
+                            if let Some(e) = values::agent_mark(ui, "this block", name) {
                                 edits.push(e);
                             }
                         }
@@ -633,7 +633,7 @@ fn use_part(
                 }
             });
             if part["agent"] == true {
-                if let Some(e) = inspector::agent_mark(ui, "this use or its model", name) {
+                if let Some(e) = values::agent_mark(ui, "this use or its model", name) {
                     edits.push(e);
                 }
             }
@@ -803,7 +803,7 @@ mod tests {
         let mut out = ctx.run_ui(input, |ui| app.overview_tab(ui));
         out.textures_delta.clear();
         // A value inside, exposed from the app (ADR 0110 step 3): each use
-        // then sets its own; the Inspector draws its table.
+        // then sets its own; Definitions draws its table.
         app.edit_at(
             Scope::Model,
             Edit::ExposeInside {

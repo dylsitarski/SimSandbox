@@ -334,7 +334,7 @@ impl DiagramTab {
     }
 
     /// The values of node `name` inside the model open at `path`, as its
-    /// file writes them (what the Inspector shows for a block inside a
+    /// file writes them (what Definitions shows for a block inside a
     /// study, whose model does not run).
     pub(crate) fn inside_values(
         &self,

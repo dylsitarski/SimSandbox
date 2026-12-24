@@ -791,7 +791,7 @@ impl SimApp {
         });
     }
 
-    /// A study: its design, as the Inspector edits it.
+    /// A study: its design, as Definitions edits it.
     fn study_definition(&mut self, ui: &mut egui::Ui, block: &str) {
         if ui
             .button("Enter its model")

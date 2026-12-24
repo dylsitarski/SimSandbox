@@ -332,6 +332,7 @@ All notable user-visible changes are recorded here. The format follows [Keep a C
 
 ### Fixed
 
+- The empty Controls pane says to pin a value in Definitions or the Overview, not in the removed Inspector.
 - A saved arrangement's Overview and Definitions tabs are kept where they were saved; they were dropped when the file loaded and put back in default places.
 - A scene view that fails its check is no longer dropped (and lost on save): its tile says why it is not drawn, and its node on the canvas is marked with the error.
 - Renaming a block now also renames it where it stands alone: the `input.pointer` a view sends to (`controls.inputs`) and fused groups' members; deleting it drops those.

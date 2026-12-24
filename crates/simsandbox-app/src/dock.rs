@@ -1,6 +1,6 @@
-//! The app's panes as dockable tabs (ADR 0053): the controls, the
-//! inspector, the diagram, and views — each alone in a tab, or several tiled together in
-//! one. Tabs can be dragged, stacked and split (egui_dock), and popped out
+//! The app's panes as dockable tabs (ADR 0053): the controls,
+//! Definitions, the overview, the diagram, and views — each alone in a
+//! tab, or several tiled together in one. Tabs can be dragged, stacked and split (egui_dock), and popped out
 //! into their own windows. The arrangement is saved in the model file as
 //! `controls.layout`, views by their place in `controls.views`; popped-out
 //! tabs are saved as tabs of the first stack.

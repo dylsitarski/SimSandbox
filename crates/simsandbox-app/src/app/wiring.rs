@@ -1,6 +1,6 @@
 //! Connecting by intent (the Structure lens, ADR 0108 step 4; the
 //! interface report, section 6). Three ways, one edit (`Edit::Connect`):
-//! the Inspector's "Wire into it…" lists what fits each input and
+//! Definitions' "Wire into it…" lists what fits each input and
 //! parameter; a block dragged onto another (from the Overview, or from a
 //! view on the Stage drawing the selected block) offers the connections
 //! that fit, in a small window; the diagram takes the same drop.
@@ -17,7 +17,7 @@ pub(crate) struct DraggedBlock(pub(crate) String);
 /// "wire": a handle that drags `block` onto another block.
 pub(super) fn handle(ui: &mut egui::Ui, block: &str) {
     ui.dnd_drag_source(
-        // Apart wherever it is shown (a view's header, the Inspector).
+        // Apart wherever it is shown (a view's header, Definitions).
         ui.make_persistent_id(("drag block", block)),
         DraggedBlock(block.to_string()),
         |ui| ui.label(egui::RichText::new("wire").small().underline()),

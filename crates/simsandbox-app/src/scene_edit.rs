@@ -1,4 +1,4 @@
-//! Editing a scene's saved form (ADR 0093 point 8) from the Inspector:
+//! Editing a scene's saved form (ADR 0093 point 8) from Definitions:
 //! each change one [`SceneEdit`] applied to [`SceneSettings`]. What the
 //! result means (signals, units, frames) is checked by the view, not here;
 //! these keep the form whole: a new layer has every required attribute
@@ -8,7 +8,7 @@ use simsandbox_file::{SceneFrame, SceneLayer, SceneSettings, SceneValue};
 use simsandbox_views::scene::spec::{Kind, Unbound, PRIMITIVES};
 use std::collections::BTreeMap;
 
-/// One change to a scene, as the Inspector makes it.
+/// One change to a scene, as Definitions makes it.
 #[derive(Debug, Clone, PartialEq)]
 pub enum SceneEdit {
     Unit(String),

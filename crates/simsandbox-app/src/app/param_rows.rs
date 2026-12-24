@@ -1,4 +1,4 @@
-//! Parameter rows and value fields, shared by the inspector, the Controls
+//! Parameter rows and value fields, shared by Definitions, the Controls
 //! and view styles: typed values and formulas (ADR 0056), sliders that
 //! apply on release (ADR 0037), pins (ADR 0012), several uses side by side
 //! and the values of blocks not running yet.
@@ -25,7 +25,7 @@ pub(super) struct Edits<'a> {
 /// not edited; right-click a name to give every use the first one's value.
 pub(super) fn uses_table(
     ui: &mut egui::Ui,
-    t: &crate::inspector::UsesTable,
+    t: &crate::params::UsesTable,
     pins: &BTreeMap<String, simsandbox_file::ParamControl>,
     edits: Edits<'_>,
 ) {
@@ -235,7 +235,7 @@ fn inside_menu(
 /// Where a parameter row is drawn.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Place {
-    /// The inspector's tree: a pin button.
+    /// In Definitions: a pin button.
     Tree,
     /// The Controls: the slider toggle and the pin button.
     Controls,

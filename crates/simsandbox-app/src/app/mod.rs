@@ -4,8 +4,8 @@
 //! This module holds `SimApp`, its construction, the frame (`eframe::App`)
 //! and the dock of tabs; the parts live beside it, by pane or concern:
 //! `files` (open, save, the unsaved-changes question), `toolbar` (toolbar,
-//! status bar, menus), `run_menu` (Runs menu, Save run), `inspector` (the
-//! Inspector and Controls panes), `param_rows` (their rows and fields),
+//! status bar, menus), `run_menu` (Runs menu, Save run), `values` (the
+//! Controls, and the values Definitions shows), `param_rows` (their rows and fields),
 //! `forms` (forms of particular blocks), `views` (view tiles),
 //! `diagram_tab` (the canvas and its outcomes), `editors` (the equation editor
 //! window, for a block inside a used model, and equations as text) and `data`
@@ -35,7 +35,6 @@ mod editors;
 mod files;
 mod find;
 mod forms;
-mod inspector;
 mod interface;
 mod mechanism;
 mod overview;
@@ -47,6 +46,7 @@ mod scene_tests;
 #[cfg(test)]
 mod tests;
 mod toolbar;
+mod values;
 mod views;
 mod wiring;
 pub(crate) use wiring::DraggedBlock;
@@ -54,8 +54,8 @@ pub(crate) use wiring::DraggedBlock;
 // What the parts share; methods of `SimApp` need no import.
 use editors::*;
 use forms::*;
-use inspector::*;
 use param_rows::*;
+use values::*;
 
 /// A screenshot request for documentation and visual checks
 /// (`--screenshot FILE --after SECONDS`).
@@ -173,7 +173,7 @@ pub struct SimApp {
     overview_part: String,
     /// "Add views from…" was chosen: the file dialog opens after the menu.
     add_views_asked: bool,
-    /// The model's own card, for the Inspector's "what it does"
+    /// The model's own card, for Definitions' "what it does"
     /// (ADR 0108), and the file it was built from.
     top_card: Option<(simsandbox_file::ModelFile, serde_json::Value)>,
     /// Values of sliders being dragged that apply on release (ADR 0037).
@@ -197,7 +197,7 @@ pub struct SimApp {
     wire_offer: Option<(String, String)>,
     rewind_t: f64,
     views: Views,
-    /// The inspector, diagram and views as dockable tabs (ADR 0053).
+    /// The panes as dockable tabs (ADR 0053).
     dock: Dock,
     /// A tab to bring to the front.
     focus: Option<Focus>,
@@ -206,16 +206,16 @@ pub struct SimApp {
     /// The settings of the filter, probe or recorder shown in Definitions,
     /// as typed (ADR 0118 point 6).
     data_form: Option<definitions::DataForm>,
-    /// What the inspector shows as selected: for each block, the subsystem
+    /// What Definitions shows as selected: for each block, the subsystem
     /// it is inside (`None` on the model level) and its name; picked on the
     /// diagram or by clicking a curve.
     picked: Vec<(Option<String>, String)>,
     /// The diagram's selection when last looked at, to tell a new pick.
     last_canvas: Option<crate::canvas::Selection>,
-    /// The view tile the inspector edits, picked as a node on the canvas
+    /// The view tile Definitions edits, picked as a node on the canvas
     /// or by its title: a scene's layers (ADR 0093).
     inspected_view: Option<u64>,
-    /// Scenes changed in the inspector that do not check yet, by tile.
+    /// Scenes changed in Definitions that do not check yet, by tile.
     scene_drafts: HashMap<u64, scene::SceneDraft>,
     /// List values formulas set too.
     show_computed: bool,

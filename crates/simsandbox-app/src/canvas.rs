@@ -856,7 +856,7 @@ impl Canvas {
                 // A value: typed in place when zoomed in (ADR 0053).
                 let v = &d.nodes[i].values[k];
                 // An exposed value is the model's parameter: changed in the
-                // Inspector, not over the block's own (ADR 0074).
+                // model's own definition, not over the block's own (ADR 0074).
                 if self.view.zoom >= EDIT_VALUES && v.exposed.is_none() && v.driven.is_none() {
                     self.editing = Some((v.key.clone(), format_number(v.value)));
                 }

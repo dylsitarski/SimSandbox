@@ -1,10 +1,13 @@
-//! The Inspector and the Controls (ADR 0053): search, what is selected,
-//! every parameter where it is set, the studies' models (ADR 0070); and
-//! applying what they change to the running model.
+//! Values shown and set: the Controls (ADR 0053); in Definitions, a
+//! block's intent and parameters, the model's own definition, a draft's,
+//! and a selection of several blocks or of a block inside a used model or
+//! a study (ADR 0118); what a study can vary (ADR 0070); and applying what
+//! they change to the running model. (Before ADR 0118 point 6, the
+//! Inspector.)
 
 use super::*;
 
-/// What the inspector's rows and forms collect in a frame, carried out
+/// What value rows and forms collect in a frame, carried out
 /// once it is drawn.
 #[derive(Default)]
 struct Collected {
@@ -36,7 +39,7 @@ macro_rules! edits {
     };
 }
 
-/// The Inspector by intent (ADR 0108).
+/// A block's rows by intent (ADR 0108).
 mod intent;
 
 impl SimApp {
@@ -109,7 +112,7 @@ impl SimApp {
             .collect();
         if pinned.is_empty() {
             ui.weak(
-                "Nothing pinned. Pin a value with 📌 in the inspector to keep it here, \
+                "Nothing pinned. Pin a value with 📌 in Definitions or the Overview to keep it here, \
                  with a slider if you like.",
             );
         }
@@ -331,7 +334,7 @@ impl SimApp {
                     }
                     if let Some(b) = running {
                         if let Some(t) =
-                            crate::inspector::selected(&m.params, &m.file, scope.as_deref(), name)
+                            crate::params::selected(&m.params, &m.file, scope.as_deref(), name)
                                 .filter(|_| plain.is_none())
                         {
                             uses_table(ui, &t, &m.file.controls.params, edits!(self, c));
@@ -373,7 +376,7 @@ impl SimApp {
                     // A block inside a used model: its values by path.
                     if running.is_none() && drafted.is_none() {
                         if let Some(t) =
-                            crate::inspector::selected(&m.params, &m.file, scope.as_deref(), name)
+                            crate::params::selected(&m.params, &m.file, scope.as_deref(), name)
                         {
                             uses_table(ui, &t, &m.file.controls.params, edits!(self, c));
                             shown = true;
@@ -404,7 +407,7 @@ impl SimApp {
         &mut self,
         ui: &mut egui::Ui,
         m: &Model,
-        o: &crate::inspector::Organised,
+        o: &crate::params::Organised,
         c: &mut Collected,
     ) {
         if m.file.agent {
@@ -435,7 +438,7 @@ impl SimApp {
         &mut self,
         ui: &mut egui::Ui,
         m: &Model,
-        o: &crate::inspector::Organised,
+        o: &crate::params::Organised,
         c: &mut Collected,
     ) {
         let small = m.params.len() <= 16;
@@ -463,7 +466,7 @@ impl SimApp {
             return;
         };
         let m = live.model();
-        let o = crate::inspector::organise(&m.params, &m.file, self.show_computed);
+        let o = crate::params::organise(&m.params, &m.file, self.show_computed);
         let mut c = Collected::default();
         ui.horizontal(|ui| {
             ui.heading(&m.title);
@@ -545,9 +548,9 @@ impl SimApp {
     }
 
     /// A block of the model in Definitions, after its editor (ADR 0118
-    /// point 2): its parameters and inputs by intent, as the Inspector
-    /// ordered them, then its units and file. A study's design and a use's
-    /// values are their own sections.
+    /// point 2): its parameters and inputs by intent (`intent_rows`), then
+    /// its units and file. A study's design and a use's values are their
+    /// own sections.
     pub(super) fn block_parameters(&mut self, ui: &mut egui::Ui, name: &str) {
         let Some(live) = self.session.as_ref() else {
             return;
@@ -596,7 +599,7 @@ impl SimApp {
         self.apply_collected(c);
     }
 
-    /// Carry out what the inspector collected this frame.
+    /// Carry out what the rows and forms collected this frame.
     fn apply_collected(&mut self, c: Collected) {
         if let Some((block, text)) = c.open_editor {
             // Edited in place in Definitions (ADR 0118 step 3).

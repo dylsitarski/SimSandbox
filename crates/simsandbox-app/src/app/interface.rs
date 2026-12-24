@@ -1,5 +1,5 @@
 //! A block's interface in this model (ADR 0115), changed where the block is
-//! shown (the Inspector, the Definitions pane): which ports its node shows
+//! shown (Definitions): which ports its node shows
 //! ("On the node…"), which parameters are inputs ("Make an input…") and
 //! which inputs the model made go back to parameters ("Make a
 //! parameter…"). Each is one edit: showing ports changes only the

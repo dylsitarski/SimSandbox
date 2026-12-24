@@ -508,7 +508,7 @@ fn a_value_typed_on_a_node_applies_to_the_running_model() {
 }
 
 #[test]
-fn blocks_added_on_the_diagram_are_set_in_the_inspector_before_they_run() {
+fn blocks_added_on_the_diagram_are_set_in_definitions_before_they_run() {
     use crate::canvas::Selection;
     let mut app = SimApp::new(None, None, None);
     let e = EXAMPLES
@@ -549,7 +549,7 @@ fn blocks_added_on_the_diagram_are_set_in_the_inspector_before_they_run() {
         block("pendulum1").params["L"],
         simsandbox_file::ParamValue::Number(2.0)
     );
-    // Both selected: the inspector shows each, from the draft.
+    // Both selected: Definitions shows each, from the draft.
     app.diagram.canvas.selected = Some(Selection::Many(vec![
         "convert1".into(),
         "pendulum1".into(),
@@ -616,7 +616,7 @@ fn values_take_formulas_and_the_model_declares_parameters() {
         let m = app.session.as_ref().unwrap().model();
         m.params.iter().find(|r| r.key == key).unwrap().clone()
     };
-    // Type into a row as the inspector does, then carry out file edits.
+    // Type into a row as Definitions does, then carry out file edits.
     let type_in = |app: &mut SimApp, key: &str, typed: Typed| {
         let r = row(app, key);
         let (mut changes, mut file) = (Vec::new(), Vec::new());
@@ -713,8 +713,8 @@ fn a_block_picked_in_a_model_expanded_in_place_shows_its_values() {
     inspect(&mut app);
     assert_eq!(app.picked, [(Some("car1".to_string()), "car".to_string())]);
     let m = app.session.as_ref().unwrap().model();
-    let t = crate::inspector::selected(&m.params, &m.file, Some("car1"), "car")
-        .expect("the car's values");
+    let t =
+        crate::params::selected(&m.params, &m.file, Some("car1"), "car").expect("the car's values");
     assert!(t.rows.iter().any(|(k, _)| k == "c"), "{:?}", t.rows);
     assert!(app.error.is_none(), "{:?}", app.error);
 }
@@ -2365,7 +2365,7 @@ fn an_example_that_reads_files_opens_and_saves_with_them() {
     app.open_example(k);
     assert!(app.error.is_none(), "{:?}", app.error);
     assert!(app.path.is_none(), "an example has no path until saved");
-    // The window's own builds (the diagram's nodes, the Inspector) read
+    // The window's own builds (the diagram's nodes, Definitions) read
     // the files too.
     let m = app.session.as_ref().unwrap().model();
     let d = simsandbox_session::diagram::Diagram::new(&m.file, &app.registry);
@@ -2378,7 +2378,7 @@ fn an_example_that_reads_files_opens_and_saves_with_them() {
     for p in ["bridge.supply", "bridge.C"] {
         assert!(
             m.params.iter().any(|r| r.key.ends_with(p)),
-            "{p} in the Inspector"
+            "{p} in Definitions"
         );
     }
     let live = app.session.as_ref().unwrap();
@@ -2686,7 +2686,7 @@ fn choosing_what_a_node_shows_saves_it_without_a_restart() {
         .0;
     let cartpole = file.blocks.iter().find(|b| b.name == "cartpole").unwrap();
     assert_eq!(cartpole.show, ["energy"]);
-    // The menus draw, in the Inspector's place.
+    // The menus draw, as Definitions draws them.
     let ctx = egui::Context::default();
     let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
         app.interface_menus(ui, "cartpole")

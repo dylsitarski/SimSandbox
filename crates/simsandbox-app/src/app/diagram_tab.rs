@@ -24,7 +24,7 @@ impl SimApp {
     }
 
     /// Select a node on the canvas, as a click does: a block (`car`) or a
-    /// data-layer node (`view:1`, whose scene the inspector then edits).
+    /// data-layer node (`view:1`, whose scene Definitions then edits).
     pub fn select(&mut self, node: &str) {
         self.diagram.canvas.selected = Some(crate::canvas::Selection::Block(node.to_string()));
     }

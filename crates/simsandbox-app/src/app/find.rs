@@ -49,7 +49,7 @@ pub(super) fn matches(m: &crate::live::Model, query: &str) -> Vec<Found> {
         .iter()
         .filter(|b| b.name.to_lowercase().contains(&q))
         .map(|b| Found::Block(b.name.clone()));
-    let rows = crate::inspector::search(&m.params, &q)
+    let rows = crate::params::search(&m.params, &q)
         .into_iter()
         .map(|r| Found::Row(r.key));
     blocks.chain(rows).take(MOST).collect()

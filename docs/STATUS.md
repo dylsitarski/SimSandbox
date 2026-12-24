@@ -1,6 +1,6 @@
 # Status
 
-_Last updated: 2026-12-23_
+_Last updated: 2026-12-24_
 
 **Phase:** 2 · Breadth ([roadmap](roadmap.md#phase-2--breadth), order and scope in [ADR 0057](decisions/0057-phase-2-plan.md)). **Gate:** an interactive cart-pole replayed bit for bit, **met 2026-11-20** (the owner): `examples/cartpole.ssbx.json`. Items 1 (inputs), 2 (typed arrays, implicit methods) and 3 (rigid bodies and a scene view) done; probes, nested models and experiments were added on the way. Next by [ADR 0057](decisions/0057-phase-2-plan.md)'s order: item 4, the plugin interface; then the items after the gate, in an order the owner chooses. Phase 1's gate (the grazing model, an ODE and agents in one graph) was met 2026-10-22 and confirmed by the owner on Linux and Windows on 2026-10-23; Phase 0's (Lorenz live with sliders) on 2026-10-16.
 
@@ -35,6 +35,7 @@ _Last updated: 2026-12-23_
 
 The last week; older entries are in the [status archive](status-archive.md), user-visible changes in the [changelog](../CHANGELOG.md).
 
+- 2026-12-24: the app modules that held the Inspector renamed (`src/params.rs`, `app/values.rs`); the environment's setup script installs the Python package, so its tests run in new sessions.
 - 2026-12-23: [ADR 0118](decisions/0118-definitions-is-the-block-editor.md) step 6 built, its order of work done: a filter, a probe or the recorder selected (or double-clicked) shows its settings in Definitions, with Apply; their windows and the Data window are gone, **Data…** adds a signal or a cut filter and lists the filters. Several blocks, a block inside a used model or a study show their values there. The Inspector is removed: the left dock holds Controls and Definitions; a saved arrangement's inspector reads as Definitions. Saved `overview` and `definitions` tabs are no longer dropped when a file loads. Headless: `explain --definition probe:NAME`, `filter:NAME` or `recorder`.
 - 2026-12-23: [ADR 0118](decisions/0118-definitions-is-the-block-editor.md) step 5 built: with nothing selected, Definitions shows the model itself (its own parameters, the outputs it offers, its uses tables); a selected view shows its layers and bindings, a draft block what it waits for. The Overview's values have pins. **Find** in the top bar goes to any block, parameter or input in Definitions, at its row. Headless: `explain --definition ""` and `Model.definition()` give the model's own.
 - 2026-12-23: [ADR 0118](decisions/0118-definitions-is-the-block-editor.md) step 4 built ([ADR 0119](decisions/0119-mechanism-editor-shows-the-selection.md)): in a mechanism's sketch, bodies and joints are selected apart (a joint by its pin), each with only its own handles; under the sketch, only the selected joint's or body's settings and ports, or the mechanism's own with nothing selected. The tree graph and the combined ports list are gone from Definitions; the table of all bodies stays, folded.

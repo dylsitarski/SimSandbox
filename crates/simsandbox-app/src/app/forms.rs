@@ -1,4 +1,4 @@
-//! Forms of particular blocks in the inspector, each returning the edits it
+//! Forms of particular blocks in Definitions, each returning the edits it
 //! makes: a study's design, parameters and results (ADR 0070) and its
 //! Search… (ADR 0078), a file reader (ADR 0063), a conversion's units (ADR
 //! 0045) and when a used model acts (ADR 0088).

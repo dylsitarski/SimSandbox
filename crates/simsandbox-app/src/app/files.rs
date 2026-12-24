@@ -288,7 +288,7 @@ impl SimApp {
             .and_then(Path::parent)
             .or(self.example_folder.as_ref().map(|e| e.0.as_path()));
         self.diagram.folder = folder.map(Path::to_path_buf);
-        // Blocks the window builds (the diagram's nodes, the Inspector,
+        // Blocks the window builds (the diagram's nodes, Definitions,
         // equation edits) read their files from the model's folder, as the
         // session's do (ADR 0063, ADR 0069 step 3).
         simsandbox_core::registry::set_folder(folder.map(Path::to_path_buf));

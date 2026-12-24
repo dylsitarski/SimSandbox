@@ -7,6 +7,7 @@
 
 - The Python package installed in the container (`python3 -m pip install "./python[test]"` from the repository root, as CI does); its tests pass. `cargo fmt` in `python/` fixed two formatting differences CI's check of that workspace reports.
 - ADR 0118 step 6, as its Built section lists: a filter's, a probe's and the recorder's settings in Definitions (their windows and the Data window gone; **Data…** a menu); several blocks and blocks inside used models or studies in Definitions; the Inspector pane removed, an old arrangement's `inspector` read as Definitions; headless definitions of `probe:NAME`, `filter:NAME` and `recorder` (CLI and Python).
+- 2026-12-24, the owner's follow-up: the Python install added to the environment's setup script (after the Xvfb packages, skipped without the checkout; unproven until a fresh container is built), and the Inspector's modules renamed: `src/params.rs`, `app/values.rs`, `app/values/intent.rs` (ADR 0118's Built section).
 - Fixed on the way: the layout check dropped saved `overview` and `definitions` tabs with a warning.
 - The app's `--window signals` option removed with the Data window.
 
@@ -17,7 +18,6 @@
 ## Left open
 
 - The plugin interface (STATUS, Next up item 4; Q28, Q37).
-- The app modules `app/inspector.rs` and `src/inspector.rs` keep their names: they now hold the parameter rows, the model's and the selection's definitions, and the organiser the Controls and Find use. Renaming them is a tidy-up, not done.
 
 ## Notes for the next session
 

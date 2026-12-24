@@ -1,4 +1,4 @@
-//! The Inspector's scene editor (ADR 0093): with a scene's node or tile
+//! Definitions' scene editor (ADR 0093): with a scene's node or tile
 //! selected, its unit, extent, frames and layers as lists, each binding a
 //! number, a signal or a table's quantity. Edits apply to the tile live,
 //! as its other settings do, and are saved with the view. An edit that
@@ -13,7 +13,7 @@ use simsandbox_views::scene::spec::{
 };
 use simsandbox_views::scene::SCENE;
 
-/// A scene's form changed in the Inspector that does not check yet: what
+/// A scene's form changed in Definitions that does not check yet: what
 /// it was made from (the tile's settings then), what it is now, and why it
 /// is not drawn.
 #[derive(Debug, Clone, PartialEq)]
@@ -35,7 +35,7 @@ struct Choices {
 const POSE: [&str; 3] = ["x", "y", "angle"];
 
 impl SimApp {
-    /// The scene tile the Inspector edits: one selected on the canvas
+    /// The scene tile Definitions edits: one selected on the canvas
     /// (`view:K`) or by its title.
     pub(super) fn inspected_scene(&self) -> Option<u64> {
         let id = self.inspected_view?;
@@ -64,7 +64,7 @@ impl SimApp {
             .collect()
     }
 
-    /// A scene tile's form as the Inspector shows it: its draft, while the
+    /// A scene tile's form as Definitions shows it: its draft, while the
     /// tile is still what the draft was made from, else the tile's own.
     pub(super) fn scene_form(&mut self, tile: u64) -> Option<SceneSettings> {
         let t = self.views.tiles.iter().find(|t| t.id == tile)?;
@@ -141,7 +141,7 @@ impl SimApp {
         }
     }
 
-    /// The scene section of the Inspector, for scene tile `tile`.
+    /// The scene section of Definitions, for scene tile `tile`.
     pub(super) fn scene_section(&mut self, ui: &mut egui::Ui, tile: u64) {
         let Some(form) = self.scene_form(tile) else {
             return;

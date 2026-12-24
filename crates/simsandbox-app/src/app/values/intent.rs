@@ -1,4 +1,4 @@
-//! The Inspector by intent (ADR 0108 point 5's fourth step, ADR 0109
+//! A block's rows by intent in Definitions (ADR 0108 point 5's fourth step, ADR 0109
 //! point 5): for a block, what it does first (its purpose or summary, its
 //! method and labels, what it is solved with), then its key parameters,
 //! then its inputs with defaults (ADR 0115), then the rest grouped by
@@ -15,7 +15,7 @@ const OPEN_ROLES: [ParamRole; 2] = [ParamRole::Property, ParamRole::Tuning];
 /// Parameter rows by their names in the block.
 type Rows = Vec<(String, ParamRow)>;
 
-/// How the Inspector groups a block's values: its inputs with defaults
+/// How Definitions groups a block's values: its inputs with defaults
 /// (ADR 0115), then its parameters by role.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Group {
@@ -52,7 +52,7 @@ fn idle(r: &ParamRow) -> bool {
     r.input && r.driven.is_none() && r.value == 0.0
 }
 
-/// The rows of a block in the order the Inspector tells them: key
+/// The rows of a block in the order Definitions tells them: key
 /// parameters, then its inputs with defaults, then each role's (starting
 /// values last), and how many inputs sit idle.
 pub(super) fn by_intent(

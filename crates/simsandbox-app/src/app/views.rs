@@ -1,6 +1,6 @@
 //! The view tiles (ADR 0053): each view with its title bar, style menu and
 //! slot pickers, laid out in a grid; and what views send back, a clicked
-//! curve (shown in the inspector) or a pointer (ADR 0058), or a scene's
+//! curve (shown in Definitions) or a pointer (ADR 0058), or a scene's
 //! grabs (ADR 0093).
 
 use super::*;
@@ -324,7 +324,7 @@ impl SimApp {
         }
     }
 
-    /// A curve was clicked: show the block it comes from in the inspector,
+    /// A curve was clicked: show the block it comes from in Definitions,
     /// and select it on the diagram when that shows the model level
     /// (`car1/car.v` comes from the use `car1`). Signals of filters have no
     /// block.

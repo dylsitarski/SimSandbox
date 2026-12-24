@@ -1,4 +1,4 @@
-//! The Inspector editing a scene (ADR 0093 stage 3), through the app's
+//! Definitions editing a scene (ADR 0093 stage 3), through the app's
 //! own methods, as its fields and buttons call them.
 
 use super::*;
@@ -27,7 +27,7 @@ fn picture(app: &mut SimApp, tile: u64) -> simsandbox_session::raster::Image {
     simsandbox_session::render::paint(&o, |ui| tile.state.show(ui, t, recorded))
 }
 
-/// Draw the inspector once, as the dock does (it follows the canvas).
+/// Draw Definitions once, as the dock does (it follows the canvas).
 fn inspect(app: &mut SimApp, name: &str) -> simsandbox_session::raster::Image {
     let o = simsandbox_session::render::RenderOptions {
         width: 520.0,
@@ -44,7 +44,7 @@ fn inspect(app: &mut SimApp, name: &str) -> simsandbox_session::raster::Image {
 }
 
 #[test]
-fn the_inspector_edits_a_scenes_layers_live_and_saves_them() {
+fn definitions_edits_a_scenes_layers_live_and_saves_them() {
     let mut app = SimApp::new(None, None, None);
     let e = EXAMPLES
         .iter()
@@ -116,7 +116,7 @@ fn the_inspector_edits_a_scenes_layers_live_and_saves_them() {
     });
     assert_eq!(picture(&mut app, tile), before);
     // A canvas edit of its inputs (a wire taken away) is undone and
-    // redone as canvas edits are; the inspector follows the scene's tile.
+    // redone as canvas edits are; Definitions follows the scene's tile.
     let width = |app: &SimApp| layers(app)[2].bind.contains_key("width");
     super::tests::canvas_edits(
         &mut app,
@@ -144,7 +144,7 @@ fn the_inspector_edits_a_scenes_layers_live_and_saves_them() {
     assert!(app.error.is_none(), "{:?}", app.error);
 }
 
-/// The pendulum's scene, its node picked: the tile the Inspector edits.
+/// The pendulum's scene, its node picked: the tile Definitions edits.
 fn pendulum(app: &mut SimApp) -> u64 {
     let e = EXAMPLES
         .iter()
@@ -160,7 +160,7 @@ fn pendulum(app: &mut SimApp) -> u64 {
 }
 
 #[test]
-fn a_frame_renamed_in_the_inspector_is_renamed_where_it_is_named() {
+fn a_frame_renamed_in_definitions_is_renamed_where_it_is_named() {
     let mut app = SimApp::new(None, None, None);
     let tile = pendulum(&mut app);
     let before = picture(&mut app, tile);
@@ -291,7 +291,7 @@ fn a_saved_scene_that_does_not_check_is_kept_and_says_why() {
     let at = simsandbox_session::observers::view_problem_input(&n).unwrap();
     assert_eq!(n.inputs[at].name, "frames.rod.angle");
     canvas(&mut app, "canvas-saved");
-    // The Inspector shows the error beside the field; an edit that makes
+    // Definitions shows the error beside the field; an edit that makes
     // it check draws it.
     app.select("view:1");
     inspect(&mut app, "held");
