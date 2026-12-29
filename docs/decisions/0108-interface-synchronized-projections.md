@@ -1,6 +1,6 @@
 # 0108 — The interface: one model in synchronized projections, legibility first
 
-- **Status:** Accepted (owner, 2026-11-20)
+- **Status:** Accepted (owner, 2026-11-20); the Inspector removed by [0118](0118-definitions-is-the-block-editor.md), Definitions takes its place
 - **Date:** 2026-11-20
 - **Amended by:** [ADR 0110](0110-encapsulated-models.md) (the projections show one level of encapsulated models); [ADR 0113](0113-views-bind-to-interfaces.md) (default pictures become templates and component pictures)
 - **Evidence:** [the interface report](../research/2026-11-20-interface-report.md)

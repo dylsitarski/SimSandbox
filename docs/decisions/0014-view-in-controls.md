@@ -1,6 +1,6 @@
 # 0014 — The opening view is saved in `controls`
 
-- **Status:** Accepted
+- **Status:** Accepted; the single `controls.view` replaced by `controls.views` ([0015](0015-pluggable-views.md), [0016](0016-model-curated-views.md))
 - **Date:** 2026-10-16
 
 ## Context

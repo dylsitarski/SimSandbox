@@ -1,6 +1,6 @@
 # 0054 — A Controls pane, pins, and values opened per node
 
-- **Status:** Accepted; older sliders, open nodes and pop-out windows are amended by [0055](0055-open-nodes-subsystem-values-deferred-windows.md)
+- **Status:** Accepted; older sliders, open nodes and pop-out windows are amended by [0055](0055-open-nodes-subsystem-values-deferred-windows.md); values on nodes superseded by [0115](0115-parameters-are-set-inputs-are-wired.md); the Inspector removed by [0118](0118-definitions-is-the-block-editor.md)
 - **Date:** 2026-10-23
 
 ## Context

@@ -1,6 +1,6 @@
 # 0107 — Model cards are generated; only agents must write notes; what an agent made is marked
 
-- **Status:** Accepted (owner, 2026-11-20); field names and the card's layout to be settled when built
+- **Status:** Accepted (owner, 2026-11-20); built 2026-11-21, the card in the app as the Overview
 - **Date:** 2026-11-20
 - **Builds on:** [ADR 0039](0039-ai-agent-access.md) (AI agents as first-class users), [ADR 0094](0094-the-full-audience.md) (the full audience)
 

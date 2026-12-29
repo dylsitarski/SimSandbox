@@ -1,6 +1,6 @@
 # 0087 — Implicit methods factorise on the matrix's own pattern
 
-- **Status:** Accepted (owner, 2026-11-13: build our own LU without row interchanges; the rest proposed here, mine)
+- **Status:** Accepted (owner, 2026-11-13: build our own LU without row interchanges; the rest proposed here, mine); tolerances amended by [0097](0097-implicit-steps-relative-tolerances-and-fallback.md), the structure by [0104](0104-implicit-structure-independent-of-the-state.md)
 - **Date:** 2026-11-13
 - **Builds on:** [ADR 0060](0060-arrays-in-typed-equations.md) (implicit methods, step 4; 2D grids, step 5), [ADR 0082](0082-exactness-is-labelled.md) (exact runs)
 

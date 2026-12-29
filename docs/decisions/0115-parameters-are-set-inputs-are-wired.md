@@ -1,6 +1,6 @@
 # 0115 — Parameters are set, inputs are wired; a node shows its interface
 
-- **Status:** Accepted (owner, 2026-11-29)
+- **Status:** Accepted (owner, 2026-11-29); built; Q68 answered no by [0116](0116-mechanism-sketcher.md); the mechanism's tree removed from the app by [0119](0119-mechanism-editor-shows-the-selection.md)
 - **Date:** 2026-11-29
 - **Answers:** [Q67](../open-questions.md) (owner, 2026-11-29), in part: what this ADR covers.
 - **Supersedes:**

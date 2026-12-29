@@ -1,6 +1,6 @@
 # 0060 — Arrays, grids and an implicit method in typed equations
 
-- **Status:** Accepted
+- **Status:** Accepted; axes amended by [0080](0080-named-axes.md); the Jacobian's structure by [0104](0104-implicit-structure-independent-of-the-state.md) and its LU by [0087](0087-implicit-lu-on-the-matrix-pattern.md)
 - **Date:** 2026-10-27
 
 ## Context

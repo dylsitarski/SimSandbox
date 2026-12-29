@@ -1,6 +1,6 @@
 # 0051 — Stateless equation blocks join fused groups
 
-- **Status:** Accepted
+- **Status:** Accepted; amended by [0095](0095-one-block-with-states-fuses-with-its-formulas.md) (one block with states is fused too)
 - **Date:** 2026-10-23
 
 ## Context

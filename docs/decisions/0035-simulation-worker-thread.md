@@ -1,6 +1,6 @@
 # 0035 — The simulation runs on a worker thread
 
-- **Status:** Accepted
+- **Status:** Accepted; rewind only with a recorder since [0064](0064-recorder-node.md)
 - **Date:** 2026-10-19
 - **Supersedes:** [ADR 0010](0010-live-loop-pacing.md)
 

@@ -1,6 +1,6 @@
 # 0030 — Filters feed views; native visualization grows with need
 
-- **Status:** Superseded by 0032
+- **Status:** Superseded by 0032 in two points (it says which); the rest stands
 - **Date:** 2026-10-18
 
 ## Context

@@ -1,6 +1,6 @@
 # 0023 — Automatic fusion of equation blocks, with opt-out and explicit groups
 
-- **Status:** Accepted
+- **Status:** Accepted; which blocks fuse amended by [0040](0040-feedthrough-and-algebraic-loops.md), [0051](0051-stateless-blocks-join-fused-groups.md) and [0095](0095-one-block-with-states-fuses-with-its-formulas.md)
 - **Date:** 2026-10-17
 
 ## Context

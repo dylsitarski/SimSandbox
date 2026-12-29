@@ -1,6 +1,6 @@
 # 0017 — A built-in expression parser for typed equations
 
-- **Status:** Accepted
+- **Status:** Accepted; inputs added by [0040](0040-feedthrough-and-algebraic-loops.md), units by [0045](0045-units-in-typed-equations.md); scope restated by [0084](0084-where-typed-equations-stop.md)
 - **Date:** 2026-10-17
 
 ## Context

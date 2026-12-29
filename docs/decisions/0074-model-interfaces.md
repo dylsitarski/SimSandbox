@@ -1,6 +1,6 @@
 # 0074 — A model's interface: parameters, inputs and outputs, exposed where they are
 
-- **Status:** Accepted
+- **Status:** Accepted; amended by [0110](0110-encapsulated-models.md) (encapsulation) and [0115](0115-parameters-are-set-inputs-are-wired.md) (parameters are set, inputs wired: decision 1 holds again)
 - **Date:** 2026-11-05
 - **Amended by:** [ADR 0075](0075-parameters-are-inputs-with-defaults.md) (parameters may be wired; decision 1's "a parameter is never wired" replaced)
 - **Amends:** [ADR 0068](0068-one-kind-of-nested-model.md) decision 2 (a model's ports are its input blocks and declared outputs) and [ADR 0073](0073-ports-and-offered-outputs.md) (how outputs are offered and ports shown)

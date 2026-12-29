@@ -1,6 +1,6 @@
 # 0078 — Adaptive studies: strategies are models that choose a study's points
 
-- **Status:** Accepted (steps 1 to 3 built)
+- **Status:** Accepted (all steps built)
 - **Date:** 2026-11-06
 - **Builds on:** [ADR 0067](0067-experiments-and-time-from-data.md) (step 5: adaptive experiments need their own ADR), [ADR 0070](0070-studies-are-blocks.md) (point 4: adaptive studies run in rounds), [ADR 0075](0075-parameters-are-inputs-with-defaults.md) (starting values are parameters, and may be driven), [ADR 0079](0079-tables-of-members.md) (tables of members, for refinement)
 

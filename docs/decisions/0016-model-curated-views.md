@@ -1,6 +1,6 @@
 # 0016 — Models choose the views shown; other fitting views stay one click away
 
-- **Status:** Accepted
+- **Status:** Accepted; what a model without views opens with amended by [0114](0114-block-types-bring-default-pictures.md)
 - **Date:** 2026-10-17
 
 ## Context

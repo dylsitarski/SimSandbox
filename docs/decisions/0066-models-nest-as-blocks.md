@@ -1,6 +1,6 @@
 # 0066 — Models nest: a model's blocks may be uses of model files, each sharing its parent's clock or running on its own
 
-- **Status:** Accepted
+- **Status:** Accepted; subsystems replaced by [0068](0068-one-kind-of-nested-model.md), swept used models by [0070](0070-studies-are-blocks.md) and [0071](0071-sweeps-are-studies.md); the headless parts runner described below deleted by [0090](0090-one-engine-for-nested-models.md)
 - **Date:** 2026-11-02
 - **Amended by:** [ADR 0110](0110-encapsulated-models.md) (values and wires reach inside only through the interface; observing stays open)
 - **Supersedes:** [ADR 0065](0065-several-models-with-own-clocks.md) (its file format, its recorder rule and its order of work; its clock, link and evaluation rules carry over as stated below)

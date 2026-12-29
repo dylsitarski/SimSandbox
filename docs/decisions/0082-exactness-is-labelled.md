@@ -1,6 +1,6 @@
 # 0082 — Exactness is a labelled property; models need no outside compiler
 
-- **Status:** Accepted (owner, 2026-11-08)
+- **Status:** Accepted (owner, 2026-11-08); not built, by its order of work, until the first block that is not exact
 - **Date:** 2026-11-07
 - **Amends:** [ADR 0059](0059-run-files.md) (run files replay bit for bit), [ADR 0062](0062-probes-recording-and-replay.md) (its per-run exact or fast mode, `run.mode`, is not built: exactness is this ADR's label per method), [ADR 0077](0077-sums-in-fixed-chunks.md) (the same bits on any machine), [ADR 0078](0078-adaptive-studies.md) point 2 (runs remembered by point)
 - **Builds on:** the speed and accuracy labels of methods ([verification policy](../guides/verification-policy.md)), [ADR 0017](0017-typed-equations.md) (typed equations), [ADR 0057](0057-phase-2-plan.md) (ML, FMI 3.0 and GPU fluids after the Phase 2 gate)

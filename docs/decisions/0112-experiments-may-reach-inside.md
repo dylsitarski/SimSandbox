@@ -1,6 +1,6 @@
 # 0112 — Experiments may set values inside a used model, marked
 
-- **Status:** Accepted (owner, 2026-11-26)
+- **Status:** Accepted (owner, 2026-11-26); built; what it puts in the Inspector is in Definitions since [0118](0118-definitions-is-the-block-editor.md)
 - **Date:** 2026-11-26
 - **Answers:** [Q66](../open-questions.md)
 - **Amends:** [ADR 0110](0110-encapsulated-models.md) point 1 (what goes through a model's interface)

@@ -1,6 +1,6 @@
 # 0116 — A mechanism is built in a sketcher, its block's own editor
 
-- **Status:** Accepted
+- **Status:** Accepted; built 2026-12-10/11; what the pane shows and a pin selects amended by [0118](0118-definitions-is-the-block-editor.md) and [0119](0119-mechanism-editor-shows-the-selection.md)
 - **Date:** 2026-12-08
 
 ## Context

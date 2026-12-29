@@ -1,6 +1,6 @@
 # 0062 — Probes: what a run records, saves and replays
 
-- **Status:** Accepted
+- **Status:** Accepted; amended by [0063](0063-probes-on-wires.md) (how views read probes), [0064](0064-recorder-node.md) (snapshots) and [0082](0082-exactness-is-labelled.md) (no fast mode)
 - **Date:** 2026-10-28 (proposed), 2026-10-29 (accepted)
 - **Amends:** [ADR 0057](0057-phase-2-plan.md) (a new item after item 2)
 - **Settles:** [Q38](../open-questions.md) (recording large grids), [Q39](../open-questions.md) (several cores and exact replay)

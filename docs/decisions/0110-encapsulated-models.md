@@ -1,6 +1,6 @@
 # 0110 — Encapsulated models: what changes or feeds on a model goes through its interface; observing stays open; surfaces show one level
 
-- **Status:** Accepted (owner, 2026-11-25)
+- **Status:** Accepted (owner, 2026-11-25); what it puts in the Inspector is in Definitions since [0118](0118-definitions-is-the-block-editor.md); built except point 7's agent check
 - **Amended by:** [ADR 0112](0112-experiments-may-reach-inside.md) (experiments may set values inside, marked)
 - **Date:** 2026-11-25
 - **Evidence:** [encapsulation and composition](../research/2026-11-25-encapsulation-and-composition.md)

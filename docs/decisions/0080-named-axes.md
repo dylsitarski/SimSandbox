@@ -1,6 +1,6 @@
 # 0080 — Named axes: arrays of different sizes in one block
 
-- **Status:** Accepted (all four stages built, 2026-11-07 and 2026-11-08)
+- **Status:** Accepted (all four stages built, 2026-11-07 and 2026-11-08); point 5's two-axis limit lifted by [0081](0081-shapes-are-lists-of-axes.md)
 - **Date:** 2026-11-07
 - **Amends:** [ADR 0060](0060-arrays-in-typed-equations.md) (one grid per block; a second `grid` line makes it 2D), [ADR 0070](0070-studies-are-blocks.md) (study results: one value per run)
 - **Used by:** [ADR 0078](0078-adaptive-studies.md) step 2 (`solve`, Levenberg–Marquardt fitting); [ADR 0079](0079-tables-of-members.md) (quantities over tables beside grids)

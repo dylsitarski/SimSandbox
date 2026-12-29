@@ -1,6 +1,6 @@
 # 0015 — Pluggable views with slots; style options limited to encodings and readability
 
-- **Status:** Accepted
+- **Status:** Accepted; views of fields amended by [0081](0081-shapes-are-lists-of-axes.md) and [0086](0086-views-by-axis-roles-and-mesh-views.md)
 - **Date:** 2026-10-16
 
 ## Context

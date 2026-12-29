@@ -1,6 +1,6 @@
 # 0093 — Views from primitive parts: a scene is layers of primitives drawn from signals and tables
 
-- **Status:** Accepted (owner, 2026-11-14; only what the cart-pole needs is built before the Phase 2 gate); stage 1 built 2026-11-19 (the view, frames, primitives, checks and headless renders; see the end); stage 2 built 2026-11-19 (grabbing); stage 3 built 2026-11-19 (the canvas node, renames, editing in the Inspector, `Model.add_scene`)
+- **Status:** Accepted (owner, 2026-11-14; only what the cart-pole needs is built before the Phase 2 gate); stage 1 built 2026-11-19 (the view, frames, primitives, checks and headless renders; see the end); stage 2 built 2026-11-19 (grabbing); stage 3 built 2026-11-19 (the canvas node, renames, editing in the Inspector, `Model.add_scene`); the Inspector's part is in Definitions since [0118](0118-definitions-is-the-block-editor.md)
 - **Date:** 2026-11-14
 - **See also:** [ADR 0101](0101-scene-primitives-are-parametric-meshes.md) (how primitives are drawn and tested; shape meshes come from models), 2026-11-18
 - **See also:** [ADR 0102](0102-scene-bindings-may-name-parameters.md) (bindings may name parameters; a signal of the same name wins), 2026-11-19

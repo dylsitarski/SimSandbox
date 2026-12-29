@@ -1,6 +1,6 @@
 # 0089 — Native code for typed equations: generated Rust, compiled where a toolchain exists
 
-- **Status:** Accepted (owner, 2026-11-13: native code switches on when a toolchain is found)
+- **Status:** Accepted (owner, 2026-11-13: native code switches on when a toolchain is found); its cache amended by [0096](0096-the-native-cache.md)
 - **Date:** 2026-11-13
 - **Builds on:** [ADR 0084](0084-where-typed-equations-stop.md) points 5 and 6 (no outside compiler needed; speed from compiling our own program), [Q55](../open-questions.md) (Cranelift in the build)
 

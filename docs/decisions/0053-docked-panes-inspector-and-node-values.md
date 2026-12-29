@@ -1,6 +1,6 @@
 # 0053 — Docked panes, an inspector, and values on nodes
 
-- **Status:** Accepted; values on nodes superseded by [0115](0115-parameters-are-set-inputs-are-wired.md)
+- **Status:** Accepted; values on nodes superseded by [0115](0115-parameters-are-set-inputs-are-wired.md); the Inspector removed by [0118](0118-definitions-is-the-block-editor.md)
 - **Date:** 2026-10-23
 - **Amended by:** [ADR 0110](0110-encapsulated-models.md) (the table of uses shows declared parameters)
 

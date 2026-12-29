@@ -1,6 +1,6 @@
 # 0040 — Direct feedthrough and algebraic loops
 
-- **Status:** Accepted
+- **Status:** Accepted; feedthrough of parameters added by [0075](0075-parameters-are-inputs-with-defaults.md)
 - **Date:** 2026-10-22
 
 ## Context

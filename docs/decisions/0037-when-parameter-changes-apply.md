@@ -1,6 +1,6 @@
 # 0037 — When a dragged slider applies
 
-- **Status:** Accepted
+- **Status:** Accepted; its rule for sweeps went with [0071](0071-sweeps-are-studies.md)
 - **Date:** 2026-10-22
 
 ## Context

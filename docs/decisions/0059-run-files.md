@@ -1,6 +1,6 @@
 # 0059 — Run files: recordings and scenarios beside the model
 
-- **Status:** Accepted
+- **Status:** Accepted; what replay keeps amended by [0082](0082-exactness-is-labelled.md)
 - **Date:** 2026-10-26
 - **Amends:** [ADR 0058](0058-inputs-live-scheduled-replayed.md) (where schedules and recordings are kept; the rest stands)
 

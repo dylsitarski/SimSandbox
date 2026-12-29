@@ -1,6 +1,6 @@
 # 0070 — A study is a block; models over sets of members share one interface
 
-- **Status:** Accepted
+- **Status:** Accepted; its later list built by [0078](0078-adaptive-studies.md), [0079](0079-tables-of-members.md), [0080](0080-named-axes.md) and [0085](0085-meshes-are-tables-of-cells.md), except what [STATUS](../STATUS.md) lists
 - **Date:** 2026-11-03
 - **Amends:** [ADR 0067](0067-experiments-and-time-from-data.md) (decision 1: where an experiment lives and what `sample` in a used file means), [ADR 0066](0066-models-nest-as-blocks.md) (used models that sweep at each delivery), [ADR 0027](0027-explicit-experiments.md) (the experiment as a section of the model file)
 - **Extends:** [ADR 0069](0069-repetition-in-blocks.md) (network grids), [ADR 0034](0034-agent-domain.md) (tables, population ports, the rule language of Q26)

@@ -1,6 +1,6 @@
 # 0007 — JSON model files with a block-type registry
 
-- **Status:** Accepted
+- **Status:** Accepted; units checked, not converted, on connection since [0045](0045-units-in-typed-equations.md); ranges are suggestions since [0011](0011-parameter-entry.md)
 - **Date:** 2026-10-16
 
 ## Context
