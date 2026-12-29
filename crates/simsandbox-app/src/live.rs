@@ -257,6 +257,7 @@ impl Live {
         let (commands, rx) = mpsc::channel();
         let worker_shared = Arc::clone(&shared);
         let reading = simsandbox_core::reading::current();
+        let edited = simsandbox_file::compose::edited();
         let control = Control {
             running,
             speed,
@@ -268,6 +269,8 @@ impl Live {
             .spawn(move || {
                 // What the model may read, as on the thread that opened it.
                 simsandbox_core::reading::set(reading);
+                // Used files edited and not saved, as they read there.
+                simsandbox_file::compose::set_edited(edited);
                 work(session, worker_shared, rx, control);
             })
             .expect("the simulation thread starts");

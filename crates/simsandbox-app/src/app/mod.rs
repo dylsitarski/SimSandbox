@@ -7,8 +7,8 @@
 //! status bar, menus), `run_menu` (Runs menu, Save run), `values` (the
 //! Controls, and the values Definitions shows), `param_rows` (their rows and fields),
 //! `forms` (forms of particular blocks), `views` (view tiles),
-//! `diagram_tab` (the canvas and its outcomes), `editors` (the equation editor
-//! window, for a block inside a used model, and equations as text) and `data`
+//! `diagram_tab` (the canvas and its outcomes), `place` (blocks by their
+//! path, inside used models too), `editors` (equations as text) and `data`
 //! (a cut filter's form) and `reading` (the folders models may read, and the
 //! question about them).
 
@@ -26,6 +26,7 @@ use simsandbox_session::views::Views;
 use simsandbox_views::{Available, History, ViewState, ViewType};
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 mod data;
@@ -40,6 +41,7 @@ mod interface;
 mod mechanism;
 mod overview;
 mod param_rows;
+mod place;
 mod reading;
 mod run_menu;
 mod scene;
@@ -81,16 +83,15 @@ pub enum Discard {
     OpenPath(String),
     OpenDialog,
     Example(usize),
-    /// Apply the equation editor's new model.
+    /// An empty model.
     NewModel,
     Close,
 }
 
 /// The dialog over the window: an egui modal, which blocks the window
 /// under it until answered, so one at a time. A question about unsaved
-/// changes takes the place of a Save run form left open. The equation
-/// editor is not here: it is an ordinary window, open under a dialog
-/// (a new model's question keeps the editor it applies).
+/// changes takes the place of a Save run form left open. The edit question
+/// of used models is the diagram's (`edit_question`).
 #[derive(Clone, Debug, PartialEq)]
 pub enum Modal {
     /// "Save run…": the run's name and note.
@@ -187,15 +188,19 @@ pub struct SimApp {
     /// "Add views from…" was chosen: the file dialog opens after the menu.
     add_views_asked: bool,
     /// The model's own card, for Definitions' "what it does"
-    /// (ADR 0108), and the file it was built from.
-    top_card: Option<(simsandbox_file::ModelFile, serde_json::Value)>,
+    /// (ADR 0108), or that of a model it uses, by its path; and the file
+    /// it was built from.
+    top_card: Option<(simsandbox_file::ModelFile, String, serde_json::Value)>,
     /// Values of sliders being dragged that apply on release (ADR 0037).
     pending: HashMap<String, f64>,
-    /// The equation editor window, when open.
+    /// Equations being edited as text, in Definitions.
     editor: Option<Editor>,
     /// The definition the Definitions pane shows, with the file and block
     /// it was read for (ADR 0108).
     definition: Option<(simsandbox_file::ModelFile, String, serde_json::Value)>,
+    /// The used or studied model last looked into, by its path, until the
+    /// model is rebuilt.
+    level: Option<(Vec<String>, Arc<simsandbox_file::ModelFile>)>,
     /// The picture the Definitions pane draws beside a mechanism's table:
     /// its template and its view.
     /// The picture the Definitions pane draws beside a mechanism's table:
@@ -315,6 +320,7 @@ impl SimApp {
             editor: None,
             wire_offer: None,
             definition: None,
+            level: None,
             definition_picture: None,
             rewind_t: 0.0,
             views: Views::new(simsandbox_session::examples::view_registry()),
@@ -665,7 +671,7 @@ impl eframe::App for SimApp {
         }
         self.handle_dropped_files(&ctx);
         self.poll(&ctx);
-        self.equation_editor(&ctx);
+        self.edit_question(&ctx);
         self.wiring_window(&ctx);
         self.guard_close(&ctx);
         self.unsaved_dialog(&ctx);

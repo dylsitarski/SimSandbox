@@ -59,22 +59,17 @@ pub(super) fn draws(tile: &simsandbox_session::views::Tile, block: &str) -> bool
 }
 
 impl SimApp {
-    /// Show where `block` (a block or use of the model's own level) is
-    /// defined, and bring that pane to the front.
+    /// Show where `block` is defined, a block or use of the model's own
+    /// level by name or one inside a used model by its path (`car1/car`),
+    /// and bring that pane to the front: a double-click on its node.
     pub(super) fn show_definition(&mut self, block: &str) -> Option<Shown> {
-        let live = self.session.as_ref()?;
-        let m = live.model();
         // A filter, a probe or the recorder (ADR 0118 point 6).
         if crate::app::definitions::is_observer(block) {
-            drop(m);
-            self.select(block);
-            self.picked = vec![(None, block.to_string())];
-            self.inspected_view = None;
+            self.select_block(block);
             self.focus = Some(Focus::Pane(Pane::Definitions));
             return Some(Shown::Settings);
         }
-        let entry = m.file.blocks.iter().find(|b| b.name == block)?.clone();
-        drop(m);
+        let entry = self.entry_of(block)?;
         let shown = if entry.is_use() {
             self.overview_part = block.to_string();
             Shown::Model(block.to_string())
@@ -88,9 +83,7 @@ impl SimApp {
             Shown::Parameters
         };
         if !matches!(shown, Shown::Model(_)) {
-            self.select(block);
-            self.picked = vec![(None, block.to_string())];
-            self.inspected_view = None;
+            self.select_block(block);
         }
         self.focus = Some(Focus::Pane(match shown {
             Shown::Model(_) => Pane::Overview,
@@ -189,24 +182,22 @@ mod tests {
         // ADR 0118 point 1: a node opened at the model's level shows its
         // definition, selected, whatever its type.
         let mut app = open("Cart-pole");
-        let m = app.session.as_ref().unwrap().model();
-        app.open_block(&m, "cartpole");
+        app.show_definition("cartpole");
         assert_eq!(app.focus, Some(Focus::Pane(Pane::Definitions)));
         assert_eq!(
             app.diagram.canvas.selected,
             Some(crate::canvas::Selection::Block("cartpole".into()))
         );
-        app.open_block(&m, "hand");
+        app.show_definition("hand");
         assert_eq!(
             app.diagram.canvas.selected,
             Some(crate::canvas::Selection::Block("hand".into()))
         );
-        assert!(app.editor.is_none(), "not the equation editor's window");
+        assert!(app.editor.is_none(), "not the text yet");
 
         // A study shows its design; entering its model is a button there.
         let mut app = open("Searching for a controller");
-        let m = app.session.as_ref().unwrap().model();
-        app.open_block(&m, "trials");
+        app.show_definition("trials");
         assert_eq!(app.focus, Some(Focus::Pane(Pane::Definitions)));
         assert!(app.diagram.inside.is_empty());
         app.diagram.enter(vec!["trials".into()]);

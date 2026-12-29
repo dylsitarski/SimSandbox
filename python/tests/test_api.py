@@ -322,6 +322,10 @@ def test_a_scene_is_added_checked_saved_and_drawn(tmp_path):
         assert cp.definition("cartpole")["pictures"] == ["cartpole/bodies"]
         with pytest.raises(ss.ModelError):
             cp.definition("nothing")
+        # One inside a model it uses, by its path (ADR 0118).
+        spring = cp.definition("grab/spring")
+        assert spring["kind"] == "equations"
+        assert spring["written"] == {"inside": "grab", "model": "grab_spring", "uses": 1}
         # With no block, the model's own (ADR 0118): what it offers.
         own = cp.definition()
         assert own["kind"] == "own"

@@ -12,7 +12,7 @@ One note per non-trivial working session (human or agent): what was done, what w
 
 | Date | Note | Summary |
 | --- | --- | --- |
-| 2026-12-29 | [ADRs compared with STATUS.md](2026-12-29-adr-status-audit.md) | What each ADR leaves unbuilt listed in STATUS.md; stale statements and status lines corrected; the bodies table removed; the work found placed (ADR 0120); four checks built; what a model may read (ADR 0092) |
+| 2026-12-29 | [ADRs compared with STATUS.md](2026-12-29-adr-status-audit.md) | What each ADR leaves unbuilt listed in STATUS.md; stale statements and status lines corrected; the bodies table removed; the work found placed (ADR 0120); four checks built; what a model may read (ADR 0092); Definitions edits blocks inside used models (ADR 0118) |
 | 2026-11-25 | [Encapsulation and composition](2026-11-25-encapsulation.md) | The interface direction revisited: research note; ADR 0110 (encapsulated models) and ADR 0111 (a declarative modelling language) accepted |
 | 2026-12-08 | [Exposure at the top level](2026-12-08-exposure-at-the-top-level.md) | Ports exposed by a click at the top level too; rings kept (ADR 0074 amended) |
 | 2026-12-10 | [The mechanism sketcher, step 1](2026-12-10-mechanism-sketcher.md) | ADR 0116 accepted; bodies' shapes drawn true to size, Mass from shape, `render --definition` |

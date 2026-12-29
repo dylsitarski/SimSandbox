@@ -683,6 +683,9 @@ class Model:
         ``defined``, ``note``), its ``name``, ``unit`` and ``value``; for a
         mechanism its ``bodies`` and ``pictures``; for a study its
         ``sample``; for a used model its ``model``; else its ``params``.
+        A block inside a used or studied model by its path (``car1/car``),
+        with ``written`` saying where it is written: the uses leading to it
+        (``inside``), its ``file``, ``model`` and ``uses``.
         With no block, the model's own (ADR 0118): ``{"kind": "own"}`` with
         its ``params``, the ``outputs`` and ``inputs`` it offers and its
         ``uses``. A node of the data layer by its name, ``probe:NAME``,

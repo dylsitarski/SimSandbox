@@ -20,8 +20,6 @@ struct Collected {
     inside: Vec<Edit>,
     /// A new update order for an agents block (ADR 0034).
     update: Option<(String, simsandbox_agents::Update)>,
-    /// A block whose equations to open in the editor, and their text.
-    open_editor: Option<(String, String)>,
 }
 
 /// The `Edits` a row adds to: what it changes goes into `$c`, typed text
@@ -152,23 +150,25 @@ impl SimApp {
             .unwrap_or_default()
     }
 
-    /// The model the study `name` of `file` studies: what it can vary,
+    /// The model the study `name` (by its path) of `file` studies: what it can vary,
     /// worked out again only when it changed.
     pub(super) fn studied(
         &mut self,
         file: &simsandbox_file::ModelFile,
         name: &str,
     ) -> Option<std::sync::Arc<Studied>> {
-        let b = file
-            .blocks
-            .iter()
-            .find(|b| b.name == name && b.type_name == simsandbox_file::STUDY)?;
-        if b.model.is_none() && b.file.is_none() {
-            return None;
+        let steps: Vec<String> = name.split('/').map(str::to_string).collect();
+        if let [name] = steps.as_slice() {
+            let b = file
+                .blocks
+                .iter()
+                .find(|b| b.name == *name && b.type_name == simsandbox_file::STUDY)?;
+            if b.model.is_none() && b.file.is_none() {
+                return None;
+            }
         }
         let folder = self.path.as_deref().and_then(Path::parent);
-        let model =
-            simsandbox_session::edit_use::model_at(file, folder, &[name.to_string()]).ok()?;
+        let (model, _) = simsandbox_session::edit_use::level_at(file, folder, &steps).ok()?;
         let text = model.to_json();
         if let Some((t, s)) = self.study_keys.get(name) {
             if *t == text {
@@ -509,23 +509,16 @@ impl SimApp {
         true
     }
 
-    /// A block of the model in Definitions, first (ADR 0118 point 2): an
+    /// A block in Definitions, by its path, first (ADR 0118 point 2): an
     /// agent's mark until reviewed, then what it does with Plot, Draw,
     /// Wire into it and its interface; a study or use, its interface.
     pub(super) fn block_intent(&mut self, ui: &mut egui::Ui, name: &str) {
-        let Some(live) = self.session.as_ref() else {
+        let Some(b) = self.entry_of(name) else {
             return;
         };
-        let m = live.model();
-        let Some(b) = block_entry(&m.file, None, name).cloned() else {
-            return;
-        };
-        drop(m);
-        let mut c = Collected::default();
+        let mut review = None;
         if b.agent {
-            if let Some(e) = agent_mark(ui, "this block", &b.name) {
-                c.canvas.push((Scope::Model, e));
-            }
+            review = agent_mark(ui, "this block", &b.name);
         }
         if b.is_use() {
             // A use's interface is its own level's (ADR 0110).
@@ -534,19 +527,22 @@ impl SimApp {
         } else {
             self.what_it_does(ui, name);
         }
-        self.apply_collected(c);
+        if let Some(e) = review {
+            self.edit_block(name, e);
+        }
     }
 
-    /// A block of the model in Definitions, after its editor (ADR 0118
+    /// A block in Definitions, by its path, after its editor (ADR 0118
     /// point 2): its parameters and inputs by intent (`intent_rows`), then
     /// its units and file. A study's design and a use's values are their
-    /// own sections.
+    /// own sections. Inside a used model its values are this use's, and a
+    /// change edits the model (ADR 0110 point 6).
     pub(super) fn block_parameters(&mut self, ui: &mut egui::Ui, name: &str) {
         let Some(live) = self.session.as_ref() else {
             return;
         };
         let m = live.model();
-        let Some(b) = block_entry(&m.file, None, name).cloned() else {
+        let Some(b) = self.entry_of(name) else {
             return;
         };
         if b.is_use() || b.type_name == simsandbox_file::STUDY {
@@ -563,6 +559,25 @@ impl SimApp {
             .filter(|r| r.owner == *name && (self.show_computed || r.formula.is_none()))
             .map(|r| (r.name.clone(), r.clone()))
             .collect();
+        let (path, node) = super::place::split(name);
+        let mut rows = rows;
+        // Typed into the model holding it, by its name there.
+        for (_, r) in &mut rows {
+            r.owner = node.to_string();
+        }
+        let folder = if path.is_empty() {
+            folder
+        } else {
+            self.level(&path).and_then(|f| f.folder.clone())
+        };
+        // Inside a study nothing runs: the values as written.
+        let written = if rows.is_empty() && !path.is_empty() {
+            self.diagram_of(name)
+                .and_then(|d| d.node(node).map(|k| d.nodes[k].values.clone()))
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
         let mut c = Collected::default();
         egui::CollapsingHeader::new(egui::RichText::new("Parameters and inputs").strong())
             .id_salt(("definition parameters", name))
@@ -570,8 +585,14 @@ impl SimApp {
             .show(ui, |ui| {
                 ui.checkbox(&mut self.show_computed, "computed")
                     .on_hover_text("Also list the values formulas set (shown, not edited)");
-                let mut shown = !rows.is_empty();
+                let mut shown = !rows.is_empty() || !written.is_empty();
                 self.intent_rows(ui, &m, &format!("definition {name}"), &rows, None, &mut c);
+                if !written.is_empty() {
+                    ui.weak("As written: this model does not run here");
+                    for e in studied_rows(ui, name, &written, &mut self.param_edits) {
+                        c.canvas.push((Scope::Model, e));
+                    }
+                }
                 for e in unit_fields(ui, &b, &mut self.param_edits) {
                     c.canvas.push((Scope::Model, e));
                     shown = true;
@@ -586,30 +607,49 @@ impl SimApp {
                 }
             });
         drop(m);
-        self.apply_collected(c);
+        self.apply_block_edits(name, c.changes, c.controls);
+        for (scope, e) in c.canvas {
+            match e {
+                // Of the model using it: its uses then each set their own.
+                Edit::ExposeInside { .. } => self.edit_at(scope, e),
+                e => self.edit_block(name, e),
+            }
+        }
+    }
+
+    /// Values typed for `block`, by its path, and pins: a value of the
+    /// model itself applies to the run at once; one inside a used model
+    /// edits that model.
+    pub(super) fn apply_block_edits(
+        &mut self,
+        block: &str,
+        changes: Vec<(ParamRow, f64)>,
+        pins: Vec<(String, simsandbox_file::ParamControl)>,
+    ) {
+        if !block.contains('/') {
+            self.apply_edits(changes, pins);
+            return;
+        }
+        self.apply_edits(Vec::new(), pins);
+        for (row, value) in changes {
+            let edit = Edit::SetParam {
+                block: block.to_string(),
+                param: row.name,
+                value,
+            };
+            self.edit_block(block, edit);
+        }
     }
 
     /// Carry out what the rows and forms collected this frame.
     fn apply_collected(&mut self, c: Collected) {
-        if let Some((block, text)) = c.open_editor {
-            // Edited in place in Definitions (ADR 0118 step 3).
-            if !block.contains("::") {
-                self.select(&block);
-                self.focus = Some(Focus::Pane(crate::dock::Pane::Definitions));
-            }
-            self.editor = Some(Editor {
-                block,
-                text,
-                error: None,
-            });
-        }
-
         self.apply_edits(c.changes, c.controls);
         for (scope, e) in c.canvas {
             self.edit_at(scope, e);
         }
         if !c.inside.is_empty() {
-            self.edit_inside(c.inside);
+            let path = self.diagram.inside.clone();
+            self.edit_in(&path, c.inside);
         }
         if let Some((block, u)) = c.update {
             self.rebuild(

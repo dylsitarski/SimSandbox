@@ -5,6 +5,7 @@
 //! design; any other block as its parameters. The app's Definitions pane
 //! and the headless `explain --definition` read the same JSON.
 
+use crate::edit_use::Target;
 use crate::session::Session;
 use serde_json::{json, Value};
 
@@ -103,8 +104,62 @@ fn observer_definition(s: &Session, node: &str) -> Option<Result<Value, String>>
     None
 }
 
-/// The definition of block `block` of the model's own level, with its
-/// values now; with `block` empty, the model's own (`model_definition`).
+/// Where a block inside a used or studied model is written: the uses
+/// leading to it (`inside`), the `file` holding its model (none: this one)
+/// and the `model` defined there (none: the file itself), and, for one
+/// defined in this file, how many `uses` it has.
+fn written_in(file: &simsandbox_file::ModelFile, path: &str, target: &Target) -> Value {
+    let mut at = json!({"inside": path});
+    if let Some(f) = &target.file {
+        at["file"] = json!(f.display().to_string());
+    }
+    if !target.def.is_empty() {
+        at["model"] = json!(target.def.join("/"));
+        if target.file.is_none() {
+            at["uses"] = json!(crate::edit_use::uses_of(file, target));
+        }
+    }
+    at
+}
+
+/// A block's values, with units, as its file writes them, for one that does not run
+/// (the inside of a study): set on the block, else its equations' default.
+fn as_written(
+    entry: &simsandbox_file::BlockEntry,
+    folder: Option<&std::path::Path>,
+) -> std::collections::BTreeMap<String, (f64, String)> {
+    let mut out = std::collections::BTreeMap::new();
+    if entry.type_name == simsandbox_eq::registry::EQUATIONS {
+        let set = simsandbox_core::reading::in_folder(folder, || {
+            simsandbox_eq::EquationSet::parse(&entry.name, &entry.equations)
+        });
+        if let Ok(set) = set {
+            for p in &simsandbox_eq::OdeSystem::spec(&set).params {
+                let unit = if p.unit == simsandbox_core::units::Unit::DIMENSIONLESS {
+                    String::new()
+                } else {
+                    p.unit.to_string()
+                };
+                out.insert(p.name.clone(), (p.default, unit));
+            }
+        }
+    }
+    for (name, v) in &entry.params {
+        match v.number() {
+            Some(v) => out.entry(name.clone()).or_default().0 = v,
+            // Set by a formula: its value is not known here.
+            None => {
+                out.remove(name);
+            }
+        }
+    }
+    out
+}
+
+/// The definition of block `block`, with its values now: one of the
+/// model's own level by name, or one inside a used or studied model by its
+/// path (`car1/car`), then with `written` saying where; with `block`
+/// empty, the model's own (`model_definition`).
 pub fn definition(s: &Session, block: &str) -> Result<Value, String> {
     if block.is_empty() {
         return Ok(model_definition(s));
@@ -114,14 +169,50 @@ pub fn definition(s: &Session, block: &str) -> Result<Value, String> {
             return d;
         }
     }
-    let entry = s
-        .file
+    let (level, name, written) = match block.rsplit_once('/') {
+        None => (None, block, None),
+        Some((path, name)) => {
+            let steps: Vec<String> = path.split('/').map(str::to_string).collect();
+            let (m, target) = crate::edit_use::level_at(&s.file, s.file.folder.as_deref(), &steps)?;
+            let at = written_in(&s.file, path, &target);
+            (Some(m), name, Some(at))
+        }
+    };
+    let file = level.as_ref().unwrap_or(&s.file);
+    let entry = file
         .blocks
         .iter()
-        .find(|b| b.name == block)
-        .ok_or_else(|| format!("no block '{block}'"))?;
+        .find(|b| b.name == name)
+        .ok_or_else(|| match &written {
+            None => format!("no block '{block}'"),
+            Some(w) => format!(
+                "no block '{name}' in {}",
+                w["inside"].as_str().unwrap_or("")
+            ),
+        })?;
+    let mut d = defined(s, block, entry, file.folder.as_deref());
+    if let Some(w) = written {
+        d["written"] = w;
+    }
+    Ok(d)
+}
+
+/// The definition of `entry`, which the run knows as `block`, its files
+/// found from `folder`.
+fn defined(
+    s: &Session,
+    block: &str,
+    entry: &simsandbox_file::BlockEntry,
+    folder: Option<&std::path::Path>,
+) -> Value {
     let params = s.params();
     let outputs = s.outputs_of(block);
+    // Inside a study nothing runs here: the values as written.
+    let still = if block.contains('/') && !s.ids.contains_key(block) {
+        as_written(entry, folder)
+    } else {
+        Default::default()
+    };
     let value_of = |name: &str| -> Option<(f64, String)> {
         let key = format!("{block}.{name}");
         params
@@ -143,13 +234,14 @@ pub fn definition(s: &Session, block: &str) -> Result<Value, String> {
                     .find(|(n, _, _)| n == port)
                     .map(|(_, v, u)| (v, u))
             })
+            .or_else(|| still.get(name).cloned())
     };
     if entry.is_use() {
-        return Ok(json!({
+        return json!({
             "block": block,
             "kind": "model",
             "model": entry.model.clone().or_else(|| entry.file.clone()),
-        }));
+        });
     }
     if entry.type_name == simsandbox_eq::registry::EQUATIONS {
         let lines: Vec<Value> = entry
@@ -166,6 +258,11 @@ pub fn definition(s: &Session, block: &str) -> Result<Value, String> {
                             line["value"] = json!(v);
                             line["unit"] = json!(unit);
                         }
+                        // The signal feeding an input, as the run names it.
+                        let key = format!("{block}.{name}");
+                        if let Some(c) = s.flat.connections.iter().find(|c| c.to == key) {
+                            line["from"] = json!(c.from);
+                        }
                     }
                 }
                 if let Some((_, note)) = text.split_once('#') {
@@ -176,13 +273,13 @@ pub fn definition(s: &Session, block: &str) -> Result<Value, String> {
                 line
             })
             .collect();
-        return Ok(json!({
+        return json!({
             "block": block,
             "type": entry.type_name,
             "kind": "equations",
             "editor": "equations",
             "lines": lines,
-        }));
+        });
     }
     if !entry.bodies.is_empty() {
         let pictures: Vec<String> = s
@@ -210,6 +307,7 @@ pub fn definition(s: &Session, block: &str) -> Result<Value, String> {
                 .iter()
                 .find(|r| r.owner == block && r.name == name)
                 .map(|r| r.value)
+                .or_else(|| still.get(name).map(|(v, _)| *v))
         };
         match sketch(block, &entry.bodies, values) {
             Ok(sk) => d["sketch"] = serde_json::to_value(sk).unwrap_or(Value::Null),
@@ -226,28 +324,33 @@ pub fn definition(s: &Session, block: &str) -> Result<Value, String> {
             d["ports"] = serde_json::to_value(ports).unwrap_or(Value::Null);
         }
         d["show"] = json!(entry.show);
-        return Ok(d);
+        return d;
     }
     if entry.type_name == simsandbox_file::STUDY {
-        return Ok(json!({
+        return json!({
             "block": block,
             "type": entry.type_name,
             "kind": "study",
             "model": entry.model.clone().or_else(|| entry.file.clone()),
             "sample": entry.sample,
-        }));
+        });
     }
     let values: Vec<Value> = params
         .iter()
         .filter(|r| r.owner == block)
         .map(|r| json!({"name": r.name, "value": r.value, "unit": r.unit, "role": r.role.name()}))
+        .chain(
+            still
+                .iter()
+                .map(|(n, (v, _))| json!({"name": n, "value": v})),
+        )
         .collect();
-    Ok(json!({
+    json!({
         "block": block,
         "type": entry.type_name,
         "kind": "parameters",
         "params": values,
-    }))
+    })
 }
 
 /// A mechanism's sketch at its start (ADR 0116 point 3) from its rows as

@@ -40,15 +40,9 @@ impl SimApp {
             probes: &probes,
             derived: &derived,
         };
-        // One selection (ADR 0108): the block picked anywhere, at the
-        // model's own level, is shown where views draw it.
-        let selected_block = match (
-            &self.diagram.canvas.selected,
-            self.diagram.inside.is_empty(),
-        ) {
-            (Some(crate::canvas::Selection::Block(b)), true) => Some(b.clone()),
-            _ => None,
-        };
+        // One selection (ADR 0108): the block picked anywhere, by its path
+        // inside a used model, is shown where views draw it.
+        let selected_block = self.defined_block();
         // The Stage's own bar (ADR 0108): views are made here.
         if grouped {
             drop(history);

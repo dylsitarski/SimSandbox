@@ -8,6 +8,20 @@ impl SimApp {
     /// it can be undone, and a model that does not load yet keeps it as a
     /// draft.
     pub(super) fn edit_at(&mut self, scope: Scope, edit: Edit) {
+        self.through_diagram(|d, registry, current| {
+            let here = std::mem::replace(&mut d.scope, scope);
+            let out = d.handle(vec![edit], registry, current);
+            d.scope = here;
+            out
+        });
+    }
+
+    /// Do `f` with the diagram, the block types and the running model as a
+    /// file (read only when asked for), and carry out what it gives.
+    pub(super) fn through_diagram(
+        &mut self,
+        f: impl FnOnce(&mut DiagramTab, &Registry, &dyn Fn() -> Result<String, String>) -> Vec<Outcome>,
+    ) {
         let Some(live) = &self.session else {
             return;
         };
@@ -17,15 +31,13 @@ impl SimApp {
             let (views, layout) = (views.clone(), layout.clone());
             live.call(move |s, _| s.save_json_with(speed, Some(views), Some(layout)))?
         };
-        let here = std::mem::replace(&mut self.diagram.scope, scope);
-        let outcomes = self.diagram.handle(vec![edit], &self.registry, &current);
-        self.diagram.scope = here;
+        let outcomes = f(&mut self.diagram, &self.registry, &current);
         self.diagram_outcomes(&m, outcomes);
     }
 
     /// Select a node on the canvas, as a click does: a block (`car`) or a
     /// data-layer node (`view:1`, whose scene Definitions then edits).
-    pub fn select(&mut self, node: &str) {
+    pub(super) fn select(&mut self, node: &str) {
         self.diagram.canvas.selected = Some(crate::canvas::Selection::Block(node.to_string()));
     }
 
@@ -81,7 +93,9 @@ impl SimApp {
                         self.log.info(format!("{n}; restarted"));
                     }
                 }
-                Outcome::Open(name) => self.open_block(m, &name),
+                Outcome::Open(name) => {
+                    self.show_definition(&name);
+                }
                 Outcome::Wire(from, to) => self.offer_wiring(&from, &to),
                 Outcome::Shown(scope, block, ports) => {
                     if let Some(live) = &self.session {
@@ -255,69 +269,6 @@ impl SimApp {
     /// Undo (`back`) or redo one edit of the model, as the diagram's
     /// buttons do: Ctrl+Z and Ctrl+Shift+Z from any pane (ADR 0118).
     pub(super) fn undo_step(&mut self, back: bool) {
-        let Some(live) = &self.session else {
-            return;
-        };
-        let m = live.model();
-        let (speed, views, layout) = (self.speed, self.views.entries(), self.layout());
-        let current = || {
-            let (views, layout) = (views.clone(), layout.clone());
-            live.call(move |s, _| s.save_json_with(speed, Some(views), Some(layout)))?
-        };
-        let outcomes = self.diagram.step(back, &self.registry, &current);
-        self.diagram_outcomes(&m, outcomes);
-    }
-
-    /// Open a block's definition (a double-click on its node, ADR 0118): at
-    /// the model's own level, in Definitions; inside an expanded use
-    /// (`use/path::block`), the equation editor for typed equations.
-    pub(super) fn open_block(&mut self, m: &crate::live::Model, name: &str) {
-        if !name.contains("::") {
-            self.show_definition(name);
-            return;
-        }
-        // `use/path::block` for a block inside a used model (ADR 0068).
-        let inside = match name.split_once("::") {
-            Some((path, _)) => {
-                let path: Vec<String> = path.split('/').map(str::to_string).collect();
-                crate::diagram::used_file(&m.file, self.diagram.folder.as_deref(), &path).ok()
-            }
-            None => Some(m.file.clone()),
-        };
-        let inner = name.rsplit("::").next().unwrap_or(name);
-        let Some(b) = inside
-            .as_ref()
-            .and_then(|f| f.blocks.iter().find(|b| b.name == inner))
-        else {
-            return;
-        };
-        if b.type_name == simsandbox_eq::registry::EQUATIONS {
-            self.editor = Some(Editor {
-                block: name.to_string(),
-                text: b.equations.join("\n"),
-                error: None,
-            });
-        } else {
-            self.log.info(format!(
-                "{name} ({}) has built-in equations; its parameters and settings are in the side panel",
-                b.type_name
-            ));
-        }
-    }
-
-    /// Apply edits to the model open on the canvas (inside a study): the
-    /// edit question first where the model is used elsewhere too.
-    pub(super) fn edit_inside(&mut self, edits: Vec<Edit>) {
-        let Some(live) = &self.session else {
-            return;
-        };
-        let m = live.model();
-        let (speed, views, layout) = (self.speed, self.views.entries(), self.layout());
-        let current = || {
-            let (views, layout) = (views.clone(), layout.clone());
-            live.call(move |s, _| s.save_json_with(speed, Some(views), Some(layout)))?
-        };
-        let outcomes = self.diagram.begin_edit(edits, &self.registry, &current);
-        self.diagram_outcomes(&m, outcomes);
+        self.through_diagram(|d, registry, current| d.step(back, registry, current));
     }
 }

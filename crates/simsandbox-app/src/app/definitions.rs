@@ -13,19 +13,8 @@ use simsandbox_session::sketch_paint::{Fit, Handle, Part, Sketch};
 use std::collections::HashMap;
 
 impl SimApp {
-    /// The block the pane shows: the one selected at the model's level.
-    fn defined_block(&self) -> Option<String> {
-        match (
-            &self.diagram.canvas.selected,
-            self.diagram.inside.is_empty(),
-        ) {
-            (Some(crate::canvas::Selection::Block(b)), true) => Some(b.clone()),
-            _ => None,
-        }
-    }
-
     /// The definition of `block`, read again when the file changes.
-    fn definition_of(&mut self, block: &str) -> Option<Value> {
+    pub(super) fn definition_of(&mut self, block: &str) -> Option<Value> {
         let live = self.session.as_ref()?;
         let m = live.model();
         if let Some((file, b, d)) = &self.definition {
@@ -67,14 +56,10 @@ impl SimApp {
                 .show(ui, |ui| self.model_definition(ui));
             return;
         }
-        // Several blocks, or a block inside a used model or a study: their
-        // values (ADR 0118 point 6).
+        // Several blocks: their values (ADR 0118 point 6). One is named by
+        // its path, also inside a used model or a study (`car1/car`).
         let several = matches!(selected, Some(crate::canvas::Selection::Many(_)));
-        // A block of a use expanded in place is named by its path
-        // (`shaken/mass`).
-        let block = self
-            .defined_block()
-            .filter(|b| !several && !b.contains('/'));
+        let block = self.defined_block().filter(|_| !several);
         let Some(block) = block else {
             let shown = egui::ScrollArea::vertical()
                 .id_salt("definitions")
@@ -107,9 +92,14 @@ impl SimApp {
             .id_salt("definitions")
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    ui.heading(&block);
+                    ui.heading(super::place::split(&block).1);
                     ui.weak(d["type"].as_str().unwrap_or(""));
                 });
+                let (path, _) = super::place::split(&block);
+                if !path.is_empty() {
+                    let go = self.where_edits_go(&path, &d["written"]);
+                    ui.weak(format!("in {} · {go}", path.join(" › ")));
+                }
                 self.block_intent(ui, &block);
                 ui.separator();
                 match d["kind"].as_str() {
@@ -360,12 +350,7 @@ impl SimApp {
             return Some(r.value);
         }
         // An input: what feeds it.
-        let signal = m
-            .file
-            .connections
-            .iter()
-            .find(|c| c.to == key)
-            .map_or(key.clone(), |c| c.from.clone());
+        let signal = line["from"].as_str().unwrap_or(&key).to_string();
         let h = live.history();
         let recorded = simsandbox_views::Recorded::single(&h);
         let newest = recorded
@@ -388,15 +373,13 @@ impl SimApp {
                 .on_hover_text("Change the equations as text, here")
                 .clicked()
             {
-                if let Some(live) = &self.session {
-                    let m = live.model();
-                    if let Some(b) = m.file.blocks.iter().find(|b| b.name == block) {
-                        self.editor = Some(super::editors::Editor {
-                            block: block.to_string(),
-                            text: b.equations.join("\n"),
-                            error: None,
-                        });
-                    }
+                if let Some(b) = self.entry_of(block) {
+                    self.editor = Some(super::editors::Editor {
+                        block: block.to_string(),
+                        text: b.equations.join("\n"),
+                        error: None,
+                        waiting: false,
+                    });
                 }
             }
         });
@@ -503,26 +486,17 @@ impl SimApp {
                 }
                 // Its node's ports (ADR 0116 point 6): those shown are
                 // tagged in the sketch, the selected body's listed below.
+                let node = super::place::split(block).1;
                 let states = self
-                    .session
-                    .as_ref()
-                    .map(|l| {
-                        let m = l.model();
-                        let d = simsandbox_session::diagram::Diagram::new(&m.file, &self.registry);
-                        super::interface::port_states(&d, block)
-                    })
+                    .diagram_of(block)
+                    .map(|d| super::interface::port_states(&d, node))
                     .unwrap_or_default();
                 let ports: Vec<Vec<drawing::BodyPort>> =
                     serde_json::from_value(d["ports"].clone()).unwrap_or_default();
                 let tags = port_tags(&sk, &ports, &states);
                 let method = self
-                    .session
-                    .as_ref()
-                    .and_then(|l| {
-                        let m = l.model();
-                        let e = m.file.blocks.iter().find(|b| b.name == block)?;
-                        Some(e.method.name.clone())
-                    })
+                    .entry_of(block)
+                    .map(|e| e.method.name)
                     .unwrap_or_default();
                 let tried = |rows: &[serde_json::Map<String, Value>]| {
                     simsandbox_session::definition::trial(block, rows, &method, |n| {
@@ -545,8 +519,8 @@ impl SimApp {
                         let mut r = rows.clone();
                         let row = sk.draw(&mut r, &draw).ok().map(|d| Part::Body(d.row));
                         self.sketcher.track = None;
-                        self.edit_at(
-                            Scope::Model,
+                        self.edit_block(
+                            block,
                             Edit::SketchDraw {
                                 block: block.to_string(),
                                 draw,
@@ -557,8 +531,8 @@ impl SimApp {
                     Some(SketchAct::Remove(row, children)) => {
                         self.sketcher.removing = None;
                         if let Some(body) = sk.bodies.get(row).map(|b| b.name.clone()) {
-                            self.edit_at(
-                                Scope::Model,
+                            self.edit_block(
+                                block,
                                 Edit::RemoveBody {
                                     block: block.to_string(),
                                     body,
@@ -569,8 +543,8 @@ impl SimApp {
                         }
                     }
                     Some(SketchAct::Drop(handle, to)) => {
-                        self.edit_at(
-                            Scope::Model,
+                        self.edit_block(
+                            block,
                             Edit::SketchDrag {
                                 block: block.to_string(),
                                 handle,
@@ -591,8 +565,8 @@ impl SimApp {
                     },
                     Some(SketchAct::Repeat(row, n)) => {
                         if let Some(body) = sk.bodies.get(row).map(|b| b.name.clone()) {
-                            self.edit_at(
-                                Scope::Model,
+                            self.edit_block(
+                                block,
                                 Edit::RepeatBody {
                                     block: block.to_string(),
                                     body,
@@ -644,10 +618,7 @@ impl SimApp {
         ports: &[Vec<drawing::BodyPort>],
         states: &[super::interface::PortState],
     ) {
-        let Some(entry) = self.session.as_ref().and_then(|l| {
-            let m = l.model();
-            m.file.blocks.iter().find(|b| b.name == block).cloned()
-        }) else {
+        let Some(entry) = self.entry_of(block) else {
             return;
         };
         let mine =
@@ -661,7 +632,7 @@ impl SimApp {
             Some(part) => {
                 for e in self.part_details(ui, &entry, part) {
                     if let Some(e) = super::mechanism::mechanism_edit(&entry, &e) {
-                        self.edit_at(Scope::Model, e);
+                        self.edit_block(block, e);
                     }
                 }
                 match part {
@@ -681,7 +652,7 @@ impl SimApp {
             None => "Every body's pose".to_string(),
         };
         if let Some(e) = port_checks(ui, block, &whose, &shown, states) {
-            self.edit_at(Scope::Model, e);
+            self.edit_block(block, e);
         }
     }
 
@@ -734,7 +705,7 @@ impl SimApp {
                     ui.end_row();
                 }
             });
-        self.apply_edits(changes, pins);
+        self.apply_block_edits(block, changes, pins);
     }
 
     /// The picture a block offers, drawn in a scene of its own.
@@ -793,20 +764,20 @@ impl SimApp {
             .on_hover_text("Open the model it studies on the diagram (ADR 0070)")
             .clicked()
         {
-            self.diagram.enter(vec![block.to_string()]);
+            self.diagram
+                .enter(block.split('/').map(str::to_string).collect());
             self.focus = Some(Focus::Pane(Pane::Diagram));
         }
-        let Some(live) = &self.session else {
+        let Some(b) = self.entry_of(block) else {
             return;
         };
-        let m = live.model();
-        let Some(b) = m.file.blocks.iter().find(|b| b.name == block).cloned() else {
+        let Some(m) = self.session.as_ref().map(Live::model) else {
             return;
         };
         let keys = self.study_keys(&m.file, block);
         drop(m);
         for e in study_fields(ui, &b, &mut self.param_edits, &keys) {
-            self.edit_at(Scope::Model, e);
+            self.edit_block(block, e);
         }
     }
 }

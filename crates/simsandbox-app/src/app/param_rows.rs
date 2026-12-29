@@ -295,6 +295,27 @@ pub(super) fn param_row(
             control.set_pinned(!pinned);
             ui.close();
         }
+        // Inside a used model (ADR 0110 point 6).
+        let inside = row
+            .key
+            .rsplit_once('.')
+            .is_some_and(|(b, _)| b.contains('/'));
+        if inside
+            && row.block.is_some()
+            && row.formula.is_none()
+            && ui
+                .button("Expose as a parameter of its model")
+                .on_hover_text("Each use then sets its own value")
+                .clicked()
+        {
+            edits.file.push((
+                Scope::Model,
+                Edit::ExposeInside {
+                    key: row.key.clone(),
+                },
+            ));
+            ui.close();
+        }
         // The model's own parameters can go (ADR 0056); formulas reading
         // one keep it.
         if row.owner.is_empty()

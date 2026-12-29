@@ -44,10 +44,12 @@ pub use view::{
     ViewType,
 };
 
-/// The block of the model's own level a signal or parameter comes from
-/// (`cartpole.x` from `cartpole`, `left/x` from the use `left`), as one
-/// selection names it (ADR 0108).
-pub fn node_of(signal: &str) -> &str {
+/// Whether a signal or parameter comes from `block`, as one selection
+/// names it (ADR 0108): a block by its path, or a use and all inside it
+/// (`cartpole.x` from `cartpole`, `left/x` from the use `left`,
+/// `left/cartpole.x` from both `left` and `left/cartpole`).
+pub fn comes_from(signal: &str, block: &str) -> bool {
     let node = signal.split_once('.').map_or(signal, |(n, _)| n);
-    node.split('/').next().unwrap_or(node)
+    node.strip_prefix(block)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
 }

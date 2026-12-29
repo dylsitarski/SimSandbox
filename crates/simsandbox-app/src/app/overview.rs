@@ -114,11 +114,12 @@ impl SimApp {
         let level = text(&card["part"]).to_string();
         // Inspected from the model's own level, where the diagram is.
         let top = level.is_empty();
-        // One selection (ADR 0108): the part picked anywhere is marked.
-        let selected: Option<String> = match &self.diagram.canvas.selected {
-            Some(crate::canvas::Selection::Block(b)) if top => Some(b.clone()),
-            _ => None,
-        };
+        // One selection (ADR 0108): the part picked anywhere is marked,
+        // at the level holding it.
+        let selected: Option<String> = self.defined_block().and_then(|b| {
+            let (path, name) = super::place::split(&b);
+            (path.join("/") == level).then(|| name.to_string())
+        });
         egui::ScrollArea::vertical().id_salt("overview").show(ui, |ui| {
             if !top {
                 // Where this level is: each step back a link.
@@ -214,13 +215,12 @@ impl SimApp {
                             if top {
                                 super::wiring::handle(ui, name);
                             }
-                            if top
-                                && ui
-                                    .small_button("Definition")
-                                    .on_hover_text("Where it is defined: its equation sheet, its bodies, its design, or its place on the diagram")
-                                    .clicked()
+                            if ui
+                                .small_button("Definition")
+                                .on_hover_text("Where it is defined: its equation sheet, its bodies, its design, or its place on the diagram")
+                                .clicked()
                             {
-                                define = Some(name.to_string());
+                                define = Some(path.to_string());
                             }
                             let outputs: Vec<String> = part["outputs"]
                                 .as_array()

@@ -929,6 +929,33 @@ fn explain_gives_a_blocks_definition_with_its_values() {
     assert_eq!(json(&out)["kind"], "bodies");
     let out = simsandbox(&["explain", &cartpole, "--definition", "nothing"]);
     assert_eq!(out.status.code(), Some(1));
+    // One inside a model it uses, by its path: as text, and drawn.
+    let two = example("two-cartpoles.ssbx.json");
+    let inner = json(&simsandbox(&[
+        "explain",
+        &two,
+        "--definition",
+        "left/cartpole",
+    ]));
+    assert_eq!(inner["kind"], "bodies");
+    assert_eq!(inner["written"]["inside"], "left");
+    assert!(inner["written"]["file"]
+        .as_str()
+        .unwrap()
+        .ends_with("cartpole.ssbx.json"));
+    let png = std::env::temp_dir().join(format!("simsandbox-inner-{}.png", std::process::id()));
+    let shown = png.to_string_lossy().into_owned();
+    let out = simsandbox(&[
+        "render",
+        &two,
+        "--definition",
+        "left/cartpole",
+        "--out",
+        &shown,
+    ]);
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{said}");
+    std::fs::remove_file(&png).unwrap();
     // No block: the model's own (ADR 0118 point 4).
     let out = simsandbox(&["explain", &cartpole, "--definition", ""]);
     let own = json(&out);

@@ -2,7 +2,7 @@
 //!
 //! ```text
 //! simsandbox-app [FILE] [--view overview|stage|time|phase|3d|diagram|definitions]   (shows only that view)
-//! simsandbox-app [FILE] --select NODE   (selects a canvas node: `car`, `view:1`)
+//! simsandbox-app [FILE] --select NODE   (selects a canvas node: `car`, `car1/car` inside a used model, `view:1`)
 //! simsandbox-app [FILE] --screenshot OUT.ppm [--after SECONDS]
 //! ```
 //!
@@ -165,7 +165,7 @@ fn main() -> ExitCode {
             }
             let mut app = SimApp::new(args.path, args.view.as_deref(), args.screenshot);
             if let Some(node) = &args.select {
-                app.select(node);
+                app.select_block(node);
             }
             if let Some(mb) = cc
                 .storage

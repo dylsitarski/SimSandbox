@@ -14,14 +14,15 @@ pub struct Example {
 
 impl Example {
     /// Write the model (as `file_name`) and its files into `dir`, made if
-    /// needed; the model's path.
+    /// needed; the model's path. Each file is put in place whole, so
+    /// another window opening the same example never reads half of one.
     pub fn unpack(&self, dir: &std::path::Path) -> std::io::Result<std::path::PathBuf> {
         std::fs::create_dir_all(dir)?;
         for (name, text) in self.files {
-            std::fs::write(dir.join(name), text)?;
+            write_whole(&dir.join(name), text)?;
         }
         let model = dir.join(self.file_name());
-        std::fs::write(&model, self.text)?;
+        write_whole(&model, self.text)?;
         Ok(model)
     }
 
@@ -52,6 +53,16 @@ impl Example {
         }
         Some(dir)
     }
+}
+
+/// Write `text` beside `path`, then move it there.
+fn write_whole(path: &std::path::Path, text: &str) -> std::io::Result<()> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let n = NEXT.fetch_add(1, Ordering::Relaxed);
+    let part = path.with_extension(format!("{}-{n}.part", std::process::id()));
+    std::fs::write(&part, text)?;
+    std::fs::rename(&part, path)
 }
 
 pub const EXAMPLES: &[Example] = &[

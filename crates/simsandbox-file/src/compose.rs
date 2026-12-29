@@ -1030,6 +1030,12 @@ pub fn set_edited(edited: BTreeMap<PathBuf, String>) {
     EDITED.with(|e| *e.borrow_mut() = edited);
 }
 
+/// The edited files this thread reads (see [`set_edited`]), for a thread
+/// it starts.
+pub fn edited() -> BTreeMap<PathBuf, String> {
+    EDITED.with(|e| e.borrow().clone())
+}
+
 /// `path` made canonical, also for a file not written yet (by its folder).
 pub fn canonical(path: &Path) -> PathBuf {
     if let Ok(p) = path.canonicalize() {

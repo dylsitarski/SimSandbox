@@ -666,7 +666,10 @@ impl View for Xy {
         // selection). Not cached with the curves.
         let marked: Vec<bool> = shown
             .iter()
-            .map(|n| input.selected == Some(crate::node_of(split_source(n).1)))
+            .map(|n| {
+                let from = split_source(n).1;
+                input.selected.is_some_and(|b| crate::comes_from(from, b))
+            })
             .collect();
         let marked = &marked;
         let (names, labels) = (&shown, &labels);

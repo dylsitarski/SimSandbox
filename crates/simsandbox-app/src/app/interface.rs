@@ -7,31 +7,39 @@
 
 use super::SimApp;
 use eframe::egui;
-use simsandbox_session::diagram::{Diagram, Edit, Scope};
+use simsandbox_session::diagram::{Diagram, Edit};
 
 impl SimApp {
-    /// The three menus for block `block` of the model's own level.
+    /// The three menus for block `block`, named by its path.
     pub(super) fn interface_menus(&mut self, ui: &mut egui::Ui, block: &str) {
+        let (Some(entry), Some(d)) = (self.entry_of(block), self.diagram_of(block)) else {
+            return;
+        };
+        let node = super::place::split(block).1;
         let Some(live) = &self.session else {
             return;
         };
         let m = live.model();
-        let Some(entry) = m.file.blocks.iter().find(|b| b.name == block).cloned() else {
-            return;
-        };
-        let d = Diagram::new(&m.file, &self.registry);
-        let params: Vec<(String, bool)> = m
+        let mut params: Vec<(String, bool)> = m
             .params
             .iter()
             .filter(|r| r.owner == block && r.formula.is_none())
             .map(|r| (r.name.clone(), r.input))
             .collect();
         drop(m);
-        if d.node(block).is_none() {
+        let Some(n) = d.node(node) else {
             return;
+        };
+        // Inside a study nothing runs: as written.
+        if params.is_empty() {
+            let values = d.nodes[n].values.iter();
+            params = values
+                .filter(|v| v.formula.is_none())
+                .map(|v| (v.name.clone(), v.input))
+                .collect();
         }
         let wired = |name: &str, input: bool| {
-            let key = format!("{block}.{name}");
+            let key = format!("{node}.{name}");
             d.wires.iter().any(|w| {
                 if input {
                     w.to_name == key
@@ -41,7 +49,7 @@ impl SimApp {
             })
         };
         let mut edit = None;
-        let all = port_states(&d, block);
+        let all = port_states(&d, node);
         ui.menu_button("On the node…", |ui| {
             for p in &all {
                 let mut now = p.on;
@@ -123,7 +131,7 @@ impl SimApp {
             .on_hover_text("Make an input back into a parameter, set and never wired (ADR 0115)");
         }
         if let Some(e) = edit {
-            self.edit_at(Scope::Model, e);
+            self.edit_block(block, e);
         }
     }
 }

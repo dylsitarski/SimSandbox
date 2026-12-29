@@ -104,21 +104,22 @@ impl SimApp {
         }
     }
 
-    /// "Wire into it…" for block `block`: each input and parameter, with
+    /// "Wire into it…" for block `block`, named by its path: each input and parameter, with
     /// the outputs that fit it. Built only while open.
     pub(super) fn wire_into_menu(&mut self, ui: &mut egui::Ui, block: &str) {
         let mut chosen = None;
         ui.menu_button("Wire into it…", |ui| {
-            let Some(d) = self.wiring_diagram() else {
+            let Some(d) = self.diagram_of(block) else {
                 return;
             };
-            let Some(n) = d.node(block).map(|i| d.nodes[i].clone()) else {
+            let name = super::place::split(block).1;
+            let Some(n) = d.node(name).map(|i| d.nodes[i].clone()) else {
                 return;
             };
             let targets: Vec<String> = n
                 .inputs
                 .iter()
-                .map(|p| format!("{block}.{}", p.name))
+                .map(|p| format!("{name}.{}", p.name))
                 .chain(
                     n.values
                         .iter()
@@ -159,7 +160,7 @@ impl SimApp {
             "Feed an input or drive a parameter of {block} from an output that fits (same unit and shape)"
         ));
         if let Some((from, to)) = chosen {
-            self.edit_at(Scope::Model, Edit::Connect { from, to });
+            self.edit_block(block, Edit::Connect { from, to });
         }
     }
 }

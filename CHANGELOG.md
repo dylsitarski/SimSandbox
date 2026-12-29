@@ -6,6 +6,7 @@ All notable user-visible changes are recorded here. The format follows [Keep a C
 
 ### Changed
 
+- **Blocks inside used models are edited in Definitions** ([ADR 0118](docs/decisions/0118-definitions-is-the-block-editor.md)), like any other: double-click one, find one of its values, or press **Definition** on the Overview at its level. It shows its equations, sketch or study design, its parameters and its interface, with this use's values, and says where an edit goes; the first edit asks, whatever pane is shown. A value typed there changes the used model (or your copy of it), not one use. The equation window is removed, and a study inside a used model opens its design. `explain --definition`, `render --definition` and Python's `Model.definition` take a path such as `car1/car` and say where the block is written. A block selected inside a used model is marked in the views that draw it and in the Overview at its level.
 - **A model reads only inside its project folder** and folders you grant ([ADR 0092](docs/decisions/0092-what-a-model-file-may-read.md)). The project folder is the nearest at or above the model file holding a file `simsandbox.project.json` (`{"format": 1}`), else the model's own folder. A model naming a file elsewhere (`../data/wind.csv`, a full path, a link leading out) no longer loads until you put a marker above both, or allow the folder: `--allow-read DIR` or `SIMSANDBOX_READ` on the command line, `allow_read=[…]` in Python, a question in the app (kept under **Files…**). A model not saved in a folder reads only what is allowed. `check` lists every file a model reads under `reads`.
 - `simsandbox --native` and, in Python, `native=True` (`run`, `run_probes`, `render`, `start_from`, `Run.replay`) run large grids of typed equations as native code, built first with the installed Rust toolchain if it is not in the cache ([ADR 0089](docs/decisions/0089-native-code-for-typed-equations.md)). The results are the same; a warning says where native code cannot be had.
 - A model whose explicit method (`euler`, `rk4`) takes steps too long for how fast its equations settle, as on a fine grid with diffusion, says so when it loads and runs: the longest stable step, and the implicit methods that have no such limit ([ADR 0060](docs/decisions/0060-arrays-in-typed-equations.md)).
@@ -338,6 +339,10 @@ All notable user-visible changes are recorded here. The format follows [Keep a C
 
 ### Fixed
 
+- After choosing a copy for an edit inside a used model that then did not load, trying again failed looking for the copy; the question is asked again.
+- Opening the same built-in example in two windows at once could fail on a file half written.
+- The Overview of a used model whose file was edited in the app shows it as edited, not as last saved.
+- Equations edited inside a used model in another folder find the files they name beside that model.
 - A model used on its user's clock may hold a study of a model defined in its own file; it did not load, saying the study names no model.
 - A model used on its user's clock from another folder finds the files beside itself that its equations (`start … = file`, `param … = file`) and studies name; they were looked for in the user's folder.
 - The empty Controls pane says to pin a value in Definitions or the Overview, not in the removed Inspector.

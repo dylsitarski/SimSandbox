@@ -163,17 +163,17 @@ impl SimApp {
                 owner
             }
         };
-        // At the model's own level, where Definitions shows blocks.
-        self.diagram.inside.clear();
-        let top = owner.split('/').next().unwrap_or("").to_string();
-        if top.is_empty() {
+        if owner.is_empty() {
             // The model's own: its definition is shown with nothing
-            // selected.
+            // selected, at its own level.
+            if !self.diagram.inside.is_empty() {
+                self.diagram.enter(Vec::new());
+            }
             self.diagram.canvas.selected = None;
             self.inspected_view = None;
             self.focus = Some(Focus::Pane(crate::dock::Pane::Definitions));
         } else {
-            self.show_definition(&top);
+            self.show_definition(&owner);
         }
     }
 }

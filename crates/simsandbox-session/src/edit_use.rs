@@ -107,6 +107,20 @@ pub fn model_at(
         .ok_or_else(|| "no model used".into())
 }
 
+/// The model the use (or study) at `path` reads, as [`model_at`], and
+/// where an edit of the original goes.
+pub fn level_at(
+    top: &ModelFile,
+    folder: Option<&Path>,
+    path: &[String],
+) -> Result<(ModelFile, Target), String> {
+    let (chain, target) = walk(top, folder, path)?;
+    let (mut model, inner) = chain.last().cloned().ok_or("no model used")?;
+    // Where the files it names are found.
+    model.folder = inner;
+    Ok((model, target))
+}
+
 /// How many uses in `top` (at any depth of its definitions) name the
 /// definition `target` edits, when it is one of the model open.
 pub fn uses_of(top: &ModelFile, target: &Target) -> usize {

@@ -164,9 +164,6 @@ pub fn render_definition(
     // Loaded once for the block's pictures, then again with them as the
     // only views, so the session records what they read from the start.
     let first = Session::load(title, text, registry)?;
-    if !first.file.blocks.iter().any(|b| b.name == block) {
-        return Err(format!("the model has no block '{block}' at its top level"));
-    }
     // A mechanism as its sketch at the start pose, with names (ADR 0116
     // point 3).
     let d = crate::definition::definition(&first, block)?;
@@ -174,15 +171,7 @@ pub fn render_definition(
         if let Some(e) = d["sketch_error"].as_str() {
             return Err(format!("'{block}' has no sketch: {e}"));
         }
-        let entry = first.file.blocks.iter().find(|b| b.name == block);
-        let rows = entry.map(|b| b.bodies.clone()).unwrap_or_default();
-        let params = first.params();
-        let sketch = crate::definition::sketch(block, &rows, |name| {
-            params
-                .iter()
-                .find(|r| r.owner == block && r.name == name)
-                .map(|r| r.value)
-        })?;
+        let sketch = serde_json::from_value(d["sketch"].clone()).map_err(|e| e.to_string())?;
         return Ok(paint(o, |ui| crate::sketch_paint::show(ui, &sketch)));
     }
     let prefix = format!("{block}/");

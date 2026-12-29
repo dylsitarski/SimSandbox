@@ -92,3 +92,50 @@ fn a_mechanism_opens_in_its_sketcher_at_the_start_pose() {
     assert!(sk["joints"][1]["track"].is_null());
     assert!(sk["gravity"].as_f64().unwrap() > 9.0);
 }
+
+#[test]
+fn a_block_inside_a_used_model_is_named_by_its_path() {
+    // ADR 0118: its definition with this use's values, and where it is
+    // written.
+    let s = session("Platoon");
+    let d = definition(&s, "car2/car").unwrap();
+    assert_eq!(d["kind"], "equations");
+    assert_eq!(d["block"], "car2/car");
+    assert_eq!(
+        d["written"],
+        serde_json::json!({"inside": "car2", "model": "follower", "uses": 3})
+    );
+    let lines = d["lines"].as_array().unwrap();
+    let c = lines.iter().find(|l| l["name"] == "c").unwrap();
+    let row = s
+        .params()
+        .into_iter()
+        .find(|r| r.key == "car2/car.c")
+        .unwrap();
+    assert_eq!(c["value"], row.value);
+    // An output now, and an input by what its wire carries.
+    for l in lines
+        .iter()
+        .filter(|l| l["what"] == "input" || l["what"] == "defined")
+    {
+        assert!(l["value"].is_number(), "{l}");
+    }
+    for (name, says) in [
+        ("car2/nothing", "no block 'nothing' in car2"),
+        ("nobody/car", "no model used as 'nobody'"),
+    ] {
+        assert_eq!(definition(&s, name).unwrap_err(), says);
+    }
+    // The model a study studies does not run here: values as written.
+    let s = session("Tuning");
+    let d = definition(&s, "tuning/car").unwrap();
+    assert_eq!(d["written"]["inside"], "tuning");
+    let m = d["lines"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|l| l["name"] == "m")
+        .unwrap()
+        .clone();
+    assert!(m["value"].as_f64().unwrap() > 1.0, "{m}");
+}

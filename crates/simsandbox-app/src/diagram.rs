@@ -69,8 +69,7 @@ pub enum Outcome {
         key: String,
         value: f64,
     },
-    /// Open a block's definition: `"block"`, or inside a subsystem
-    /// `"subsystem::block"`.
+    /// Open a block's definition, by its path (`car1/car` inside a use).
     Open(String),
     Error(String),
 }
@@ -202,17 +201,12 @@ impl DiagramTab {
                     ui.strong(name);
                 }
             }
-            match self.choices.get(&self.inside) {
-                Some(Target { file: Some(f), .. }) => {
-                    ui.weak(format!("· editing {}", f.display()));
-                }
-                Some(_) => {
-                    ui.weak("· editing a model defined in this file");
-                }
-                None => {
-                    ui.weak("· a used model: the first edit asks where it goes");
-                }
-            }
+            let go = self.edits_go(&self.inside);
+            let go = go.as_deref();
+            ui.weak(format!(
+                "· {}",
+                go.unwrap_or("a used model: the first edit asks where it goes")
+            ));
             // A model defined in this file is renamed here; its uses
             // follow (ADR 0068).
             let defined = match self.inside.as_slice() {
@@ -305,16 +299,12 @@ impl DiagramTab {
                 continue;
             }
             if let Request::Open(name) = r {
-                let study = d
-                    .node(&name)
-                    .is_some_and(|k| d.nodes[k].type_name == simsandbox_file::STUDY);
                 match d.node(&name).map(|k| d.nodes[k].kind) {
                     Some(NodeKind::Use) => opened = Some(name),
-                    // A study opens to the model it studies (ADR 0070).
-                    Some(NodeKind::Block) if study => opened = Some(name),
-                    // A block's equations, edited where it is (ADR 0068).
+                    // A block's definition; a study's enters its model
+                    // (ADR 0118).
                     Some(NodeKind::Block) => {
-                        out.push(Outcome::Open(format!("{}::{name}", self.inside.join("/"))))
+                        out.push(Outcome::Open(format!("{}/{name}", self.inside.join("/"))))
                     }
                     _ => {}
                 }
@@ -323,7 +313,6 @@ impl DiagramTab {
         if !edits.is_empty() {
             out.extend(self.begin_edit(edits, registry, current));
         }
-        out.extend(self.question(ui, registry, current));
         if let Some(name) = opened {
             self.inside.push(name);
             self.inside_cache = None;
@@ -421,14 +410,17 @@ impl DiagramTab {
         out
     }
 
+    /// Where edits of the model used at `path` go, once answered.
+    pub(crate) fn edits_go(&self, path: &[String]) -> Option<String> {
+        self.choices.get(path).map(|t| match &t.file {
+            Some(f) => format!("editing {}", f.display()),
+            None => "editing a model defined in this file".to_string(),
+        })
+    }
+
     /// The edit question (ADR 0066 step 4c), while edits inside a used
-    /// model wait for it.
-    fn question(
-        &mut self,
-        ui: &mut egui::Ui,
-        registry: &Registry,
-        current: &dyn Fn() -> Result<String, String>,
-    ) -> Vec<Outcome> {
+    /// model wait for it: its answer once given, `None` in it to cancel.
+    pub(crate) fn question(&mut self, ctx: &egui::Context) -> Option<Option<How>> {
         let Some(Asking {
             name,
             definition,
@@ -436,7 +428,7 @@ impl DiagramTab {
             ..
         }) = &mut self.asking
         else {
-            return Vec::new();
+            return None;
         };
         let definition = definition.clone();
         let asked_path = path.clone();
@@ -444,7 +436,7 @@ impl DiagramTab {
         let mut cancel = false;
         let shown = asked_path.join(" › ");
         let folder = self.folder.clone();
-        egui::Modal::new(egui::Id::new("edit-used-model")).show(ui.ctx(), |ui| {
+        egui::Modal::new(egui::Id::new("edit-used-model")).show(ctx, |ui| {
             ui.set_max_width(420.0);
             ui.heading(format!("Edit {shown}"));
             let (says, original, hover) = match &definition {
@@ -491,14 +483,27 @@ impl DiagramTab {
             }
         });
         if cancel {
-            self.asking = None;
-            self.inside_cache = None;
-            return Vec::new();
+            return Some(None);
         }
-        let Some(how) = how else {
+        how.map(Some)
+    }
+
+    /// Drop the edits waiting for the edit question.
+    pub(crate) fn drop_asked(&mut self) {
+        self.asking = None;
+        self.inside_cache = None;
+    }
+
+    /// Carry out the answer `how` for the edits waiting for it.
+    pub(crate) fn answer_asked(
+        &mut self,
+        how: How,
+        registry: &Registry,
+        current: &dyn Fn() -> Result<String, String>,
+    ) -> Vec<Outcome> {
+        let Some(Asking { edits, path, .. }) = self.asking.take() else {
             return Vec::new();
         };
-        let Asking { edits, path, .. } = self.asking.take().expect("asking");
         // Asked inside a used model, or from an outline on the model's
         // level (ADR 0066 step 4d): answered for that use.
         let here = std::mem::replace(&mut self.inside, path);
@@ -533,7 +538,12 @@ impl DiagramTab {
             Ok(target) => {
                 self.edited = edited;
                 self.choices.insert(self.inside.clone(), target.clone());
-                self.edit_inside(Some(top), &target, edits, registry, current)
+                let out = self.edit_inside(Some(top), &target, edits, registry, current);
+                // Not applied: nor is the answer, whose copy was not made.
+                if !out.iter().any(|o| matches!(o, Outcome::Apply { .. })) {
+                    self.choices.remove(&self.inside);
+                }
+                out
             }
             Err(e) => {
                 self.restore();
@@ -640,12 +650,16 @@ impl DiagramTab {
             }
         };
         let mut notes = Vec::new();
-        for e in &edits {
-            match apply_in(&mut model, &Scope::Model, registry, e) {
-                Ok(note) => notes.push(note),
-                Err(err) => out.push(Outcome::Error(err)),
+        // The files its blocks name are found from its own folder.
+        let folder = model.folder.clone().or_else(|| self.folder.clone());
+        simsandbox_core::reading::in_folder(folder.as_deref(), || {
+            for e in &edits {
+                match apply_in(&mut model, &Scope::Model, registry, e) {
+                    Ok(note) => notes.push(note),
+                    Err(err) => out.push(Outcome::Error(err)),
+                }
             }
-        }
+        });
         if notes.is_empty() {
             self.restore();
             return out;
@@ -1032,7 +1046,6 @@ impl DiagramTab {
                     self.enter(name.split('/').map(str::to_string).collect());
                     return out;
                 }
-                // A block inside an expanded use: `use/path::block`.
                 // A filter, a probe or the recorder: its settings in
                 // Definitions (ADR 0118 point 6).
                 Some(n)
@@ -1043,22 +1056,14 @@ impl DiagramTab {
                 {
                     out.push(Outcome::Open(name))
                 }
-                Some(n) if n.kind == NodeKind::Block => {
-                    out.push(Outcome::Open(match name.rsplit_once('/') {
-                        Some((path, block)) => format!("{path}::{block}"),
-                        None => name,
-                    }))
-                }
+                // A block, also inside an expanded use (`use/block`).
+                Some(n) if n.kind == NodeKind::Block => out.push(Outcome::Open(name)),
                 _ => {}
             }
         }
         if expand_changed {
             self.cache = None;
             out.push(Outcome::Expanded(self.expanded.clone()));
-        }
-        // The edit question for edits made inside an outline.
-        if self.asking.is_some() {
-            out.extend(self.question(ui, registry, current));
         }
         if let Some((name, to)) = moves.pop() {
             out.extend(self.move_use(&name, to, registry, current));

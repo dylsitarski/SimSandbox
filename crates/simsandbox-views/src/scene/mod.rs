@@ -28,8 +28,8 @@ pub mod geometry;
 pub mod spec;
 
 use crate::builtin::scroll_to_zoom;
+use crate::comes_from;
 use crate::history::Stamp;
-use crate::node_of;
 use crate::view::{Available, Settings, View, ViewInput, ViewRegistry, ViewType};
 use egui::{epaint::Mesh, Pos2, Shape, Stroke};
 use egui_plot::{Plot, PlotBounds, PlotGeometry, PlotItem, PlotItemBase, PlotPoint, PlotTransform};
@@ -305,7 +305,7 @@ impl View for SceneView {
                 for i in kept.placed.iter().filter(|i| {
                     scene
                         .selects(i.layer)
-                        .is_some_and(|n| node_of(&n) == selected)
+                        .is_some_and(|n| comes_from(&n, selected))
                 }) {
                     let [lo, hi] = i.shape.moved(view).bounds();
                     let pad = 3.0 / scale.max(f64::MIN_POSITIVE);

@@ -103,21 +103,27 @@ pub(super) fn by_intent(
 }
 
 impl SimApp {
-    /// The model's own card, for what each of its blocks does: built when
-    /// the file changes.
-    pub(super) fn top_card(&mut self) -> Option<Value> {
+    /// The card of the model itself (`part` empty) or of the one used at
+    /// the path `part`, for what each of its blocks does: built when the
+    /// file changes.
+    pub(super) fn card_of(&mut self, part: &str) -> Option<Value> {
         let live = self.session.as_ref()?;
         let m = live.model();
-        if let Some((file, card)) = &self.top_card {
-            if *file == m.file {
+        if let Some((file, p, card)) = &self.top_card {
+            if *file == m.file && p == part {
                 return Some(card.clone());
             }
         }
         let summaries = simsandbox_session::card::type_summaries(&self.registry);
+        let asked = part.to_string();
         let card = live
-            .call(move |s, _| simsandbox_session::card::card(s, &|t| summaries.get(t).cloned()))
+            .call(move |s, _| {
+                // The inside of a study has none: it does not run here.
+                let of = |t: &str| summaries.get(t).cloned();
+                simsandbox_session::card::card_at(s, &of, &asked, 1).unwrap_or_default()
+            })
             .ok()?;
-        self.top_card = Some((m.file.clone(), card.clone()));
+        self.top_card = Some((m.file.clone(), part.to_string(), card.clone()));
         Some(card)
     }
 
@@ -125,15 +131,18 @@ impl SimApp {
     /// summary (the first sentence, the rest on hover), its method and
     /// labels, what it is solved with.
     pub(super) fn what_it_does(&mut self, ui: &mut egui::Ui, block: &str) {
-        let Some(card) = self.top_card() else {
+        let (path, name) = super::super::place::split(block);
+        let Some(card) = self.card_of(&path.join("/")) else {
             return;
         };
         let Some(part) = card["parts"]
             .as_array()
             .into_iter()
             .flatten()
-            .find(|p| p["name"] == block && p["kind"] == "block")
+            .find(|p| p["name"] == name && p["kind"] == "block")
         else {
+            // Inside a study: its interface only.
+            ui.horizontal(|ui| self.interface_menus(ui, block));
             return;
         };
         let said = part["notes"]["purpose"]
@@ -184,7 +193,9 @@ impl SimApp {
                 }
                 // Connecting by intent (ADR 0108): what fits, or a drag.
                 self.wire_into_menu(ui, block);
-                super::super::wiring::handle(ui, block);
+                if path.is_empty() {
+                    super::super::wiring::handle(ui, block);
+                }
                 plot
             })
             .inner;
@@ -333,7 +344,7 @@ mod tests {
         let ctx = egui::Context::default();
         let mut out = ctx.run_ui(egui::RawInput::default(), |ui| app.docked(ui));
         out.textures_delta.clear();
-        let card = app.top_card().unwrap();
+        let card = app.card_of("").unwrap();
         assert!(card["parts"]
             .as_array()
             .unwrap()

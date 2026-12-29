@@ -1,53 +1,10 @@
-//! The equation editor (ADR 0017) and the Data window (ADR 0030): what
-//! edits the model's equations and its filters, and what they apply. A
-//! block's equations are edited in place in Definitions (ADR 0118 step 3);
-//! the window is for a block inside a used model.
+//! Equations as text (ADR 0017), edited in place in Definitions (ADR 0118
+//! step 3), and a cut filter's settings (ADR 0030): what edits them and
+//! what they apply.
 
 use super::*;
 
 impl SimApp {
-    /// The equation editor window (ADR 0017): a block's equations inside a
-    /// used model (`use::block`). A block of the model itself is edited in
-    /// Definitions (`equation_text`).
-    pub(super) fn equation_editor(&mut self, ctx: &egui::Context) {
-        let Some(editor) = self.editor.as_mut() else {
-            return;
-        };
-        if !editor.block.contains("::") {
-            return;
-        }
-        let title = format!("Equations of '{}'", editor.block);
-        let mut open = true;
-        let mut apply = false;
-        let mut cancel = false;
-        egui::Window::new(title)
-            .open(&mut open)
-            .default_width(520.0)
-            .show(ctx, |ui| {
-                egui::CollapsingHeader::new("How to write equations").show(ui, |ui| {
-                    ui.label(SYNTAX_HELP);
-                });
-                ui.add(
-                    egui::TextEdit::multiline(&mut editor.text)
-                        .code_editor()
-                        .desired_rows(12)
-                        .desired_width(f32::INFINITY),
-                );
-                if let Some(e) = &editor.error {
-                    ui.colored_label(ui.visuals().error_fg_color, e);
-                }
-                ui.horizontal(|ui| {
-                    apply = ui.button("Apply").clicked();
-                    cancel = ui.button("Cancel").clicked();
-                });
-            });
-        if cancel || !open {
-            self.editor = None;
-        } else if apply {
-            self.apply_equations();
-        }
-    }
-
     /// A block's equations as text, in place in Definitions (ADR 0118
     /// step 3): the syntax help, the text, a mistake shown at its line,
     /// Apply and Cancel.
@@ -114,39 +71,26 @@ impl SimApp {
         let lines: Vec<String> = editor.text.lines().map(str::to_string).collect();
         let block = editor.block.clone();
         // Inside a used model: an edit there, which may ask where it goes
-        // (ADR 0068).
-        if let Some((path, inner)) = block.split_once("::") {
-            let Some(live) = &self.session else {
+        // (ADR 0068). A mistake is shown first.
+        let (path, name) = super::place::split(&block);
+        if !path.is_empty() {
+            let folder = self.level(&path).and_then(|f| f.folder.clone());
+            let read = simsandbox_core::reading::in_folder(folder.as_deref(), || {
+                simsandbox_eq::EquationSet::parse(name, &lines)
+            });
+            if let Err(e) = read {
+                if let Some(ed) = self.editor.as_mut() {
+                    ed.error = Some(e.to_string());
+                }
                 return;
-            };
-            let m = live.model();
-            let (speed, views, layout) = (self.speed, self.views.entries(), self.layout());
-            let current = || {
-                let (views, layout) = (views.clone(), layout.clone());
-                live.call(move |s, _| s.save_json_with(speed, Some(views), Some(layout)))?
-            };
-            self.diagram.inside = path.split('/').map(str::to_string).collect();
+            }
+            let before = self.error.take();
             let edit = Edit::SetEquations {
-                block: inner.to_string(),
+                block: name.to_string(),
                 equations: lines,
             };
-            let outcomes = self
-                .diagram
-                .begin_edit(vec![edit], &self.registry, &current);
-            let previous_error = self.error.take();
-            self.diagram_outcomes(&m, outcomes);
-            match self.error.take() {
-                Some(e) => {
-                    self.error = previous_error;
-                    if let Some(ed) = self.editor.as_mut() {
-                        ed.error = Some(e);
-                    }
-                }
-                None => {
-                    self.editor = None;
-                    self.log.info("Equations applied");
-                }
-            }
+            self.edit_in(&path, vec![edit]);
+            self.equations_settled(before);
             return;
         }
         let result = self.edited_model(&block, lines);
@@ -161,16 +105,25 @@ impl SimApp {
         };
         let previous_error = self.error.take();
         self.open_text(&title, &text);
-        match self.error.take() {
-            Some(e) => {
-                self.error = previous_error;
-                if let Some(ed) = self.editor.as_mut() {
-                    ed.error = Some(e);
-                }
-            }
-            None => {
-                self.editor = None;
-                self.log.info("Equations applied");
+        self.equations_settled(previous_error);
+    }
+
+    /// After applying the editor's equations: a mistake goes under their
+    /// text (the app's own error is `before` again); applied, the sheet is
+    /// back; waiting for the edit question, the text stays.
+    pub(super) fn equations_settled(&mut self, before: Option<String>) {
+        let mistake = self.error.take();
+        let waiting = self.diagram.asking.is_some();
+        if mistake.is_none() && !waiting {
+            self.editor = None;
+            self.log.info("Equations applied");
+            return;
+        }
+        self.error = before;
+        if let Some(ed) = self.editor.as_mut() {
+            ed.waiting = waiting;
+            if mistake.is_some() {
+                ed.error = mistake;
             }
         }
     }
@@ -243,14 +196,15 @@ impl CutEdit {
     }
 }
 
-/// The equation editor: for a new model (`block` is `None`) or for a block
-/// of the open model.
+/// A block's equations being edited as text.
 pub(super) struct Editor {
-    /// The block whose equations these are: `use/path::block` inside a
-    /// used model (the window), else a block of the model (Definitions).
+    /// The block whose equations these are, by its path (`car1/car` inside
+    /// a used model).
     pub(super) block: String,
     pub(super) text: String,
     pub(super) error: Option<String>,
+    /// Applied, and waiting for the edit question's answer.
+    pub(super) waiting: bool,
 }
 
 /// The id of the equation text in Definitions: one at a time.

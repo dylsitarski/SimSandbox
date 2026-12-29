@@ -59,6 +59,7 @@ fn editor(block: &str, text: &str) -> Option<Editor> {
         block: block.to_string(),
         text: text.into(),
         error: None,
+        waiting: false,
     })
 }
 
@@ -720,7 +721,7 @@ fn a_block_picked_in_a_model_expanded_in_place_shows_its_values() {
 }
 
 /// The text a frame of `draw` paints, in one string.
-fn painted(app: &mut SimApp, draw: impl Fn(&mut SimApp, &mut egui::Ui)) -> String {
+pub(super) fn painted(app: &mut SimApp, draw: impl Fn(&mut SimApp, &mut egui::Ui)) -> String {
     fn walk(shape: &egui::Shape, out: &mut String) {
         match shape {
             egui::Shape::Text(t) => {
@@ -773,9 +774,6 @@ fn equations_are_edited_in_place_in_definitions() {
     ] {
         assert!(shown.contains(said), "{said} not in:\n{shown}");
     }
-    // Not in a window as well.
-    let windows = painted(&mut app, |app, ui| app.equation_editor(ui.ctx()));
-    assert!(!windows.contains("Equations of"), "{windows}");
     // A mistake: the text kept, the mistake shown at its line.
     app.apply_equations();
     let e = app.editor.as_ref().unwrap().error.clone().unwrap();
@@ -1181,7 +1179,9 @@ fn definitions_draws_a_use_and_a_block_inside_one_with_computed_values() {
     app.diagram.inside = vec!["car1".into()];
     app.diagram.canvas.selected = Some(Selection::Block("car".into()));
     let inside = painted(&mut app, |app, ui| app.definitions_tab(ui));
-    assert!(inside.contains("Selected: car in car1"), "{inside}");
+    for said in ["car", "in car1", "used 3 times", "dv/dt = (F - c*v)/m"] {
+        assert!(inside.contains(said), "{said} not in:\n{inside}");
+    }
     assert!(app.error.is_none(), "{:?}", app.error);
 }
 
@@ -1809,10 +1809,11 @@ fn models_are_made_opened_and_edited_from_the_canvas() {
     assert!(app.error.is_none(), "{:?}", app.error);
     let m = app.session.as_ref().unwrap().model();
     assert!(m.params.iter().any(|r| r.key == "group1/body.m"));
-    // And the equation editor works on a block inside it.
-    app.open_block(&m, "group1::body");
-    let ed = app.editor.as_mut().unwrap();
-    ed.text = ed.text.replace("(F - c*v)/m", "(F - drag2*c*v)/m");
+    // And its equations are edited in Definitions (ADR 0118).
+    app.show_definition("group1/body");
+    let text = app.entry_of("group1/body").unwrap().equations.join("\n");
+    let text = text.replace("(F - c*v)/m", "(F - drag2*c*v)/m");
+    app.editor = editor("group1/body", &text);
     app.apply_equations();
     assert!(app.error.is_none(), "{:?}", app.error);
     assert!(app.editor.is_none(), "applied");

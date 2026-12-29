@@ -338,6 +338,8 @@ impl SimApp {
                 self.overview = None;
                 self.overview_part.clear();
                 self.top_card = None;
+                self.definition = None;
+                self.level = None;
                 self.dock_settled = None;
                 self.probe_dir = None;
                 for p in popped {
