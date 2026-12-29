@@ -16,6 +16,7 @@
 use crate::{Binding, SceneLayer, SceneSettings, SceneValue, ViewEntry};
 use serde::Deserialize;
 use serde_json::Value;
+use simsandbox_core::units::Unit;
 use std::collections::BTreeMap;
 
 /// A scene's layer drawing a template.
@@ -32,8 +33,8 @@ const MAX_DEPTH: usize = 16;
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Input {
-    /// The unit it is meant in, as written (`m`); documentation and, for
-    /// what it reaches, checked where it is drawn.
+    /// The unit it is meant in, as written (`m`): what is bound to it is
+    /// in this unit ([`expand_checked`]). Empty: any.
     #[serde(default)]
     pub unit: String,
     /// `scalar` (a signal, or a number), `rows` (a quantity over a
@@ -129,6 +130,9 @@ impl Template {
                     i.kind,
                     KINDS.join(", ")
                 )));
+            }
+            if !i.unit.is_empty() {
+                Unit::parse(&i.unit).map_err(|e| at(format!("inputs.{n}.unit: {e}")))?;
             }
         }
         for (n, p) in &params {
@@ -355,12 +359,29 @@ pub fn expand_all(views: &[ViewEntry], templates: &BTreeMap<String, Value>) -> V
 /// The view `v` draws, its templates (from `templates`, a file's) put in
 /// place; `v` itself if it uses none.
 pub fn expand(v: &ViewEntry, templates: &BTreeMap<String, Value>) -> Result<ViewEntry, String> {
-    expand_at(v, templates, 0)
+    expand_at(v, templates, &|_| None, 0)
 }
+
+/// [`expand`], refusing a template input bound to a signal or parameter in
+/// another unit than it declares (ADR 0113 point 4), at its path. Nothing
+/// is converted, as nothing is in a scene: `cm` does not fit `m`.
+/// `unit_of` gives a signal's or parameter's unit, `None` where it is
+/// unknown, and then nothing is refused.
+pub fn expand_checked(
+    v: &ViewEntry,
+    templates: &BTreeMap<String, Value>,
+    unit_of: UnitOf<'_>,
+) -> Result<ViewEntry, String> {
+    expand_at(v, templates, unit_of, 0)
+}
+
+/// The unit of a signal or parameter by name, if known.
+pub type UnitOf<'a> = &'a dyn Fn(&str) -> Option<String>;
 
 fn expand_at(
     v: &ViewEntry,
     templates: &BTreeMap<String, Value>,
+    unit_of: UnitOf<'_>,
     depth: usize,
 ) -> Result<ViewEntry, String> {
     if depth > MAX_DEPTH {
@@ -390,6 +411,7 @@ fn expand_at(
             bind_params(&t, &v.params, &mut env, "params")?;
             by_name(&t, name, &mut env);
             unbound(&t, &env, "bind")?;
+            units_fit(&t, &env, unit_of, "bind")?;
             let mut view = within(substitute(&t, &env)?, name);
             view.canvas = v.canvas;
             view.camera = v.camera.or(view.camera);
@@ -399,7 +421,7 @@ fn expand_at(
         }
     };
     if out.type_name == SCENE {
-        out.scene = expand_layers(&out.scene, templates, depth)?;
+        out.scene = expand_layers(&out.scene, templates, unit_of, depth)?;
     }
     Ok(out)
 }
@@ -408,6 +430,7 @@ fn expand_at(
 fn expand_layers(
     scene: &SceneSettings,
     templates: &BTreeMap<String, Value>,
+    unit_of: UnitOf<'_>,
     depth: usize,
 ) -> Result<SceneSettings, String> {
     if depth > MAX_DEPTH {
@@ -474,6 +497,7 @@ fn expand_layers(
         bind_params(&t, &params, &mut env, &format!("layers[{k}].params"))?;
         by_name(&t, &template, &mut env);
         unbound(&t, &env, &format!("layers[{k}].bind"))?;
+        units_fit(&t, &env, unit_of, &format!("layers[{k}].bind"))?;
         if let Some(g) = &layer.grab {
             return Err(at(format!(
                 ".grab: '{g}': a template's own layers grab; bind its pointer input"
@@ -483,6 +507,7 @@ fn expand_layers(
         let inner = expand_layers(
             &within(substitute(&t, &env)?, &template).scene,
             templates,
+            unit_of,
             depth + 1,
         )
         .map_err(|e| at(format!(" ({template}): {e}")))?;
@@ -663,6 +688,43 @@ fn unbound(t: &Template, env: &BTreeMap<String, SceneValue>, at: &str) -> Result
         )),
         None => Ok(()),
     }
+}
+
+/// Every input that declares a unit is bound to a number or to a signal or
+/// parameter in that unit; one without a unit takes any.
+fn units_fit(
+    t: &Template,
+    env: &BTreeMap<String, SceneValue>,
+    unit_of: UnitOf<'_>,
+    at: &str,
+) -> Result<(), String> {
+    for (k, i) in &t.inputs {
+        if i.unit.is_empty() || i.kind == "pointer" {
+            continue;
+        }
+        let Some(SceneValue::Name(name)) = env.get(k) else {
+            continue;
+        };
+        let Some(given) = unit_of(name) else {
+            continue;
+        };
+        let fits = match (Unit::parse(&i.unit), Unit::parse(&given)) {
+            (Ok(a), Ok(b)) => a.same_as(&b),
+            _ => i.unit == given,
+        };
+        if !fits {
+            let is = match given.as_str() {
+                "" => "has no unit".to_string(),
+                u => format!("is in {u}"),
+            };
+            return Err(format!(
+                "{at}.{k}: '{name}' {is}; the template's input '{k}' takes {}: convert it in the \
+                 model",
+                i.unit
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// The template's view with each `$name` replaced by what `env` binds it

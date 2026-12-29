@@ -8,7 +8,9 @@
 //!
 //! What it does is set by [`set_mode`], or `SIMSANDBOX_NATIVE`: `off`;
 //! `cache`, use libraries already built (the default); `build`, also build
-//! the missing ones in the background (the app's default).
+//! the missing ones in the background (the app's default). [`ask`] goes
+//! further, for a run told to use native code (`--native`, `native=True`):
+//! the missing ones are built and waited for before the model runs.
 //!
 //! Loading a library runs its code, so the cache is trusted like any
 //! folder of programs ([ADR 0096](../../../docs/decisions/0096-the-native-cache.md)):
@@ -19,7 +21,7 @@
 use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, Sender};
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -63,8 +65,62 @@ fn from_env() -> Option<Mode> {
     }
 }
 
+/// How many now ask for native code ([`ask`]).
+static ASKED: AtomicUsize = AtomicUsize::new(0);
+
+/// Whether one that asked could not have a library built, for want of a
+/// toolchain.
+static NO_TOOLCHAIN: AtomicBool = AtomicBool::new(false);
+
+/// Until [`asked_done`], build the libraries models want and wait for each
+/// as the model is made, so that its run is native from the first step,
+/// whatever [`set_mode`] and `SIMSANDBOX_NATIVE` say. For the whole
+/// process: what else runs meanwhile gets native code too, with the same
+/// results.
+pub fn ask() {
+    if ASKED.fetch_add(1, Ordering::Relaxed) == 0 {
+        NO_TOOLCHAIN.store(false, Ordering::Relaxed);
+    }
+}
+
+/// End what [`ask`] began. Says why code asked for is not native, if any.
+pub fn asked_done() -> Vec<String> {
+    let _ = ASKED.try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1));
+    let mut why = Vec::new();
+    if NO_TOOLCHAIN.load(Ordering::Relaxed) {
+        why.push(
+            "native code asked for, but no Rust toolchain (cargo and rustc) was found to build \
+             it: ran compiled, with the same results"
+                .to_string(),
+        );
+    }
+    if let Ok(all) = libraries().lock() {
+        let mut failed: Vec<String> = all
+            .values()
+            .filter_map(|l| match l.state() {
+                State::Failed(e) => Some(format!(
+                    "native code asked for, but not used for {}: {e}; ran compiled, with the same \
+                     results",
+                    l.name
+                )),
+                _ => None,
+            })
+            .collect();
+        failed.sort();
+        why.extend(failed);
+    }
+    why
+}
+
+fn asked() -> bool {
+    ASKED.load(Ordering::Relaxed) > 0
+}
+
 /// What native code does now.
 pub fn mode() -> Mode {
+    if asked() {
+        return Mode::Build;
+    }
     if let Some(m) = from_env() {
         return m;
     }
@@ -363,8 +419,18 @@ pub fn wait(timeout: std::time::Duration) -> bool {
 }
 
 /// The library for a program's phases, if native code is on and it can be
-/// had: loaded from the cache, or (in [`Mode::Build`]) being built.
+/// had: loaded from the cache, or (in [`Mode::Build`]) being built; built,
+/// for one that asked ([`ask`]).
 pub fn library(views: &[PhaseView]) -> Option<Arc<Library>> {
+    let lib = find_or_build(views)?;
+    // A build ends: cargo's own, whether or not it succeeds.
+    while asked() && lib.loaded.get().is_none() {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    Some(lib)
+}
+
+fn find_or_build(views: &[PhaseView]) -> Option<Arc<Library>> {
     let mode = mode();
     if mode == Mode::Off || views.is_empty() {
         return None;
@@ -403,6 +469,9 @@ pub fn library(views: &[PhaseView]) -> Option<Arc<Library>> {
             })
             .ok()?;
     } else {
+        if asked() {
+            NO_TOOLCHAIN.store(true, Ordering::Relaxed);
+        }
         return None;
     }
     libraries().lock().ok()?.insert(name, Arc::clone(&lib));

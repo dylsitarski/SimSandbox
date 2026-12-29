@@ -58,6 +58,7 @@ impl SampleHold {
             },
             method: MethodSpec {
                 name: "hold".into(),
+                stable_to: None,
                 labels: MethodLabels {
                     speed: SpeedClass::RealTime,
                     accuracy: AccuracyClass::Quantitative,

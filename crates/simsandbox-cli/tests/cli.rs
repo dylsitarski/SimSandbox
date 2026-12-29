@@ -1018,3 +1018,111 @@ fn the_cartpole_in_three_parts_runs_as_in_one() {
         }
     }
 }
+
+/// What an agent's parts reach inside a separate model file is a problem
+/// for `--agent` (ADR 0110 point 7), and a warning for anyone else.
+#[test]
+fn check_for_an_agent_refuses_reaching_inside_a_model_file() {
+    let used = scratch(
+        "reached.ssbx.json",
+        r#"{"format": 1, "blocks": [{"name": "s", "type": "eq.equations",
+            "equations": ["param k = 4", "state x = 1", "dx/dt = -k*x"]}]}"#,
+    );
+    let file = PathBuf::from(&used);
+    let file = file.file_name().unwrap().to_str().unwrap();
+    let model = |agent: bool| {
+        format!(
+            r#"{{"format": 1, "run": {{"t_end": 0.3}}, "blocks": [
+                {{"name": "a", "file": "{file}", "params": {{"s.k": 2.0}}, "agent": {agent},
+                  "notes": {{"purpose": "the part tried", "reasons": {{"s.k": "slower"}}}}}},
+                {{"name": "g", "type": "eq.equations", "equations": ["input u", "y = 2*u"]}}],
+              "connections": [{{"from": "a/s.x", "to": "g.u", "agent": {agent}}}]}}"#
+        )
+    };
+    let theirs = scratch("reaching-agent.json", &model(true));
+    let out = simsandbox(&["check", &theirs, "--agent"]);
+    assert_eq!(out.status.code(), Some(1));
+    let report = json(&out);
+    let paths: Vec<&str> = report["errors"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["path"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        paths,
+        ["blocks[0].params.s.k", "connections[0].from"],
+        "{report}"
+    );
+    assert_eq!(report["agent"]["reaching"], 2);
+    let warned = |report: &Value| {
+        let all = report["warnings"].to_string();
+        all.matches("inside the model file").count()
+    };
+    assert_eq!(warned(&report), 0, "said once: {report}");
+    // Without --agent, and for a person's parts with it: warnings.
+    let person = scratch("reaching-person.json", &model(false));
+    for args in [vec!["check", &theirs], vec!["check", &person, "--agent"]] {
+        let out = simsandbox(&args);
+        let report = json(&out);
+        assert!(out.status.success(), "{report}");
+        assert_eq!(warned(&report), 2, "{report}");
+    }
+}
+
+/// `--native` builds what a run needs before it starts (ADR 0089 point 1),
+/// changes no result, and says so where it cannot.
+#[test]
+fn native_code_is_built_for_the_run_that_asks() {
+    let cache = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("native-cache-{}", std::process::id()));
+    let cache = cache.to_string_lossy().into_owned();
+    let run = |args: &[&str], path: Option<&str>| {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_simsandbox"));
+        // The option wins over the variable.
+        c.args(args)
+            .env("SIMSANDBOX_CACHE", &cache)
+            .env("SIMSANDBOX_NATIVE", "off");
+        if let Some(p) = path {
+            c.env("PATH", p);
+        }
+        c.output().expect("the binary runs")
+    };
+    let model = scratch(
+        "native.json",
+        r#"{"format": 1, "run": {"dt": 0.1, "t_end": 0.5}, "blocks": [{"name": "heat",
+            "type": "eq.equations", "method": {"name": "rk4"}, "equations": [
+            "grid x [m] = 0 .. 1, 64", "grid y [m] = 0 .. 1, 64", "param a [m^2/s] = 1e-4", "param p [m] = 0.5", "param q [m] = 0.3", "param w [m] = 0.1",
+            "state u[x, y] = exp(-((x - p)^2 + (y - q)^2)/w^2)",
+            "du/dt = a*lap(u)", "level = mean(u)"]}]}"#,
+    );
+    let plain = run(&["run", &model], None);
+    assert!(
+        plain.status.success(),
+        "{}",
+        String::from_utf8_lossy(&plain.stderr)
+    );
+    // Without a toolchain: said, and run all the same.
+    let bare = run(&["--native", "run", &model], Some("/nonexistent"));
+    let said = String::from_utf8_lossy(&bare.stderr).into_owned();
+    assert!(
+        bare.status.success() && said.contains("no Rust toolchain"),
+        "{said}"
+    );
+    assert_eq!(bare.stdout, plain.stdout);
+    let has_cargo = Command::new("cargo").arg("--version").output();
+    if !has_cargo.is_ok_and(|o| o.status.success()) {
+        eprintln!("no cargo: native code not tested");
+        return;
+    }
+    let native = run(&["run", &model, "--native"], None);
+    let said = String::from_utf8_lossy(&native.stderr).into_owned();
+    assert!(
+        native.status.success() && !said.contains("native code"),
+        "{said}"
+    );
+    assert_eq!(native.stdout, plain.stdout, "the same bits");
+    let report = json(&run(&["check", &model, "--native"], None));
+    assert_eq!(report["code"]["heat"], "native", "{report}");
+    let _ = std::fs::remove_dir_all(&cache);
+}

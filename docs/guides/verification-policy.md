@@ -32,6 +32,7 @@ AI-written numerical code can look right and be subtly wrong: lost conservation,
 | Cart-pole with a cart force, a hinge torque and a load on the pole | Its Lagrange equations written by hand | Accelerations to 1e−13 (`simsandbox-mech/tests/verification.rs`) |
 | Random trees of revolute, prismatic and fixed joints, with springs, damping and loads | The composite rigid-body algorithm with recursive Newton–Euler (O(n³), written separately) | The articulated-body algorithm to 1e−12 (`simsandbox-mech/tests/verification.rs`) |
 | A damped mass on a spring, m ẍ + c ẋ + k x = 0 | The underdamped solution | A prismatic joint with damping and stiffness, RK4 at 1 ms within 1e−12 (`simsandbox-mech/tests/verification.rs`) |
+| Heat in a closed ring and between cold ends, on a grid | The discretised equation's eigenvalues, `4 a sin²(…)/dx²` | The estimate of the fastest decay within 5% below it; the step warning given 8% past Euler's and RK4's limits, where the run blows up, and not 3% before, where it is stable (`simsandbox-eq/src/stiffness.rs`, `simsandbox-session/tests/step_notes.rs`) |
 
 Add new reference problems to this table when you introduce them. Candidates for later backends: Lotka–Volterra invariant (ODE), lid-driven cavity (CFD).
 

@@ -287,6 +287,16 @@ pub struct Available<'a> {
 }
 
 impl Available<'_> {
+    /// The unit of what a view binds as `name` (a signal, a parameter, or
+    /// a probe's recording of one), where it is known: empty for one known
+    /// to be dimensionless.
+    pub fn unit_of(&self, name: &str) -> Option<String> {
+        match split_source(name).1 {
+            TIME => Some("s".into()),
+            signal => self.meta?.known_unit(signal).map(str::to_string),
+        }
+    }
+
     /// Whether `name` can fill a slot of this kind; from a probe
     /// (`probe:NAME/signal`), whether the model has the signal.
     pub fn accepts(&self, kind: SlotKind, name: &str) -> bool {

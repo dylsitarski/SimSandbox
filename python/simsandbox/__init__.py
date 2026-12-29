@@ -78,8 +78,9 @@ def check(model: "Model | dict[str, Any] | str | os.PathLike[str]", agent: bool 
     made (``"agent": true``) does not explain itself: a model's
     description, a block's purpose (:meth:`Model.note`), a reason for
     each value set on it, a description for each parameter and input of
-    typed equations (``# …`` after its line). Agents run this before
-    handing a model over."""
+    typed equations (``# …`` after its line); or where it reaches inside
+    a separate model file instead of using what that offers (ADR 0110).
+    Agents run this before handing a model over."""
     with _in_folder(_folder(model)):
         return cast("dict[str, Any]", json.loads(_native.check(_text(model), agent)))
 
@@ -180,6 +181,23 @@ def _in_folder(folder: "str | None") -> Iterator[None]:
         yield
     finally:
         _native.set_folder(previous)
+
+
+@contextlib.contextmanager
+def _native_code(on: bool) -> Iterator[None]:
+    # Native code asked for (ADR 0089): built if missing, and waited for,
+    # as the model loads.
+    if not on:
+        yield
+        return
+    _native.native_code(True)
+    try:
+        yield
+    finally:
+        for why in _native.native_code(False):
+            import warnings as _w
+
+            _w.warn(why, stacklevel=4)
 
 
 def _folder(model: "Model | dict[str, Any] | str | os.PathLike[str]") -> "str | None":
@@ -640,6 +658,7 @@ class Model:
         inputs: "Iterable[tuple[float, str, float]] | Run | None" = None,
         signals: "Iterable[str] | None" = None,
         every: int = 1,
+        native: bool = False,
     ) -> "Results | Composed":
         """Run to ``t_end`` in steps of ``dt`` (each defaulting to the file's
         ``run`` section). A model whose only runs are its studies'
@@ -658,7 +677,13 @@ class Model:
         on its own clock and returns :class:`Composed`; given ``inputs``, it
         runs as one model on its clocks, as the app does, and returns
         :class:`Results` at every instant of any clock (keys by full name,
-        ``"slow/u.y"``)."""
+        ``"slow/u.y"``).
+
+        ``native=True`` (ADR 0089; the CLI's ``--native``) runs large grids
+        of typed equations as native code, built first with the installed
+        Rust toolchain if it is not in the cache yet (seconds, once per set
+        of equations): faster, with the same results. It warns, and runs
+        compiled, where native code cannot be had."""
         # A use names a model and has no type; a study names one too (ADR 0070).
         uses = any(("file" in b or "model" in b) and "type" not in b for b in self.data.get("blocks", []))
         if isinstance(signals, str):
@@ -671,7 +696,7 @@ class Model:
             if dt is not None:
                 raise ValueError("a model using models keeps each model's own clock: dt does not apply")
             try:
-                with _in_folder(self.folder):
+                with _in_folder(self.folder), _native_code(native):
                     return Composed(_native.run_composition(self.to_json(), t_end, sig, every))
             except ModelError as e:
                 with _in_folder(self.folder):
@@ -680,7 +705,7 @@ class Model:
         model, track = self._with_inputs(inputs)
         text = model.to_json()
         try:
-            with _in_folder(self.folder):
+            with _in_folder(self.folder), _native_code(native):
                 raw = _native.run(text, t_end, dt, track, sig, every)
         except ModelError as e:
             with _in_folder(self.folder):
@@ -811,6 +836,7 @@ class Model:
         probes: Iterable[str] | None = None,
         save: "str | os.PathLike[str] | None" = None,
         memory: float | None = None,
+        native: bool = False,
     ) -> "ProbeRun":
         """Run as the app does and return what the probes recorded
         (ADR 0062): all of them, or those named in ``probes``. ``t_end``,
@@ -818,12 +844,13 @@ class Model:
         probes that have a file (``to``) write it into that directory.
         ``memory`` is the app's memory budget in MB (1024 by default):
         probes that keep what they record by default thin past a quarter
-        of it (ADR 0062 step 5); ``ProbeRun.memory`` says what was held."""
+        of it (ADR 0062 step 5); ``ProbeRun.memory`` says what was held.
+        ``native`` is as for :meth:`run`."""
         model, track = self._with_inputs(inputs)
         text = model.to_json()
         names = None if probes is None else list(probes)
         try:
-            with _in_folder(self.folder):
+            with _in_folder(self.folder), _native_code(native):
                 raw = _native.run_probes(
                     text, t_end, dt, track, names, None if save is None else os.fspath(save),
                     memory,
@@ -1159,14 +1186,15 @@ class Model:
         self.data = json.loads(text)
         return note
 
-    def start_from(self, t: float) -> "Model":
+    def start_from(self, t: float, native: bool = False) -> "Model":
         """Run to ``t`` and return the model that starts from the state
         reached there, at time 0 (ADR 0042): e.g. a steady state from which
         to study a transient. Initial-condition parameters (``x0`` for a
         state ``x``) take the values where they can express the state;
         other blocks get a ``start`` entry with their state and tables.
-        The notes say which (``.start_notes``)."""
-        with _in_folder(self.folder):
+        The notes say which (``.start_notes``). ``native`` is as for
+        :meth:`run`."""
+        with _in_folder(self.folder), _native_code(native):
             text, notes = _native.start_from(self.to_json(), float(t))
         m = Model.from_json(text)
         m.folder = self.folder
@@ -1191,6 +1219,7 @@ class Model:
         wired: bool = False,
         inputs: "Iterable[tuple[float, str, float]] | Run | None" = None,
         views: "str | os.PathLike[str] | None" = None,
+        native: bool = False,
     ) -> bytes:
         """Run to ``t_end`` and draw the model's views (``controls.views``,
         or ``view`` alone) as a PNG, as the app shows them; with
@@ -1210,6 +1239,7 @@ class Model:
         tuples or a :class:`Run` (the CLI's ``--inputs``). ``views`` names a
         view file (``*.ssbv.json``, ADR 0113) whose views are drawn in place
         of the model's (the CLI's ``--views``); the model is left as it is.
+        ``native`` is as for :meth:`run`.
         Writes it to ``path`` if given; returns the PNG bytes."""
         if inside is not None and not diagram:
             raise ValueError("inside draws a used model's diagram: add diagram=True")
@@ -1248,7 +1278,7 @@ class Model:
                     shown = _native.apply_views(model.to_json(), f.read(), True)
                 model = Model.from_json(shown)
                 model.folder = self.folder
-            with _in_folder(self.folder):
+            with _in_folder(self.folder), _native_code(native):
                 image, warnings = _native.render(
                     model.to_json(), t_end, view, float(width), float(height), float(scale), light, track
                 )
@@ -1354,9 +1384,9 @@ class Run:
             )
         return run
 
-    def replay(self, t_end: float | None = None) -> "Results":
+    def replay(self, t_end: float | None = None, native: bool = False) -> "Results":
         """Run the model with this run's seed, settings, schedule and
-        recorded input."""
+        recorded input. ``native`` is as for :meth:`Model.run`."""
         m = self.model.copy()
         run = m.data.setdefault("run", {})
         run["seed"] = self.seed
@@ -1365,7 +1395,7 @@ class Run:
             run["t_end"] = self.t_end
         run["inputs"] = copy.deepcopy(self.inputs)
         # With inputs given, even none, a model runs as one: Results.
-        return cast(Results, m.run(t_end=t_end, inputs=self.track))
+        return cast(Results, m.run(t_end=t_end, inputs=self.track, native=native))
 
     def to_json(self, model_path: str | None = None) -> str:
         """The run file's text; ``model_path`` is the model relative to

@@ -222,7 +222,7 @@ This page is the map of every document in the repository and the rules for keepi
 | [research/2026-11-25-encapsulation-and-composition.md](research/2026-11-25-encapsulation-and-composition.md) | Research | Whether the interface work adds housekeeping, how far models are encapsulated, properties from computer science (encapsulation, presentation by level, extension, replaceable parts, replication, contracts), and structure-first against the planned direction |
 | [sessions/README.md](sessions/README.md) | Session note | Index of session notes and how to write one |
 | [sessions/_template.md](sessions/_template.md) | Session note | Template |
-| [sessions/2026-12-29-adr-status-audit.md](sessions/2026-12-29-adr-status-audit.md) | Session note | ADRs compared with STATUS.md and the code; the bodies table removed; the work found placed (ADR 0120) |
+| [sessions/2026-12-29-adr-status-audit.md](sessions/2026-12-29-adr-status-audit.md) | Session note | ADRs compared with STATUS.md and the code; the bodies table removed; the work found placed (ADR 0120); four checks built |
 | [sessions/2026-11-20-mechanism-block.md](sessions/2026-11-20-mechanism-block.md) | Session note | The mechanism block built (ADR 0103, ADR 0105): `simsandbox-mech`, the `bodies` field, the cart-pole example |
 | [sessions/2026-11-25-encapsulation.md](sessions/2026-11-25-encapsulation.md) | Session note | The interface direction revisited; ADRs 0110 (encapsulated models) and 0111 (a declarative modelling language) accepted |
 | [sessions/2026-12-08-exposure-at-the-top-level.md](sessions/2026-12-08-exposure-at-the-top-level.md) | Session note | Ports exposed to models using this one by a click at the top level too (ADR 0074 amended) |

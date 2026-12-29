@@ -269,3 +269,84 @@ fn a_model_writing_no_views_opens_with_its_blocks_pictures() {
     );
     assert_eq!(entries[1].type_name, "plot.xy");
 }
+
+/// A template's input takes what is in the unit it declares, as a wire's
+/// end does (ADR 0113 point 4), whatever the attributes it reaches take.
+#[test]
+fn a_template_input_in_another_unit_is_reported_at_its_path() {
+    let r = registry();
+    let model = |bind: Value, layered: bool| {
+        let template = json!({
+            "type": "plot.scene", "unit": "m",
+            "inputs": {"at": {"unit": "m"}, "turn": {"unit": "rad"}, "any": {}},
+            "layers": [{"draw": "points", "bind": {"x": "$at", "y": 0}}]
+        });
+        let view = if layered {
+            json!({"type": "plot.scene", "unit": "m",
+                "layers": [{"draw": "template", "name": "pic", "template": "dot", "bind": bind}]})
+        } else {
+            json!({"template": "dot", "bind": bind})
+        };
+        json!({
+            "format": 1, "run": {"dt": 0.1, "t_end": 0.2},
+            "blocks": [{"name": "b", "type": "eq.equations", "equations": [
+                "param size [m] = 1", "param tau [s] = 1", "state x [m] = 1", "dx/dt = -x/tau",
+                "speed = x/tau", "param far [km] = 1", "share = x/size"]}],
+            "templates": {"dot": template},
+            "controls": {"views": [view]}
+        })
+        .to_string()
+    };
+    let warnings = |bind: Value, layered: bool| {
+        let report = simsandbox_session::describe::check(&model(bind, layered), &r);
+        assert_eq!(report["ok"], true, "{report}");
+        report["warnings"].clone()
+    };
+    // Signals and parameters in the unit declared; an angle takes a
+    // dimensionless number; an input without a unit takes any.
+    for at in ["b.x", "b.size"] {
+        let fits = json!({"at": at, "turn": "b.share", "any": "b.speed"});
+        assert_eq!(warnings(fits.clone(), true), json!([]));
+        // A whole view binds signals only.
+        if at == "b.x" {
+            assert_eq!(warnings(fits, false), json!([]));
+        }
+    }
+    for (bind, says) in [
+        (
+            json!({"at": "b.speed", "turn": "b.share", "any": "b.x"}),
+            "layers[0].bind.at: 'b.speed' is in m/s; the template's input 'at' takes m",
+        ),
+        (
+            json!({"at": "b.far", "turn": "b.share", "any": "b.x"}),
+            "layers[0].bind.at: 'b.far' is in km; the template's input 'at' takes m",
+        ),
+        (
+            json!({"at": "b.share", "turn": "b.share", "any": "b.x"}),
+            "layers[0].bind.at: 'b.share' has no unit; the template's input 'at' takes m",
+        ),
+        // Nothing it draws reads `turn`: checked all the same.
+        (
+            json!({"at": "b.x", "turn": "b.x", "any": "b.x"}),
+            "layers[0].bind.turn: 'b.x' is in m; the template's input 'turn' takes rad",
+        ),
+    ] {
+        let w = warnings(bind, true);
+        let w = w.as_array().unwrap();
+        assert_eq!(w.len(), 1, "{w:?}");
+        let w = w[0].as_str().unwrap();
+        assert!(w.contains(says) && w.ends_with("not drawn"), "{w}");
+    }
+    let w = warnings(
+        json!({"at": "b.speed", "turn": "b.share", "any": "b.x"}),
+        false,
+    );
+    assert!(w[0].as_str().unwrap().contains("bind.at: 'b.speed'"), "{w}");
+}
+
+#[test]
+fn a_template_input_with_no_such_unit_does_not_read() {
+    let t = json!({"type": "plot.scene", "inputs": {"x": {"unit": "blorb"}}});
+    let e = simsandbox_file::templates::Template::read("t", &t).unwrap_err();
+    assert!(e.starts_with("templates.t: inputs.x.unit: "), "{e}");
+}

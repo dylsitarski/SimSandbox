@@ -1,5 +1,6 @@
-//! Notes on how a model's loops are solved (ADR 0040, ADR 0095), given
-//! as warnings when it loads.
+//! Notes on how a model's loops are solved (ADR 0040, ADR 0095) and on
+//! steps its methods cannot take (ADR 0060), given as warnings when it
+//! loads.
 
 use simsandbox_core::sim::Simulator;
 
@@ -14,6 +15,73 @@ pub fn loop_notes(sim: &Simulator) -> Vec<String> {
         .collect();
     notes.extend(apart_notes(sim.model()));
     notes
+}
+
+/// One note per block or fused group that an explicit method steps too far
+/// for how fast it settles at the start (ADR 0060), where its run would
+/// blow up: diffusion on a fine grid, stiff damping, fast reactions. `dt`
+/// is the run's step, for a model of one clock.
+pub fn step_notes(sim: &Simulator, dt: f64) -> Vec<String> {
+    let steps = too_long(sim, dt);
+    steps.iter().map(|s| step_note(&s.blocks, s)).collect()
+}
+
+/// A step too long for its method ([`step_notes`]).
+pub(crate) struct TooLong {
+    pub blocks: Vec<String>,
+    method: String,
+    /// The fastest decay (1/s), the step taken and the longest stable (s).
+    rate: f64,
+    dt: f64,
+    longest: f64,
+}
+
+pub(crate) fn too_long(sim: &Simulator, dt: f64) -> Vec<TooLong> {
+    let one_clock = sim.model().clocks().0.is_empty();
+    let mut found = Vec::new();
+    for s in sim.systems() {
+        let Some(limit) = s.method().stable_to else {
+            continue;
+        };
+        let Some(dt) = s.clock_step().or(one_clock.then_some(dt)) else {
+            continue;
+        };
+        let f = |t: f64, x: &[f64], dx: &mut [f64]| s.rates(t, x, dx);
+        let Some(rate) = simsandbox_eq::stiffness::fastest_decay(&f, sim.time(), &s.state()) else {
+            continue;
+        };
+        // At the limit itself a run neither decays nor blows up.
+        if rate * dt <= 1.02 * limit {
+            continue;
+        }
+        let name = |b: &simsandbox_core::graph::BlockId| {
+            let block = sim.model().block(*b).ok()?;
+            Some(block.spec().name.clone())
+        };
+        found.push(TooLong {
+            blocks: s.members().iter().filter_map(name).collect(),
+            method: s.method().name.clone(),
+            rate,
+            dt,
+            longest: limit / rate,
+        });
+    }
+    found
+}
+
+/// The note of [`step_notes`] for one of them, by its blocks' names.
+pub(crate) fn step_note(names: &[String], s: &TooLong) -> String {
+    format!(
+        "{}: the step is too long for {}, and the run will likely blow up: at the start its \
+         fastest part settles at {:.3e} per second, which takes steps of at most about {:.2e} s, \
+         and run.dt is {} s. Use an implicit method, which has no such limit ('trbdf2', or \
+         'backward_euler'), or a smaller run.dt or more substeps",
+        names.join(", "),
+        s.method,
+        s.rate,
+        s.longest,
+        s.dt
+    )
 }
 
 /// The note of [`loop_notes`] for one algebraic loop, by its outputs.

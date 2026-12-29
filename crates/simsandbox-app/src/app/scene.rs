@@ -115,7 +115,9 @@ impl SimApp {
                     scene: form.clone(),
                     ..w.clone()
                 };
-                let drawn = simsandbox_file::templates::expand(&w, &templates).map(|e| e.scene);
+                let unit_of = |n: &str| available.unit_of(n);
+                let drawn = simsandbox_file::templates::expand_checked(&w, &templates, &unit_of)
+                    .map(|e| e.scene);
                 (Some(w), drawn)
             }
             None => (None, Ok(form.clone())),

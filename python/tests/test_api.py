@@ -5,7 +5,9 @@ import math
 import os
 import pathlib
 import re
+import shutil
 import struct
+import warnings
 
 import numpy as np
 import pytest
@@ -1114,3 +1116,51 @@ def test_a_parameter_is_made_an_input_and_back_and_a_node_shows_what_is_chosen()
     assert not m.check()["ok"]
     m.show("mech", None)
     assert "show" not in m.block("mech")
+
+
+def _heat() -> dict:
+    return {
+        "format": 1,
+        "run": {"dt": 0.1, "t_end": 0.5},
+        "blocks": [
+            {
+                "name": "heat",
+                "type": "eq.equations",
+                "equations": [
+                    "grid x [m] = 0 .. 1, 64",
+                    "grid y [m] = 0 .. 1, 64",
+                    "param a [m^2/s] = 1e-4",
+                    "param p [m] = 0.5",
+                    "param w [m] = 0.1",
+                    "state u[x, y] = exp(-((x - p)^2 + (y - p)^2)/w^2)",
+                    "du/dt = a*lap(u)",
+                    "level = mean(u)",
+                ],
+            }
+        ],
+    }
+
+
+def test_native_code_is_built_for_the_run_that_asks(tmp_path, monkeypatch):
+    # ADR 0089 point 1: the same bits, and a warning where it cannot be had.
+    monkeypatch.setenv("SIMSANDBOX_CACHE", str(tmp_path / "cache"))
+    m = ss.Model(_heat())
+    plain = m.run()
+    has_cargo = shutil.which("cargo") is not None
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        native = m.run(native=True)
+    assert np.array_equal(plain["heat.u"], native["heat.u"])
+    said = [str(w.message) for w in caught]
+    assert (said == []) == has_cargo, said
+    libraries = list((tmp_path / "cache").rglob("release/*ssn_*"))
+    assert bool(libraries) == has_cargo
+
+
+def test_a_step_too_long_for_an_explicit_method_is_a_warning():
+    # ADR 0060: heat's fastest mode on this grid settles at 8 a / dx².
+    m = ss.Model(_heat())
+    m.data["blocks"][0]["method"] = {"name": "rk4", "substeps": 1}
+    limit = 2.785 / (8 * 1e-4 * 64**2)
+    assert not any("step is too long" in w for w in m.run(t_end=1.0, dt=0.9 * limit).notes)
+    assert any("trbdf2" in w for w in m.run(t_end=1.0, dt=1.2 * limit).notes)

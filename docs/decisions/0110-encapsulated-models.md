@@ -1,6 +1,6 @@
 # 0110 — Encapsulated models: what changes or feeds on a model goes through its interface; observing stays open; surfaces show one level
 
-- **Status:** Accepted (owner, 2026-11-25); what it puts in the Inspector is in Definitions since [0118](0118-definitions-is-the-block-editor.md); built except point 7's agent check
+- **Status:** Accepted (owner, 2026-11-25); what it puts in the Inspector is in Definitions since [0118](0118-definitions-is-the-block-editor.md); built
 - **Amended by:** [ADR 0112](0112-experiments-may-reach-inside.md) (experiments may set values inside, marked)
 - **Date:** 2026-11-25
 - **Evidence:** [encapsulation and composition](../research/2026-11-25-encapsulation-and-composition.md)
@@ -166,6 +166,7 @@ When a use can change what is inside its model, its model's interface does not s
   - The model's declared parameters (`mass`) stay editable per use. Pinning stays (ADR 0112).
   - The Overview's experiment marks have **Expose** too, except a study's points (a path in the studied model).
   - Tests: both edits in the session (the run with a schedule unchanged to the bit after exposing; every use changed in the model), and exposing from the app with the Inspector drawn.
+- **Point 7's agent check (2026-12-29):** `encapsulate::into_files` finds what reaches inside separate files in a file as written. With `--agent`, those on a block or wire marked as an agent's (for an output, on a marked model) are errors at their paths, counted in `agent.reaching`; a person's stay warnings, as [ADR 0107](0107-model-cards-and-agent-notes.md)'s checks ask only of agents' parts.
 - **Left:**
   - Point 1's events, and study formulas, have nothing that reads inside yet.
   - Exposing inside a separate model file from the model using it goes through opening that file (the edit question of ADR 0068), not these edits.

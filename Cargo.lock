@@ -3463,6 +3463,7 @@ version = "0.0.1"
 dependencies = [
  "serde_json",
  "simsandbox-agents",
+ "simsandbox-compiled",
  "simsandbox-core",
  "simsandbox-file",
  "simsandbox-session",

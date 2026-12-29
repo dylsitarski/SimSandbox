@@ -509,7 +509,8 @@ impl History {
         self.coordinates = coordinates;
     }
 
-    /// Give signal or field `name` its unit, as written (`m/s`).
+    /// Give signal or field `name` its unit, as written (`m/s`); empty for
+    /// one known to be dimensionless.
     pub fn set_unit(&mut self, name: &str, unit: &str) {
         self.changed();
         self.units.insert(name.into(), unit.into());
@@ -560,6 +561,12 @@ impl History {
 
     /// The unit of a signal or field, if it has one.
     pub fn unit(&self, name: &str) -> Option<&str> {
+        self.known_unit(name).filter(|u| !u.is_empty())
+    }
+
+    /// The unit of a signal or field where it is known: empty for one known
+    /// to be dimensionless, `None` for one whose unit nothing says.
+    pub fn known_unit(&self, name: &str) -> Option<&str> {
         self.units.get(name).map(String::as_str)
     }
 

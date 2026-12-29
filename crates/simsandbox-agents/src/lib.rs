@@ -70,6 +70,7 @@ fn rules_only(c: &BlockConfig) -> Result<()> {
 pub(crate) fn rules_method() -> MethodSpec {
     MethodSpec {
         name: RULES.into(),
+        stable_to: None,
         labels: MethodLabels {
             speed: SpeedClass::RealTime,
             accuracy: AccuracyClass::Quantitative,

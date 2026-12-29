@@ -434,6 +434,78 @@ impl Unit<'_> {
     }
 }
 
+/// One system of equations a model steps ([`Simulator::systems`]), at the
+/// state it is in now.
+pub struct System<'a> {
+    sim: &'a Simulator,
+    /// How a fused group is wired; `None` for a block on its own.
+    plan: Option<&'a Arc<GroupPlan>>,
+    members: Vec<BlockId>,
+    method: &'a crate::block::MethodSpec,
+}
+
+impl System<'_> {
+    pub fn members(&self) -> &[BlockId] {
+        &self.members
+    }
+
+    /// The method that steps it.
+    pub fn method(&self) -> &crate::block::MethodSpec {
+        self.method
+    }
+
+    /// The step it takes, where its clock gives one: `None` with one clock
+    /// (the step given to [`Simulator::step`]) and on listed times.
+    pub fn clock_step(&self) -> Option<f64> {
+        let m = &self.sim.model;
+        let c = m.clocks.get(*m.clock_of.get(self.members[0].0)?)?;
+        (c.every > 0 && !c.on_data).then_some(c.dt)
+    }
+
+    /// Its members' states now, one after another.
+    pub fn state(&self) -> Vec<f64> {
+        let states = self.members.iter().map(|b| &self.sim.states[b.0]);
+        states.flatten().copied().collect()
+    }
+
+    /// `dx/dt` at the state `x`, with the inputs from outside as they are
+    /// now; not a number where a loop inside it is not solved.
+    pub fn rates(&self, t: f64, x: &[f64], dx: &mut [f64]) {
+        let sim = self.sim;
+        let blocks = &sim.model.blocks;
+        match self.plan {
+            Some(plan) => {
+                let of = |b: &BlockId| blocks[b.0].as_ref();
+                let members = Members {
+                    blocks: self.members.iter().map(of).collect(),
+                    params: self
+                        .members
+                        .iter()
+                        .map(|b| sim.model.params[b.0].as_slice())
+                        .collect(),
+                    held: self
+                        .members
+                        .iter()
+                        .map(|b| sim.inputs[b.0].as_slice())
+                        .collect(),
+                };
+                let mut scratch = GroupScratch::default();
+                if plan.rhs(&members, t, x, dx, &mut scratch).is_err() {
+                    dx.fill(f64::NAN);
+                }
+            }
+            None => {
+                let b = self.members[0].0;
+                let inputs = &sim.inputs[b][..sim.n_in[b]];
+                match blocks[b].as_equations() {
+                    Some(eq) => eq.rhs(t, x, inputs, &sim.model.params[b], dx),
+                    None => dx.fill(f64::NAN),
+                }
+            }
+        }
+    }
+}
+
 /// Runs a [`Model`].
 pub struct Simulator {
     model: Model,
@@ -1710,6 +1782,30 @@ impl Simulator {
     /// Current value of a parameter.
     pub fn param(&self, id: BlockId, name: &str) -> Result<f64> {
         self.model.param(id, name)
+    }
+
+    /// What the model steps as systems of equations of their own: each
+    /// fused group, and each block outside one that has equations and
+    /// states.
+    pub fn systems(&self) -> Vec<System<'_>> {
+        let m = &self.model;
+        let groups = self.plans.iter().zip(&m.groups).map(|(plan, g)| System {
+            sim: self,
+            plan: Some(plan),
+            members: g.members().to_vec(),
+            method: g.method(),
+        });
+        let single = m
+            .block_ids()
+            .filter(|&id| m.group_of(id).is_none() && !self.states[id.0].is_empty())
+            .filter(|id| m.blocks[id.0].as_equations().is_some())
+            .map(|id| System {
+                sim: self,
+                plan: None,
+                members: vec![id],
+                method: m.blocks[id.0].method(),
+            });
+        groups.chain(single).collect()
     }
 
     /// Speed and accuracy labels of the whole model.

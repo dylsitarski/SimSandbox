@@ -296,7 +296,8 @@ fn scene_problems(file: &simsandbox_file::ModelFile, registry: &Registry) -> Vec
         .filter(|(_, v)| v.type_name == scene)
         .filter_map(|(k, v)| {
             // As it draws, its templates put in place (ADR 0113).
-            let shown = match simsandbox_file::templates::expand(v, &templates) {
+            let unit_of = |n: &str| available.unit_of(n);
+            let shown = match simsandbox_file::templates::expand_checked(v, &templates, &unit_of) {
                 Ok(shown) => shown,
                 Err(e) => return Some((k, e)),
             };

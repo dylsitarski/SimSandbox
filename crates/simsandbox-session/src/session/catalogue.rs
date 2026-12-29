@@ -460,8 +460,11 @@ impl Catalogue {
                 .block(block)
                 .ok()
                 .and_then(|b| b.spec().outputs().find(|p| p.name == port).map(|p| p.unit))
-                .filter(|u| *u != Unit::DIMENSIONLESS)
-                .map(|u| u.to_string())
+                // Known to have none, which is not the same as unknown.
+                .map(|u| match u == Unit::DIMENSIONLESS {
+                    true => String::new(),
+                    false => u.to_string(),
+                })
         };
         for (name, s) in self.output_names.iter().zip(&self.sources) {
             if let Some(u) = unit(s.block, &s.port) {
@@ -471,9 +474,7 @@ impl Catalogue {
         // Parameters' units, recorded or not, for a scene's check
         // (ADR 0102); none has an output's name.
         for (key, p) in self.param_keys.iter().zip(&self.params) {
-            if let Some(u) = &p.unit {
-                h.set_unit(key, u);
-            }
+            h.set_unit(key, p.unit.as_deref().unwrap_or(""));
         }
         for ((name, _), f) in self.base_fields.iter().zip(&self.field_sources) {
             if let Some(u) = unit(f.block, &f.port) {

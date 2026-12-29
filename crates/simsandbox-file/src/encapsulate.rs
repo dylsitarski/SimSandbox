@@ -650,56 +650,89 @@ impl Converter<'_> {
     /// What reaches inside uses of separate model files: reported, not
     /// rewritten.
     fn report_files(&mut self, root: &Value) {
-        for (path, _) in levels(root) {
-            let Some(level) = at(root, &path) else {
+        self.warnings.extend(
+            into_files(root)
+                .into_iter()
+                .map(|r| format!("{}: {}", r.path, r.message)),
+        );
+    }
+}
+
+/// A value, wire, link or output that reaches inside a model used from a
+/// separate file, which SimSandbox does not rewrite (ADR 0110).
+#[derive(Debug, Clone, PartialEq)]
+pub struct IntoFile {
+    /// Where it is written: `blocks[0].params.s.k`, `connections[1].from`.
+    pub path: String,
+    pub message: String,
+    /// The block or wire it is on is marked as made by an agent; for an
+    /// output, the model is (ADR 0107).
+    pub agent: bool,
+}
+
+/// Everything in a file as written that reaches inside a model used from a
+/// separate file.
+pub fn into_files(root: &Value) -> Vec<IntoFile> {
+    let marked = |v: &Value| v.get("agent").and_then(Value::as_bool) == Some(true);
+    let mut out = Vec::new();
+    for (path, _) in levels(root) {
+        let Some(level) = at(root, &path) else {
+            continue;
+        };
+        let blocks = array(level, "blocks");
+        let file_of = |name: &str| {
+            blocks
+                .iter()
+                .find(|b| field(b, "name") == Some(name) && is_use(b))
+                .and_then(|b| field(b, "file"))
+        };
+        let w = written(&path);
+        for (k, b) in blocks.iter().enumerate() {
+            let Some(file) = is_use(b).then(|| field(b, "file")).flatten() else {
                 continue;
             };
-            let blocks = array(level, "blocks");
-            let file_of = |name: &str| {
-                blocks
-                    .iter()
-                    .find(|b| field(b, "name") == Some(name) && is_use(b))
-                    .and_then(|b| field(b, "file"))
-                    .map(str::to_string)
-            };
-            let w = written(&path);
-            for (k, b) in blocks.iter().enumerate() {
-                let Some(file) = is_use(b).then(|| field(b, "file")).flatten() else {
+            let params = b.get("params").and_then(Value::as_object);
+            for key in params
+                .into_iter()
+                .flat_map(|p| p.keys())
+                .filter(|k| k.contains('.') || k.contains('/'))
+            {
+                out.push(IntoFile {
+                    path: format!("{w}blocks[{k}].params.{key}"),
+                    message: format!(
+                        "reaches inside the model file {file}: expose it there as a \
+                         parameter and set that (ADR 0110)"
+                    ),
+                    agent: marked(b),
+                });
+            }
+        }
+        for (list, kind) in [("connections", "a wire or link"), ("outputs", "an output")] {
+            for (k, c) in array(level, list).iter().enumerate() {
+                let Some(from) = field(c, "from") else {
                     continue;
                 };
-                if let Some(params) = b.get("params").and_then(Value::as_object) {
-                    for key in params.keys().filter(|k| k.contains('.') || k.contains('/')) {
-                        self.warnings.push(format!(
-                            "{w}blocks[{k}].params.{key} reaches inside the model file \
-                             {file}: expose it there as a parameter and set that \
-                             (ADR 0110)"
-                        ));
-                    }
-                }
-            }
-            for (list, kind) in [("connections", "a wire or link"), ("outputs", "an output")] {
-                for (k, c) in array(level, list).iter().enumerate() {
-                    let Some(from) = field(c, "from") else {
-                        continue;
-                    };
-                    let signal = from
-                        .strip_prefix("probe:")
-                        .and_then(|r| r.split_once('.'))
-                        .map_or(from, |(_, s)| s);
-                    let Some((u, _)) = inside(signal) else {
-                        continue;
-                    };
-                    if let Some(file) = file_of(u) {
-                        self.warnings.push(format!(
-                            "{w}{list}[{k}].from: {kind} reads {signal} inside the model \
-                             file {file}: offer it there as an output and read that \
-                             (ADR 0110)"
-                        ));
-                    }
+                let signal = from
+                    .strip_prefix("probe:")
+                    .and_then(|r| r.split_once('.'))
+                    .map_or(from, |(_, s)| s);
+                let Some((u, _)) = inside(signal) else {
+                    continue;
+                };
+                if let Some(file) = file_of(u) {
+                    out.push(IntoFile {
+                        path: format!("{w}{list}[{k}].from"),
+                        message: format!(
+                            "{kind} reads {signal} inside the model file {file}: offer it \
+                             there as an output and read that (ADR 0110)"
+                        ),
+                        agent: marked(if list == "outputs" { root } else { c }),
+                    });
                 }
             }
         }
     }
+    out
 }
 
 /// The output the model at `model` offers from `rest` (`block.port`, or

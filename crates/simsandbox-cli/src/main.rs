@@ -21,7 +21,7 @@ use std::io::{self, BufWriter, Write};
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-const USAGE: &str = "usage: simsandbox [--errors text|json] COMMAND [ARGS]
+const USAGE: &str = "usage: simsandbox [--errors text|json] [--native] COMMAND [ARGS]
 
 Commands:
   run FILE          run a model, or replay a run file, and print its outputs (CSV or JSON)
@@ -38,6 +38,9 @@ Commands:
 Options (anywhere on the line):
   --errors text|json  how failures, warnings and notes go to standard error: as text
                       (default) or one JSON object per line
+  --native            run large grids of typed equations as native code, built first with
+                      the installed Rust toolchain if it is not in the cache yet (seconds,
+                      once per set of equations): faster, with the same results
   -h, --help          this text
   -V, --version       the version
 
@@ -82,8 +85,9 @@ parameters, labels and what views can take. Exit status 1 if the model cannot ru
   --agent   also fail where a part an agent made (`\"agent\": true`) does not explain
             itself (ADR 0107): a model's description, a block's notes.purpose, a reason
             for each value set on it, a description for each parameter and input of
-            typed equations; each an error at its path. Agents run this before handing
-            a model over.",
+            typed equations; or reaches inside a separate model file instead of using
+            what it offers (ADR 0110); each an error at its path. Agents run this
+            before handing a model over.",
     ),
     (
         "describe",
@@ -1168,8 +1172,19 @@ fn errors_option(args: &mut Vec<String>) -> Result<bool> {
     Ok(json)
 }
 
+/// Take `--native` out of the arguments, wherever it is (ADR 0089).
+fn native_option(args: &mut Vec<String>) -> bool {
+    let before = args.len();
+    args.retain(|a| a != "--native");
+    args.len() < before
+}
+
 fn main() -> ExitCode {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
+    let native = native_option(&mut args);
+    if native {
+        simsandbox_compiled::native::ask();
+    }
     let result = match errors_option(&mut args) {
         Ok(json) => {
             JSON_ERRORS.store(json, Ordering::Relaxed);
@@ -1181,6 +1196,11 @@ fn main() -> ExitCode {
         }
         Err(f) => Err(f),
     };
+    if native {
+        for why in simsandbox_compiled::native::asked_done() {
+            warning(None, &why);
+        }
+    }
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(f) if args.is_empty() && !json_errors() => {

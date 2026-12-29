@@ -146,6 +146,19 @@ fn definition(text: &str, block: &str) -> PyResult<String> {
         .map_err(ModelError::new_err)
 }
 
+/// Ask for native code (ADR 0089): from `native_code(True)` to the
+/// matching `native_code(False)`, a model's libraries are built if missing
+/// and waited for as it loads. The second says why code asked for is not
+/// native, if any.
+#[pyfunction]
+fn native_code(on: bool) -> Vec<String> {
+    if on {
+        simsandbox_compiled::native::ask();
+        return Vec::new();
+    }
+    simsandbox_compiled::native::asked_done()
+}
+
 /// The run file's JSON Schema.
 #[pyfunction]
 fn run_schema() -> &'static str {
@@ -1011,6 +1024,7 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(describe, m)?)?;
     m.add_function(wrap_pyfunction!(promote, m)?)?;
     m.add_function(wrap_pyfunction!(set_folder, m)?)?;
+    m.add_function(wrap_pyfunction!(native_code, m)?)?;
     m.add_function(wrap_pyfunction!(run_composition, m)?)?;
     m.add_function(wrap_pyfunction!(schema, m)?)?;
     m.add_function(wrap_pyfunction!(check, m)?)?;

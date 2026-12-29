@@ -693,6 +693,7 @@ pub fn run_keeping(
     if apply(&mut sim)? {
         sim.restart(0.0).map_err(|e| e.to_string())?;
     }
+    r.notes.extend(crate::session::step_notes(&sim, dt));
     let mut t = Vec::with_capacity(rows);
     let mut thin = keep.thin();
     thin.keep();

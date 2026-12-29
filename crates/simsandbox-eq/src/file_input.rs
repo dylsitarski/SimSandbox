@@ -241,6 +241,7 @@ impl FileInput {
             },
             method: MethodSpec {
                 name: READ.into(),
+                stable_to: None,
                 labels: MethodLabels {
                     speed: SpeedClass::RealTime,
                     // Exact at the samples; linear between them is an

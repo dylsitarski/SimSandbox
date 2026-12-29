@@ -371,8 +371,9 @@ fn labels(m: &Model, d: usize) -> Option<MethodLabels> {
     MethodLabels::combine(single.chain(groups))
 }
 
-/// The loop notes ([`crate::session::loop_notes`]) of each model, by its
-/// place: those of loops inside it, named as in its own file.
+/// The loop and step notes ([`crate::session::loop_notes`],
+/// [`crate::session::step_notes`]) of each model, by its place: those of
+/// what lies inside it, named as in its own file.
 fn notes(sim: &Simulator, c: &Composition) -> Vec<(usize, String)> {
     // The model all of `names` lie in, and their names inside it.
     let inside = |names: &[String]| -> Option<(usize, Vec<String>)> {
@@ -400,6 +401,11 @@ fn notes(sim: &Simulator, c: &Composition) -> Vec<(usize, String)> {
             .iter()
             .filter_map(|l| inside(l))
             .map(|(d, l)| (d, crate::session::apart_note(&l))),
+    );
+    notes.extend(
+        crate::session::too_long(sim, c.file.run.dt)
+            .iter()
+            .filter_map(|s| inside(&s.blocks).map(|(d, l)| (d, crate::session::step_note(&l, s)))),
     );
     notes
 }

@@ -219,3 +219,9 @@ Typed equations no longer copy large arrays in and out at every evaluation ([per
 - A new dependency for sparse linear algebra, checked on Windows, macOS and Linux in CI.
 - Large grids record a lot of history: a 128 × 128 grid at 100 steps a second is about 13 MB a second. How often grids are recorded is [Q38](../open-questions.md).
 - Not in this item: indexed equations, upwind and higher-order stencils, array parameters, arrays in maps, 3D grids, irregular meshes, adaptive steps.
+
+## Built later
+
+- **The step-size warning (2026-12-29).** When a model loads or runs, `session::step_notes` takes each block and fused group stepped by `euler` or `rk4` and estimates the rate its fastest part decays at, by power iteration on its rates at the start (`simsandbox_eq::stiffness::fastest_decay`; at most about 60 evaluations). Where the step times that rate is more than 2% past the method's limit on the negative real axis (`MethodSpec::stable_to`: 2 per substep for Euler, 2.785 for RK4), it warns with the longest stable step and names `trbdf2` and `backward_euler`.
+  - It speaks only of what decays, on grids or not: there an implicit method takes the longer step and keeps the answer. Of waves, growth and switches it says nothing.
+  - Dormand–Prince shortens its own steps, so it gets no warning.

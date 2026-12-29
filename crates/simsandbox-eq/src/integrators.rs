@@ -69,6 +69,13 @@ impl Integrator {
         MethodSpec {
             name,
             labels: self.labels(),
+            // Where each reaches along the negative real axis: Euler's
+            // |1 + z| <= 1, RK4's |1 + z + z²/2 + z³/6 + z⁴/24| <= 1.
+            stable_to: match self {
+                Integrator::Euler { substeps } => Some(2.0 * *substeps as f64),
+                Integrator::Rk4 { substeps } => Some(2.785_293_563 * *substeps as f64),
+                _ => None,
+            },
         }
     }
 

@@ -27,7 +27,7 @@ Build with `cargo build --release -p simsandbox-cli`; the binary is `target/rele
 | --- | --- |
 | `simsandbox describe [TYPE]` | JSON: `block_types`, `view_types`, `filter_types`, `units`; or one block or view type; `describe units` lists every unit symbol, its SI form and factor, and the prefixes ([ADR 0047](../decisions/0047-unit-vocabulary.md)) |
 | `simsandbox schema [run]` | The model file's JSON Schema, or the [run file's](../../crates/simsandbox-file/run.schema.json) |
-| `simsandbox check FILE [--agent]` | JSON report; with `--agent`, also an error at each path where a part an agent made (`"agent": true`) lacks its note (a model's description, a block's `notes.purpose`, a reason for each value set on it, a description for each typed-equations parameter and input; [ADR 0107](../decisions/0107-model-cards-and-agent-notes.md)), and `agent.missing` counts them; exit status 1 if the model cannot run, 3 if the file cannot be read. For a run file: its model is found and checked with the run's settings and events, and a model changed since the run was made is a warning, as is a run made by another SimSandbox version (its `made_with`) |
+| `simsandbox check FILE [--agent]` | JSON report; with `--agent`, also an error at each path where a part an agent made (`"agent": true`) lacks its note (a model's description, a block's `notes.purpose`, a reason for each value set on it, a description for each typed-equations parameter and input; [ADR 0107](../decisions/0107-model-cards-and-agent-notes.md)), or reaches inside a separate model file ([ADR 0110](../decisions/0110-encapsulated-models.md); on a part no agent made, a warning), and `agent.missing` and `agent.reaching` count them; exit status 1 if the model cannot run, 3 if the file cannot be read. For a run file: its model is found and checked with the run's settings and events, and a model changed since the run was made is a warning, as is a run made by another SimSandbox version (its `made_with`) |
 | `simsandbox run FILE [--t-end S] [--dt S] [--format csv\|json] [--inputs RUN]` | Every output at every step (or, for a model whose only runs are its studies, every run); JSON output names the SimSandbox that made it (`"made_with": "simsandbox 0.0.1"`). `FILE` may be a run file, which is replayed; `--inputs RUN` applies a run's events to a model file. `render` takes `--inputs` too |
 | `simsandbox run FILE --signals NAMES --every N [...]` | Only the outputs named (comma-separated: `block.port`, `block` for all its ports; in a model using models also a model's name, `.` the top level, or a path in it, `plant/car.v`) and only every `N`-th step and the last: the same values, less memory and time ([ADR 0076](../decisions/0076-headless-runs-keep-what-is-asked.md)). A name that keeps nothing is an error listing the outputs |
 | `simsandbox run FILE --probe NAME [--save-probes DIR] [...]` | What probe `NAME` recorded ([Probes](#probes)) instead of every output: CSV of `t` and its signals, or with `--format json` also its fields. `--save-probes DIR` (with or without `--probe`) writes the files of the probes that have one (`to`) into `DIR` |
@@ -70,7 +70,7 @@ A failure has `kind` and `message`, and where they exist `file`, `errors` (as in
 | --- | --- |
 | `ok` | The model loads and can run |
 | `errors` | Each `{path, message}` (file structure) or `{line, column, message}` (JSON syntax) or `{message}`. Every block's error and every wire's (between blocks that were built) are listed; other stages, and a typed-equations block's own lines, stop at the first ([ADR 0099](../decisions/0099-cli-exit-codes-and-json-errors.md)) |
-| `warnings` | Problems that were worked around, e.g. a saved view that cannot be shown |
+| `warnings` | Problems that were worked around, e.g. a saved view that cannot be shown; how loops are solved; a step too long for an explicit method (use the implicit `trbdf2`, or a smaller `run.dt`) |
 | `conversions` | Older forms of the format the file was written in, converted on reading; `simsandbox upgrade` writes the current form |
 | `params` | Every parameter: `key` (`block.param`; a model parameter's `name`, a used model's `use.name`; blocks inside uses `use/inner.param`), `value`, `formula` (set when a formula computes it), `unit`, `suggested` range, `initial_condition`, `description` |
 | `definitions`, `blocks` | Each model defined in the file, with its input blocks, declared outputs and uses ([ADR 0068](../decisions/0068-one-kind-of-nested-model.md)); every block after flattening, as signals and sliders name them |
@@ -94,7 +94,9 @@ JSON has no infinities or NaN; they are written as `null`. CSV leaves population
 
 ## Speed of typed equations
 
-Large grids in typed equations run compiled, with the same results bit for bit whichever way ([ADR 0084](../decisions/0084-where-typed-equations-stop.md), [ADR 0089](../decisions/0089-native-code-for-typed-equations.md)). Environment variables choose how:
+Large grids in typed equations run compiled, with the same results bit for bit whichever way ([ADR 0084](../decisions/0084-where-typed-equations-stop.md), [ADR 0089](../decisions/0089-native-code-for-typed-equations.md)). `simsandbox --native …`, on any command, and `native=True` on Python's `run`, `run_probes`, `render`, `start_from` and `Run.replay` ask for native code: what is not in the cache is built first with the installed Rust toolchain (seconds, once per set of equations), and the model waits for it. A warning says where it cannot be had, and the run goes on compiled. It pays for long runs of large grids; `check FILE --native` says under `code` which blocks run natively.
+
+Environment variables choose how otherwise:
 
 | Variable | Effect |
 | --- | --- |

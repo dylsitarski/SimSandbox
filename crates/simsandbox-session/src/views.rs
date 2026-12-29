@@ -121,6 +121,14 @@ impl Views {
     ) -> Result<(ViewState, Option<String>), String> {
         // The view it draws, its templates put in place (ADR 0113).
         let expanded;
+        // What is bound to a template's input in another unit than it takes
+        // is a problem like a scene's own: kept, saying why it is not drawn.
+        let misfit = simsandbox_file::templates::uses_templates(e)
+            .then(|| {
+                let unit_of = |n: &str| available.unit_of(n);
+                simsandbox_file::templates::expand_checked(e, &self.templates, &unit_of).err()
+            })
+            .flatten();
         let e = if simsandbox_file::templates::uses_templates(e) {
             expanded = simsandbox_file::templates::expand(e, &self.templates)?;
             &expanded
@@ -143,7 +151,11 @@ impl Views {
         // check holds them, to show why and save them back.
         let settings = e.scene.to_map();
         let mut problem = None;
-        if let Err(err) = state.set_settings(&settings, available) {
+        let checked = match misfit {
+            Some(err) => Err(err),
+            None => state.set_settings(&settings, available),
+        };
+        if let Err(err) = checked {
             if !state.hold_settings(&settings, &err) {
                 return Err(err);
             }

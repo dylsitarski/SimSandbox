@@ -74,6 +74,10 @@ impl MethodLabels {
 pub struct MethodSpec {
     pub name: String,
     pub labels: MethodLabels,
+    /// For an explicit method of fixed steps, the largest product of the
+    /// communication step and a rate of decay (1/s) it stays stable at;
+    /// `None` for methods with no such limit.
+    pub stable_to: Option<f64>,
 }
 
 impl MethodSpec {
@@ -81,6 +85,7 @@ impl MethodSpec {
         Self {
             name: name.into(),
             labels: MethodLabels { speed, accuracy },
+            stable_to: None,
         }
     }
 }

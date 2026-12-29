@@ -225,6 +225,7 @@ impl ExplicitBlock {
             set,
             method: MethodSpec {
                 name: label.into(),
+                stable_to: None,
                 // No discretisation error, but not benchmarked case by case.
                 labels: MethodLabels {
                     speed: SpeedClass::RealTime,

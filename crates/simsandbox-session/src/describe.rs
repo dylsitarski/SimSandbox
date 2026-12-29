@@ -349,28 +349,51 @@ pub fn upgrade(text: &str, r: &Registry) -> Result<(String, Vec<String>, Vec<Str
     Ok((loaded.file.to_json(), loaded.conversions, loaded.warnings))
 }
 
-/// Check a model file: load it as the app does (building the model,
-/// evaluating its sweep) and report every problem found. `ok` is false
-/// when it cannot run.
 /// [`check`], and with `agent` also what agents must write for the parts
-/// they made (ADR 0107 point 3, [`crate::card::agent_problems`]): each is
-/// an error at its path, and the model is then not `ok`.
+/// they made (ADR 0107 point 3, [`crate::card::agent_problems`]) and what
+/// those parts reach inside separate model files (ADR 0110 point 7): each
+/// is an error at its path, and the model is then not `ok`.
 pub fn check_with(text: &str, r: &Registry, agent: bool) -> Value {
     let mut report = check(text, r);
     if agent && report["ok"] == true {
         let written = simsandbox_file::ModelFile::from_json(text).map(|(f, _)| f);
         if let (Ok(s), Ok(written)) = (Session::load("check", text, r), written) {
             let missing = crate::card::agent_problems(&s, &written);
-            report["agent"] = json!({"missing": missing.len()});
-            if !missing.is_empty() {
+            let reaching = reaching_files(text, &mut report);
+            report["agent"] = json!({"missing": missing.len(), "reaching": reaching.len()});
+            let problems = [missing, reaching].concat();
+            if !problems.is_empty() {
                 report["ok"] = json!(false);
-                report["errors"] = json!(missing);
+                report["errors"] = json!(problems);
             }
         }
     }
     report
 }
 
+/// What an agent's parts reach inside separate model files, as errors;
+/// they are taken out of the report's warnings, which say the same.
+fn reaching_files(text: &str, report: &mut Value) -> Vec<Value> {
+    let Ok(root) = serde_json::from_str::<Value>(text) else {
+        return Vec::new();
+    };
+    let mut errors = Vec::new();
+    for r in simsandbox_file::encapsulate::into_files(&root) {
+        if !r.agent {
+            continue;
+        }
+        if let Some(warnings) = report["warnings"].as_array_mut() {
+            let same = format!("{}: {}", r.path, r.message);
+            warnings.retain(|w| w.as_str() != Some(&same));
+        }
+        errors.push(json!({"path": r.path, "message": r.message}));
+    }
+    errors
+}
+
+/// Check a model file: load it as the app does (building the model,
+/// evaluating its sweep) and report every problem found. `ok` is false
+/// when it cannot run.
 pub fn check(text: &str, r: &Registry) -> Value {
     if simsandbox_file::compose::is_composition(text) {
         return crate::compose::check(text, r);

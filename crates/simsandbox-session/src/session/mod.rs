@@ -27,8 +27,8 @@ mod rewind;
 use catalogue::Catalogue;
 pub use inputs::InputEvent;
 pub(crate) use inputs::{set_key, Track};
-pub(crate) use notes::{algebraic_note, apart_loops, apart_note};
-pub use notes::{apart_notes, loop_notes};
+pub(crate) use notes::{algebraic_note, apart_loops, apart_note, step_note, too_long};
+pub use notes::{apart_notes, loop_notes, step_notes};
 use probes::Probes;
 pub use recording::{cut_geometry, cut_inputs, default_cut, view_reads, SharedHistory};
 use recording::{Pending, Recording};
@@ -222,6 +222,7 @@ impl Session {
         let data = loaded.data;
         let mut warnings = loaded.warnings;
         warnings.extend(loop_notes(&sim));
+        warnings.extend(step_notes(&sim, loaded.file.run.dt));
         let entries = loaded.file.controls.filters.clone();
         let mut session = Self {
             title: title.into(),

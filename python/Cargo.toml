@@ -20,6 +20,7 @@ crate-type = ["cdylib"]
 
 [dependencies]
 simsandbox-core = { path = "../crates/simsandbox-core" }
+simsandbox-compiled = { path = "../crates/simsandbox-compiled" }
 simsandbox-file = { path = "../crates/simsandbox-file" }
 simsandbox-session = { path = "../crates/simsandbox-session" }
 simsandbox-views = { path = "../crates/simsandbox-views" }
