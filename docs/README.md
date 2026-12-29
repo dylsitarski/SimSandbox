@@ -44,6 +44,7 @@ This page is the map of every document in the repository and the rules for keepi
 | [CHANGELOG.md](../CHANGELOG.md) | Changelog | User-visible changes |
 | [python/README.md](../python/README.md) | Guide | The Python package's layout and checks |
 | [spikes/compiled-routes/README.md](../spikes/compiled-routes/README.md) | Guide | The compiled-route comparison of ADR 0084: how to build and run it |
+| [spikes/plugin-routes/README.md](../spikes/plugin-routes/README.md) | Guide | Times a block by each way a plugin could run (Q28): how to build and run it |
 | [spikes/rigid-body/README.md](../spikes/rigid-body/README.md) | Guide | The rigid-body spike of ADR 0057 (Rapier against MuJoCo): how to get MuJoCo, build and run it |
 
 ### Project
@@ -221,6 +222,7 @@ This page is the map of every document in the repository and the rules for keepi
 | [research/2026-11-19-rigid-body-spike.md](research/2026-11-19-rigid-body-spike.md) | Research | The rigid-body spike of 2026-11-19: Rapier against MuJoCo on accuracy, rewind, determinism, speed, contacts, build; the recommendation and its risks; the follow-up with a native articulated-body solver, mechanisms as typed equations and Featherstone as a typed-equations function (estimated) |
 | [research/2026-11-20-interface-report.md](research/2026-11-20-interface-report.md) | Research | The interface from concept to a legible model: the cart-pole's problems, paradigms of other tools, five architectures compared, synchronized projections recommended, order of work |
 | [research/2026-11-25-encapsulation-and-composition.md](research/2026-11-25-encapsulation-and-composition.md) | Research | Whether the interface work adds housekeeping, how far models are encapsulated, properties from computer science (encapsulation, presentation by level, extension, replaceable parts, replication, contracts), and structure-first against the planned direction |
+| [research/2026-12-29-plugin-interface.md](research/2026-12-29-plugin-interface.md) | Research | How users add blocks and views (Q28, Q37): WebAssembly, a separate process, Python in the app, native libraries; measured, with a recommendation and the choices for the owner |
 | [sessions/README.md](sessions/README.md) | Session note | Index of session notes and how to write one |
 | [sessions/_template.md](sessions/_template.md) | Session note | Template |
 | [sessions/2026-12-29-adr-status-audit.md](sessions/2026-12-29-adr-status-audit.md) | Session note | ADRs compared with STATUS.md and the code; the bodies table removed; the work found placed (ADR 0120); four checks built; what a model may read (ADR 0092); Definitions inside used models (ADR 0118); labels where results are read (ADR 0121) |

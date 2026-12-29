@@ -1,0 +1,10 @@
+[package]
+name="plugin-routes"
+publish=false
+version="0.0.0"
+edition="2021"
+[dependencies]
+wasmtime={version="52",default-features=false,features=["runtime","cranelift"]}
+[profile.release]
+opt-level=3
+[workspace]
