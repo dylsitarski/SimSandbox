@@ -32,7 +32,7 @@
 
 ## Left open
 
-- Next: the plugin interface, now first in STATUS's Next up; [ADR 0122](../decisions/0122-plugins-packages-webassembly-processes.md) lists what its next ADR must settle.
+- Next: the plugin interface, now first in STATUS's Next up; [ADR 0123](../decisions/0123-plugin-manifest-and-contract.md), proposed, has the manifest and the contract and waits for the owner's review.
 - Definitions inside used models: tried by tests and screenshots only. ADR 0118 lists what is not included.
 - The question about reading outside the project has been tried by tests only, not in the window.
 - The panel under the sketch has not been tried by the owner in the window.

@@ -1,0 +1,181 @@
+# 0123 — The plugin package: its manifest, its contract and how a model names it
+
+- **Status:** Proposed
+- **Date:** 2026-12-29
+- **When accepted:** views may be made from data ([ADR 0015](0015-pluggable-views.md)); point 6 replaces a suggestion of [ADR 0122](0122-plugins-packages-webassembly-processes.md)
+
+## Context
+
+[ADR 0122](0122-plugins-packages-webassembly-processes.md) decided that plugins are packages, with WebAssembly for shared code and a separate process for existing codes. Its spike left gaps: errors while solving, view settings, changed modules going unnoticed, and one type for all plugin blocks. This ADR settles those, the manifest, and what plugin code is given.
+
+What the code says today:
+
+- Block types are registered once, before any model is read, by plain functions (`BlockFactory` is a `fn`). A plugin's types are known only from the model that names it.
+- Studies and run hashes call the built-in registry themselves, so types passed in from outside would not reach a plugin used inside a study.
+- A block's default method comes from its **type**. A plugin block that is a type of its own therefore gets one without further work.
+- `Rollback`, the capability meant for blocks whose state the kernel does not own, is used by nothing.
+
+## Options considered
+
+**How a model names a plugin**
+
+| Option | Pros | Cons |
+| --- | --- | --- |
+| Each block names a file (the spike) | nothing new in the file | the path repeated in every block; no types of its own; views need the same again |
+| Installed on the machine, named in the model | one copy for all models | a shared model does not open elsewhere; versions clash |
+| **The model lists its plugins, folders in its project, each under a short name** | the model and its folder are complete; plugin blocks and views are types like any other | a copy in each project |
+
+**What plugin code is given**
+
+| Option | Pros | Cons |
+| --- | --- | --- |
+| A fixed list of arguments (the spike) | simplest | anything added later breaks every plugin |
+| **One structure, added to only at its end** | old modules keep working; the same for every function | one pointer to follow |
+| The WebAssembly component model | typed interfaces, made by tools | needs extra tools for C; lists are copied more; still moving |
+
+## Decision
+
+### 1. A package is a folder
+
+It holds `plugin.json`, the manifest, and whatever that names: a module, models, tests, a licence. It lies inside the model's project folder, so [ADR 0092](0092-what-a-model-file-may-read.md)'s rule covers it unchanged, and a model with its folder is complete.
+
+### 2. A model lists its plugins
+
+```json
+{
+  "format": 1,
+  "plugins": {"sat": "plugins/satellite"},
+  "blocks": [{"name": "vanguard", "type": "sat.sgp4", "params": {"e": 0.19}}],
+  "controls": {"views": [{"type": "sat.orbit", "bind": {"x": "vanguard.r[0]", "y": "vanguard.r[1]", "z": "vanguard.r[2]"}}]}
+}
+```
+
+- The short name is the model's own. What the package offers is `NAME.THING`: a block, a view or a model.
+- A name that built-in types use (`eq`, `input`, `mech`, `plot` and so on) is refused.
+- **Each model file has its own list.** A model used inside another brings its plugins with it, and two files may use the same short name for different packages.
+
+### 3. The manifest says everything but the code
+
+```json
+{
+  "format": 1,
+  "name": "satellite",
+  "version": "1.0.0",
+  "summary": "Satellite orbits by SGP4.",
+  "license": "MIT",
+  "code": {"wasm": "satellite.wasm", "contract": 1},
+  "blocks": {
+    "sgp4": {
+      "summary": "Position and velocity from mean orbital elements.",
+      "reference": "Vallado et al., AIAA 2006-6753",
+      "params": [{"name": "e", "unit": "", "default": 0.186, "range": [0, 0.9], "description": "Eccentricity"}],
+      "outputs": [{"name": "r", "unit": "km", "size": [3]}, {"name": "v", "unit": "km/s", "size": [3]}],
+      "method": {"name": "sgp4", "speed": "realtime", "accuracy": "quantitative"}
+    }
+  },
+  "views": {
+    "orbit": {
+      "summary": "A globe with the orbit around it.",
+      "slots": [{"name": "x"}, {"name": "y"}, {"name": "z"}],
+      "camera": true
+    }
+  },
+  "models": {"tracking": "tracking.ssbx.json"},
+  "tests": ["tests/verification.ssbx.json"]
+}
+```
+
+- A view's slots take one signal each, or a list (`"many": true`), as built-in slots do.
+- Blocks declare what built-in types do: ports, parameters with roles, port groups, states, pictures. `check`, `describe`, the card and Definitions show them **without running the code**.
+- **A block is one of three kinds**, by what it declares:
+  - `states` and no `method`: equations, integrated by SimSandbox and solved together with their neighbours;
+  - `states` and a `method`: it steps itself;
+  - no `states`: a formula.
+- An output lists the inputs it reads at the same instant (`reads`), as built-in blocks do. `check` looks for unlisted ones by changing each input in turn, which can miss some.
+- Unknown fields are errors, as in model files. The manifest gets a JSON Schema.
+
+### 4. The contract: one structure of numbers
+
+```c
+#include "simsandbox_plugin.h"
+
+SIMSANDBOX_BLOCK(spring)
+void spring_init(const call *c)    { c->x[0] = c->p[2]; c->x[1] = 0; }
+void spring_rhs(const call *c)     { c->dx[0] = c->x[1];
+                                     c->dx[1] = c->u[0] - c->p[0]*c->x[0] - c->p[1]*c->x[1]; }
+void spring_outputs(const call *c) { c->y[0] = c->x[0]; }
+```
+
+- `call` holds the time, the step, the random stream, and pointers to parameters `p`, inputs `u`, state `x`, rates `dx` and outputs `y`, each flat and in the manifest's order. New fields are added at the end only; anything else is contract 2, and SimSandbox keeps running contract 1.
+- A header for C and C++ and a small file for Rust are provided. The header has the kernel's own random draws, so a plugin's randomness replays as an agent's does.
+- **Failing:** a function calls `simsandbox_fail(c, "reason")`, and the block fails with that reason.
+- **NaN:** its bits are made one form as values leave the plugin.
+
+### 5. State is the kernel's, or the whole memory is saved
+
+- By default a block keeps nothing between calls. `check` repeats steps in a fresh copy and fails, naming the first step that differs.
+- Code that cannot hand over its state declares `"memory": "saved"`. The kernel then saves the module's memory with each of its snapshots and puts it back on rewind. This replaces the unused `Rollback` capability. Such a block cannot give equations, and its memory (at least 64 KB, usually more) counts in the recording's budget.
+
+### 6. Every file of a package is in the model's hash
+
+The loader adds the manifest and the module it names to what a run file already records of the model's data files. A changed module then shows as a changed model. ADR 0122 suggested writing the module's hash in the manifest; hashing the file itself needs nothing from authors and cannot be forgotten.
+
+### 7. Types belong to the model that names them
+
+The loader builds a model's plugin types from its `plugins` list, on top of the built-in ones. Studies and used models load through the same path, so they need nothing passed to them. For this:
+
+- block and view factories may hold data (`Arc<dyn Fn>`), and a view type's texts may be owned, not only `'static`;
+- a view's name and its slots come from the manifest. Its options are the `style` values views already have, so **a view entry in the model file needs no new keys**.
+
+### 8. A failure while solving has a reason
+
+`Equations` gets one optional method, `failure()`, which the kernel asks of each block in a fused group after a step. If there is one, the step fails with it, like any block's step. Making `rhs` itself able to fail was the alternative; it would change every equation block and put a check in the innermost loop.
+
+### 9. Limits
+
+- A plugin may have 256 MB of memory unless the user allows more.
+- A block's call can be stopped from the app at any time. Headless, one call may take 10 s unless `--plugin-time` says otherwise. A view's call may take 0.2 s, since it holds up the window.
+- Stopping always ends in an error, never in a result, so it does not affect exactness.
+
+### 10. Views
+
+A view gets the area's size, light or dark with its text colour, its slots' recorded values and, if it asks for one, a camera that SimSandbox turns by dragging. It returns lines, filled shapes, discs and text. Views stay outside the model's hash and its results, as now. A plugin view computes its picture, unlike a scene ([ADR 0093](0093-scenes-from-primitive-layers.md) point 3).
+
+### 11. Labels are earned
+
+- A package's `speed` and `accuracy` are its author's words, and the labels' hover text says so.
+- **`quantitative` needs a test** that compares with a known solution and names its source; without one, `check` says so and the block counts as `qualitative`. `verified` cannot be declared ([ADR 0061](0061-verified-is-earned-per-case.md)).
+- A test is a model with expected values and a tolerance for each. `simsandbox plugin test FOLDER` runs them, the repeated steps of point 5, and `check` on every model in the package.
+
+### 12. Processes: only their place is fixed here
+
+A package for an existing code has `"code": {"process": …}` in place of `wasm`, and the same manifest. **Because the manifest travels with the model, a model whose program is missing still opens in full:** its blocks, ports and wires are shown and checked; only running it is refused, saying what to install. How a program is installed, allowed and spoken to is the process step's own ADR, with exactness levels ([ADR 0082](0082-exactness-is-labelled.md)).
+
+### 13. Left out of contract 1
+
+Tables and populations; sizes chosen in the model (a grid of `n` cells); events; Jacobians; views that send input. Each can be added at the end of the structure. Agent codes and grid codes of any size need the first two, so they come next.
+
+## Order of building
+
+1. **Packages without code:** the `plugins` list, the manifest, model types (`sat.tracking`), `plugin test`, `describe`, and the packages' blocks in the app's lists.
+2. **Blocks in WebAssembly:** a new crate, `simsandbox-plugins`; the kernel changes of points 5 and 8.
+3. **Views in WebAssembly.**
+4. **A template and a guide for authors**, tried by writing a plugin from the guide alone.
+
+The spike's plugins become examples and tests, and `spikes/wasm-plugin` with its workflow is removed. Each step ends usable from the file, the command line, Python and the app.
+
+## Consequences
+
+- Wasmtime joins the app, the command line and the Python package: up to about 13 MB each ([measured](../design/performance.md#compiled-routes-adr-0084-point-6-2026-11-13) on a program without Cranelift, which these already hold in part). Version 52 needs Rust 1.98, so the oldest Rust supported moves up from 1.97.
+- Updating a plugin means replacing its folder in each project. A command to fetch packages, and a place to publish them, are not part of this.
+- `Domain` stays as it is: an equation plugin is `Equations`, any other `External`. Its three unused entries (`RigidBody`, `Fields`, `Ml`) can go, which settles that part of what [ADR 0098](0098-the-kernel-holds-the-contract.md) left. ADR 0122 thought the list would have to open.
+- Documents to update when built: the [block contract](../architecture/block-contract.md), the [headless guide](../guides/headless.md), the JSON Schema, and [changing the file format](../guides/changing-the-file-format.md).
+
+**Concepts added or removed** ([concept list](../architecture/overview.md#concepts)): adds *plugin package*: nothing now carries code, or several blocks, views and models, as one thing. Removes none.
+
+## Choices for the owner
+
+1. **Each project holds its own copy of a plugin** (point 2). Recommended: it makes a shared model complete, at the price of copies to update.
+2. **`quantitative` only with a cited test** (point 11). Recommended. The softer form shows the author's word with no test required.
+3. **Contract 1 without tables and variable sizes** (point 13). Recommended: a smaller contract to get right first. If the codes you want to bring are agent models or grids, they should be in it from the start.
+4. **Up to 13 MB more, and Rust 1.98, for everyone, the Python package included** (Consequences). Recommended: a model that opens in the app should open everywhere.
