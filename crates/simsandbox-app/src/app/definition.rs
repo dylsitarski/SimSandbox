@@ -16,7 +16,7 @@ pub(super) enum Shown {
     Model(String),
     /// The Definitions pane: typed equations as a sheet.
     Equations,
-    /// The Definitions pane: a mechanism's table of bodies and picture.
+    /// The Definitions pane: a mechanism's sketch and what is selected in it.
     Bodies,
     /// The Definitions pane: a study's design.
     Study,

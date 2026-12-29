@@ -443,7 +443,7 @@ impl SimApp {
 
     /// A mechanism (ADR 0116, ADR 0119): its sketch, the selected body's or
     /// joint's settings and ports under it (the mechanism's own with
-    /// nothing selected), then the table of every body.
+    /// nothing selected), with why a change waits as a draft.
     fn bodies_definition(&mut self, ui: &mut egui::Ui, block: &str, d: &Value) {
         let open = self
             .mech_open
@@ -451,7 +451,7 @@ impl SimApp {
             .filter(|(b, _)| b == block)
             .map(|(_, k)| *k);
         // Its sketch at the start pose (ADR 0116 point 3): a body pressed
-        // opens its row of the table below. Without one (it does not
+        // selects it. Without one (it does not
         // build), the picture it offers, and why.
         match serde_json::from_value::<Sketch>(d["sketch"].clone()) {
             Ok(sk) => {
@@ -606,6 +606,14 @@ impl SimApp {
                 // What is selected, or the mechanism itself (ADR 0119).
                 let part = open.filter(|p| p.row() < sk.bodies.len());
                 ui.separator();
+                // A change waiting as a draft: why it does not load.
+                if let Some(p) = self.diagram.draft_problem().filter(|_| {
+                    self.diagram
+                        .draft_file()
+                        .is_some_and(|f| f.blocks.iter().any(|b| b.name == block))
+                }) {
+                    ui.colored_label(ui.visuals().error_fg_color, format!("Not applied: {p}"));
+                }
                 self.part_panel(ui, block, part, &sk, &ports, &states);
             }
             Err(_) => {
@@ -620,19 +628,6 @@ impl SimApp {
                 if let Some(p) = &picture {
                     self.definition_picture(ui, p);
                 }
-            }
-        }
-        let entry = self.session.as_ref().and_then(|l| {
-            l.model()
-                .file
-                .blocks
-                .iter()
-                .find(|b| b.name == block)
-                .cloned()
-        });
-        if let Some(b) = entry {
-            for e in self.mechanism_section(ui, &b) {
-                self.edit_at(Scope::Model, e);
             }
         }
     }

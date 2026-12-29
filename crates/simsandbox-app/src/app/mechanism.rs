@@ -1,15 +1,15 @@
-//! A mechanism's bodies and joints edited (ADR 0105, ADR 0119): the table
-//! of every body and its joint (name, joint, kind, parent; `…` selects the
-//! body, `+ body` adds one), and the settings of the part selected in the
-//! sketch, a body or a joint apart (`part_details`). Each change is one [`Edit::SetMechanism`], so a
-//! rename carries the wires, sliders and views along, and a change that
-//! does not load waits as a draft with its error, as other edits do.
+//! A mechanism's bodies and joints edited (ADR 0105, ADR 0119): the
+//! settings of the part selected in the sketch, a body or a joint apart
+//! (`part_details`), each naming the parts it joins to select them. Each
+//! change is one [`Edit::SetMechanism`], so a rename carries the wires,
+//! sliders and views along, and a change that does not load waits as a
+//! draft with its error, as other edits do.
 
 use super::*;
 use serde_json::{Map, Value};
 use simsandbox_session::sketch_paint::Part;
 
-/// One change the table makes.
+/// One change to a mechanism's rows.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum RowsEdit {
     /// A column of a row: a number, a pair, a kind or a parent.
@@ -20,8 +20,6 @@ pub(super) enum RowsEdit {
     },
     /// A body's (`name`) or joint's (`joint`) new name.
     Rename { row: usize, key: String, to: String },
-    /// A new body hanging from the last one.
-    Add,
     /// Move a row up (or down) one place.
     Move { row: usize, up: bool },
     /// Give a row a shape (`point`, `rod`, `box`, `disc`, ADR 0116): the
@@ -74,19 +72,7 @@ fn text(row: &Map<String, Value>, key: &str) -> String {
         .to_string()
 }
 
-/// A name not yet used by a body or joint: `base1`, `base2`, ….
-fn free(rows: &[Map<String, Value>], base: &str) -> String {
-    let used = |n: &str| {
-        rows.iter()
-            .any(|r| text(r, "name") == n || text(r, "joint") == n)
-    };
-    (1..)
-        .map(|k| format!("{base}{k}"))
-        .find(|n| !used(n))
-        .expect("names are endless")
-}
-
-/// The [`Edit::SetMechanism`] a table change makes of `entry`.
+/// The [`Edit::SetMechanism`] a change of its rows makes of `entry`.
 pub(super) fn mechanism_edit(entry: &simsandbox_file::BlockEntry, e: &RowsEdit) -> Option<Edit> {
     let mut rows = entry.bodies.clone();
     let settings = entry.settings.clone();
@@ -119,26 +105,6 @@ pub(super) fn mechanism_edit(entry: &simsandbox_file::BlockEntry, e: &RowsEdit) 
                 }
             }
             renames.push((from, to.to_string()));
-        }
-        RowsEdit::Add => {
-            let parent = rows
-                .last()
-                .map_or("ground".to_string(), |r| text(r, "name"));
-            let (name, joint) = (free(&rows, "body"), free(&rows, "joint"));
-            let at = if parent == "ground" {
-                [0.0, 0.0]
-            } else {
-                [0.0, -1.0]
-            };
-            rows.push(
-                serde_json::json!({
-                    "name": name, "parent": parent, "joint": joint, "kind": "revolute",
-                    "at": at, "mass": 1.0, "centre": [0.0, -0.5], "inertia": 0.08
-                })
-                .as_object()
-                .expect("an object")
-                .clone(),
-            );
         }
         RowsEdit::Shape { row, shape } => {
             let r = rows.get_mut(*row)?;
@@ -191,121 +157,6 @@ pub(super) fn mechanism_edit(entry: &simsandbox_file::BlockEntry, e: &RowsEdit) 
 }
 
 impl SimApp {
-    /// The table of `entry`'s bodies; the edits it makes.
-    pub(super) fn mechanism_section(
-        &mut self,
-        ui: &mut egui::Ui,
-        entry: &simsandbox_file::BlockEntry,
-    ) -> Vec<Edit> {
-        let mut out: Vec<RowsEdit> = Vec::new();
-        let block = entry.name.clone();
-        let rows = &entry.bodies;
-        let names: Vec<String> = rows.iter().map(|r| text(r, "name")).collect();
-        egui::CollapsingHeader::new("All bodies")
-            .id_salt(("bodies", &block))
-            .show(ui, |ui| {
-                // A change waiting as a draft: why it does not load.
-                if let Some(p) = self.diagram.draft_problem().filter(|_| {
-                    self.diagram
-                        .draft_file()
-                        .is_some_and(|f| f.blocks.iter().any(|b| b.name == block))
-                }) {
-                    ui.colored_label(ui.visuals().error_fg_color, p);
-                }
-                egui::ScrollArea::horizontal()
-                    .id_salt(("bodies scroll", &block))
-                    .show(ui, |ui| {
-                        egui::Grid::new(("bodies grid", &block))
-                            .num_columns(5)
-                            .striped(true)
-                            .show(ui, |ui| {
-                                self.bodies_grid(ui, &block, rows, &names, &mut out)
-                            });
-                    });
-                if ui
-                    .small_button("+ body")
-                    .on_hover_text("A body on a turning joint, hanging from the last one")
-                    .clicked()
-                {
-                    out.push(RowsEdit::Add);
-                }
-            });
-        out.iter()
-            .filter_map(|e| mechanism_edit(entry, e))
-            .collect()
-    }
-
-    /// The table's rows: name, joint, kind, parent, and `…` to open one.
-    fn bodies_grid(
-        &mut self,
-        ui: &mut egui::Ui,
-        block: &str,
-        rows: &[Map<String, Value>],
-        names: &[String],
-        out: &mut Vec<RowsEdit>,
-    ) {
-        for h in ["body", "joint", "kind", "on", ""] {
-            ui.label(egui::RichText::new(h).small().weak());
-        }
-        ui.end_row();
-        for (k, r) in rows.iter().enumerate() {
-            for key in ["name", "joint"] {
-                let now = text(r, key);
-                let id = format!("mech:{block}:{k}:{key}");
-                if let Some(to) = self.mech_text(ui, &id, &now, 52.0) {
-                    out.push(RowsEdit::Rename {
-                        row: k,
-                        key: key.into(),
-                        to,
-                    });
-                }
-            }
-            let kind = text(r, "kind");
-            egui::ComboBox::from_id_salt(("kind", block, k))
-                .selected_text(&kind)
-                .width(72.0)
-                .show_ui(ui, |ui| {
-                    for c in KINDS {
-                        if ui.selectable_label(c == kind, c).clicked() && c != kind {
-                            out.push(RowsEdit::Set {
-                                row: k,
-                                key: "kind".into(),
-                                value: c.into(),
-                            });
-                        }
-                    }
-                });
-            let parent = text(r, "parent");
-            egui::ComboBox::from_id_salt(("parent", block, k))
-                .selected_text(&parent)
-                .width(56.0)
-                .show_ui(ui, |ui| {
-                    let earlier = names[..k].iter().map(String::as_str);
-                    for p in std::iter::once("ground").chain(earlier) {
-                        if ui.selectable_label(p == parent, p).clicked() && p != parent {
-                            out.push(RowsEdit::Set {
-                                row: k,
-                                key: "parent".into(),
-                                value: p.into(),
-                            });
-                        }
-                    }
-                });
-            let open = self
-                .mech_open
-                .as_ref()
-                .is_some_and(|(b, p)| b == block && *p == Part::Body(k));
-            if ui
-                .selectable_label(open, "…")
-                .on_hover_text("Select this body: its settings show under the sketch")
-                .clicked()
-            {
-                self.mech_open = (!open).then(|| (block.to_string(), Part::Body(k)));
-            }
-            ui.end_row();
-        }
-    }
-
     /// The settings of the part selected in the sketch (ADR 0119): a
     /// joint's kind, parent, place, start, spring and stops; a body's name,
     /// mass, centre, inertia and shape. The edits they make.
@@ -336,7 +187,8 @@ impl SimApp {
                             to,
                         });
                     }
-                    ui.weak(format!("carries {name}"));
+                    ui.weak("carries");
+                    self.part_link(ui, block, &name, Part::Body(k));
                 });
                 egui::Grid::new(("joint details", block, k))
                     .num_columns(2)
@@ -358,21 +210,27 @@ impl SimApp {
                         ui.end_row();
                         let parent = text(r, "parent");
                         ui.label("joins it to");
-                        egui::ComboBox::from_id_salt(("joint parent", block, k))
-                            .selected_text(&parent)
-                            .show_ui(ui, |ui| {
-                                let earlier = names[..k].iter().map(String::as_str);
-                                for p in std::iter::once("ground").chain(earlier) {
-                                    if ui.selectable_label(p == parent, p).clicked() && p != parent
-                                    {
-                                        out.push(RowsEdit::Set {
-                                            row: k,
-                                            key: "parent".into(),
-                                            value: p.into(),
-                                        });
+                        ui.horizontal(|ui| {
+                            egui::ComboBox::from_id_salt(("joint parent", block, k))
+                                .selected_text(&parent)
+                                .show_ui(ui, |ui| {
+                                    let earlier = names[..k].iter().map(String::as_str);
+                                    for p in std::iter::once("ground").chain(earlier) {
+                                        if ui.selectable_label(p == parent, p).clicked()
+                                            && p != parent
+                                        {
+                                            out.push(RowsEdit::Set {
+                                                row: k,
+                                                key: "parent".into(),
+                                                value: p.into(),
+                                            });
+                                        }
                                     }
-                                }
-                            });
+                                });
+                            if let Some(p) = names[..k].iter().position(|n| *n == parent) {
+                                self.part_link(ui, block, "select", Part::Body(p));
+                            }
+                        });
                         ui.end_row();
                         let shown = if moving {
                             &JOINT_NUMBERS[..]
@@ -396,7 +254,8 @@ impl SimApp {
                             to,
                         });
                     }
-                    ui.weak(format!("on {joint}"));
+                    ui.weak("on");
+                    self.part_link(ui, block, &joint, Part::Joint(k));
                     if ui
                         .small_button("↑")
                         .on_hover_text("Move up the list")
@@ -421,6 +280,22 @@ impl SimApp {
             }
         }
         out
+    }
+
+    /// A link that selects another part of the mechanism: how a body or
+    /// joint covered by others in the sketch is reached (ADR 0119).
+    fn part_link(&mut self, ui: &mut egui::Ui, block: &str, label: &str, to: Part) {
+        let what = match to {
+            Part::Body(_) => "body",
+            Part::Joint(_) => "joint",
+        };
+        if ui
+            .link(label)
+            .on_hover_text(format!("Select this {what}"))
+            .clicked()
+        {
+            self.mech_open = Some((block.to_string(), to));
+        }
     }
 
     /// Rows of numbers of row `k`, each a label and its field or two.
@@ -670,7 +545,7 @@ mod tests {
     }
 
     #[test]
-    fn the_bodies_table_gives_a_body_a_shape_and_its_mass_from_it() {
+    fn a_body_is_given_a_shape_and_its_mass_from_it() {
         // ADR 0116 point 2: the cart-pole's pole is a rod; as a disc its
         // rod columns go and it gets a radius.
         let mut app = cartpole();
@@ -715,7 +590,7 @@ mod tests {
     }
 
     #[test]
-    fn the_bodies_table_sets_and_clears_a_joint_s_stops() {
+    fn an_edit_sets_and_clears_a_joint_s_stops() {
         // ADR 0117: stops on the slider give it parameters; clearing both
         // takes its restitution with them.
         let mut app = cartpole();
@@ -739,7 +614,7 @@ mod tests {
     }
 
     #[test]
-    fn the_bodies_table_renames_sets_adds_and_removes() {
+    fn edits_rename_set_reattach_and_remove() {
         let mut app = cartpole();
         // A joint renamed: its ports, parameters and wires follow.
         edit(
@@ -782,13 +657,34 @@ mod tests {
             },
         );
         assert_eq!(entry(&app).bodies[1]["mass"], 0.2);
-        // A body added, hanging from the last; then removed.
-        edit(&mut app, RowsEdit::Add);
+        // Reattached to the ground ("joins it to"), and back.
+        for to in ["ground", "trolley"] {
+            edit(
+                &mut app,
+                RowsEdit::Set {
+                    row: 1,
+                    key: "parent".into(),
+                    value: to.into(),
+                },
+            );
+            assert!(
+                app.diagram.draft_problem().is_none(),
+                "{:?}",
+                app.diagram.draft_problem()
+            );
+            assert_eq!(text(&entry(&app).bodies[1], "parent"), to);
+        }
+        // A body repeated; its copy removed as the sketch's Remove does.
+        super::super::tests::canvas_edits(
+            &mut app,
+            vec![Edit::RepeatBody {
+                block: "cartpole".into(),
+                body: "pole".into(),
+                n: 1,
+            }],
+        );
         let e = entry(&app);
         assert_eq!(e.bodies.len(), 3);
-        assert_eq!(text(&e.bodies[2], "parent"), "pole");
-        assert!(params(&app).contains(&"cartpole.joint1_angle0".to_string()));
-        // Removed as the sketch's Remove does.
         super::super::tests::canvas_edits(
             &mut app,
             vec![Edit::RemoveBody {

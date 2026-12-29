@@ -309,16 +309,6 @@ impl SimApp {
                     if let Some(b) = plain {
                         self.what_it_does(ui, &b.name);
                     }
-                    // A mechanism's bodies, as a table (ADR 0105): as the
-                    // draft has them while one waits, since edits build on it.
-                    if let (None, Some(b)) =
-                        (scope, running.filter(|b| b.type_name.starts_with("mech.")))
-                    {
-                        let b = drafted.unwrap_or(b).clone();
-                        for e in self.mechanism_section(ui, &b) {
-                            c.canvas.push((at.clone(), e));
-                        }
-                    }
                     // Then its parameters by intent.
                     if plain.is_some() {
                         let rows: Vec<(String, ParamRow)> = m

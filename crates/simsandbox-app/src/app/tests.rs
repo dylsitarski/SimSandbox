@@ -1000,7 +1000,9 @@ fn the_mechanism_editor_shows_the_selected_joint_or_body_or_itself() {
     let joint = shows(&mut app, Some(Part::Joint(1)));
     for said in [
         "Joint",
-        "carries pole",
+        "carries",
+        "pole",
+        "select",
         "joins it to",
         "stops (lower, upper), rad",
         "Ports of hinge",
@@ -1012,7 +1014,7 @@ fn the_mechanism_editor_shows_the_selected_joint_or_body_or_itself() {
     let body = shows(&mut app, Some(Part::Body(1)));
     for said in [
         "Body",
-        "on hinge",
+        "hinge",
         "mass, kg",
         "inertia, kg·m²",
         "Mass from shape",
@@ -1028,8 +1030,98 @@ fn the_mechanism_editor_shows_the_selected_joint_or_body_or_itself() {
         assert!(itself.contains(said), "{said} not in:\n{itself}");
     }
     assert!(!itself.contains("Loads on"), "{itself}");
-    // The table of every body stays, folded.
-    assert!(itself.contains("All bodies"), "{itself}");
+    // No table of every body (ADR 0119 point 1).
+    assert!(!itself.contains("All bodies"), "{itself}");
+    // A change that is refused says why, whatever is selected.
+    let weld = {
+        let m = app.session.as_ref().unwrap().model();
+        let b = m.file.blocks.iter().find(|b| b.name == "cartpole").unwrap();
+        let mut bodies = b.bodies.clone();
+        bodies[0].insert("kind".into(), "fixed".into());
+        simsandbox_session::diagram::Edit::SetMechanism {
+            block: "cartpole".into(),
+            bodies,
+            settings: b.settings.clone(),
+            renames: Vec::new(),
+        }
+    };
+    canvas_edits(&mut app, vec![weld]);
+    let refused = shows(&mut app, None);
+    assert!(
+        refused.contains("Not applied") && refused.contains("bodies[0].damping"),
+        "{refused}"
+    );
+}
+
+#[test]
+fn a_covered_body_is_selected_from_its_joint() {
+    // ADR 0119: the panel's names are links, so a part that others cover
+    // in the sketch is still reached.
+    use crate::canvas::Selection;
+    use simsandbox_session::sketch_paint::Part;
+    let mut app = SimApp::new(None, None, None);
+    let e = EXAMPLES
+        .iter()
+        .find(|e| e.name.starts_with("Cart-pole"))
+        .unwrap();
+    app.open_text(e.name, e.text);
+    app.diagram.canvas.selected = Some(Selection::Block("cartpole".into()));
+    app.mech_open = Some(("cartpole".into(), Part::Joint(1)));
+    // Its joint's panel, the joint's body, that body's joint again, and
+    // the body the joint hangs from.
+    for (link, to) in [
+        ("pole", Part::Body(1)),
+        ("hinge", Part::Joint(1)),
+        ("select", Part::Body(0)),
+    ] {
+        press_text(&mut app, link, |app, ui| app.definitions_tab(ui));
+        assert_eq!(app.mech_open, Some(("cartpole".to_string(), to)), "{link}");
+    }
+}
+
+/// `draw` pressed on the last text painted that is exactly `label`.
+fn press_text(app: &mut SimApp, label: &str, draw: impl Fn(&mut SimApp, &mut egui::Ui)) {
+    fn find(shape: &egui::Shape, label: &str, at: &mut Option<egui::Pos2>) {
+        match shape {
+            egui::Shape::Text(t) if t.galley.text() == label => {
+                *at = Some(t.visual_bounding_rect().center());
+            }
+            egui::Shape::Vec(v) => v.iter().for_each(|s| find(s, label, at)),
+            _ => {}
+        }
+    }
+    let ctx = egui::Context::default();
+    let mut at = None;
+    for frame in 0..5 {
+        let events = match (frame, at) {
+            (2, Some(p)) => vec![egui::Event::PointerMoved(p)],
+            (3 | 4, Some(pos)) => vec![egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed: frame == 3,
+                modifiers: egui::Modifiers::NONE,
+            }],
+            _ => Vec::new(),
+        };
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(500.0, 2000.0),
+            )),
+            time: Some(frame as f64 * 0.05),
+            events,
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, |ui| draw(app, ui));
+        out.textures_delta.clear();
+        if frame < 2 {
+            at = None;
+            for c in &out.shapes {
+                find(&c.shape, label, &mut at);
+            }
+            assert!(frame == 0 || at.is_some(), "no text '{label}'");
+        }
+    }
 }
 
 #[test]
