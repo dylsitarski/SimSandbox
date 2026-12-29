@@ -1,0 +1,29 @@
+name: Plugin spike
+
+# The WebAssembly plugin spike (spikes/wasm-plugin, ADR 0122): its tests
+# hold the same bits on every system. Outside the workspace, so apart from
+# CI, and run only when the spike changes.
+on:
+  push:
+    paths: ["spikes/wasm-plugin/**", ".github/workflows/plugin-spike.yml"]
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  test:
+    name: test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: spikes/wasm-plugin
+      - run: cargo test -- --nocapture
+        working-directory: spikes/wasm-plugin

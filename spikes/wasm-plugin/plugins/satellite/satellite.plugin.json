@@ -1,0 +1,24 @@
+{
+  "format": "simsandbox.plugin.spike",
+  "module": "satellite.wasm",
+  "blocks": {
+    "sgp4": {
+      "summary": "A satellite's position and velocity from its mean elements, by SGP4 (Vallado), in the TEME frame.",
+      "outputs": [
+        {"name": "r", "unit": "km", "size": 3, "description": "Position"},
+        {"name": "v", "unit": "km/s", "size": 3, "description": "Velocity"}
+      ],
+      "params": [
+        {"name": "epoch", "unit": "", "default": 18441.78495062, "range": [0, 40000], "description": "Epoch, in days since 1949-12-31"},
+        {"name": "bstar", "unit": "", "default": 2.8098e-05, "range": [-0.001, 0.001], "description": "Drag term"},
+        {"name": "n", "unit": "", "default": 0.0472294454407, "range": [0, 0.08], "description": "Mean motion, rad/min"},
+        {"name": "e", "unit": "", "default": 0.1859667, "range": [0, 0.9], "description": "Eccentricity"},
+        {"name": "i", "unit": "rad", "default": 0.598092919, "range": [0, 3.1416], "description": "Inclination"},
+        {"name": "node", "unit": "rad", "default": 6.08638547, "range": [0, 6.2832], "description": "Ascending node"},
+        {"name": "perigee", "unit": "rad", "default": 5.79041605, "range": [0, 6.2832], "description": "Argument of perigee"},
+        {"name": "anomaly", "unit": "rad", "default": 0.337309313, "range": [0, 6.2832], "description": "Mean anomaly at epoch"}
+      ],
+      "method": {"name": "sgp4", "speed": "realtime", "accuracy": "quantitative"}
+    }
+  }
+}
