@@ -37,7 +37,7 @@ impl Diagram {
         let folder = file
             .folder
             .clone()
-            .or_else(simsandbox_core::registry::current_folder);
+            .or_else(simsandbox_core::reading::current_folder);
         expand_in(self, file, folder.as_deref(), registry, paths, &[]);
     }
 }

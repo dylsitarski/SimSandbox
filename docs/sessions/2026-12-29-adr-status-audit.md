@@ -1,4 +1,4 @@
-# 2026-12-29 — ADRs compared with STATUS.md; the bodies table removed; the order of work; four checks
+# 2026-12-29 — ADRs compared with STATUS.md; the bodies table removed; the order of work; four checks; what a model may read
 
 - **Who:** the owner and an agent (Claude Code)
 - **Goal:** check that the ADRs and STATUS.md agree, and that whatever an ADR leaves unbuilt is listed in STATUS.md; then remove the table of all bodies and place the work found
@@ -13,6 +13,7 @@
 - The table of all bodies removed from Definitions (ADR 0119's last part): links between a joint, its body and the body it hangs from; a refused change's reason under the sketch.
 
 - The four small checks that were first in Next up: `check --agent` on separate files (ADR 0110), template inputs' units (ADR 0113), the step-size warning (ADR 0060), `--native` and `native=True` (ADR 0089). Each ADR says how it was built.
+- What a model may read (ADR 0092), in full: the load context `simsandbox_core::reading`, the project marker, `--allow-read`, `SIMSANDBOX_READ`, `allow_read`, the app's question and **Files…** menu, `reads` in `check`.
 
 ## Decided
 
@@ -22,9 +23,12 @@
   - The step warning speaks of decay only, since there an implicit method keeps the answer.
   - `--native` waits for the build, since a short run would end before it.
 
+- Made while building ADR 0092, by the agent: see its "Built" section (a model not saved reads only what is granted; used models' folders give no rights).
+
 ## Left open
 
-- Next: what a model may read ([ADR 0092](../decisions/0092-what-a-model-file-may-read.md)), now first in STATUS's Next up.
+- Next: Definitions for blocks inside used models, now first in STATUS's Next up.
+- The question about reading outside the project has been tried by tests only, not in the window.
 - The panel under the sketch has not been tried by the owner in the window.
 
 ## Notes for the next session
@@ -33,4 +37,4 @@
 - Absence in the code was found by searching for names, so a feature built under another name could be listed as missing. Smaller items rest on the ADR's own "not yet" note.
 - The audit first said that only the table could put a body back on the ground, from ADR 0116's note. The joint's settings could already (**joins it to**). Check an old "not yet" against the code before planning on it.
 - A template input takes a dimensionless signal only if it declares no unit (or `rad`, `1`), as a wire's end does. The history now tells "no unit" from "not known" (`History::known_unit`).
-- The test counts in STATUS come from CI's log of 2026-12-24.
+- The test counts in STATUS come from a cloud session on Linux, 2026-12-29; CI has not run them yet.

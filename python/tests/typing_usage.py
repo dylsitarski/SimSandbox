@@ -64,8 +64,8 @@ def native(text: str, folder: str | os.PathLike[str]) -> int:
     rows: int = raw["rows"]
     names = [name for name, _shape, _data in raw["outputs"]]
     problem: str | None = _native.connection_problem(text, "decay.x", "gain.u")
-    previous: Path | None = _native.set_folder(folder)
-    _native.set_folder(previous)
+    _native.enter_folder(os.fspath(folder), [])
+    _native.leave_folder()
     examples: list[tuple[str, str, str | None]] = _native.examples()
     image, warnings = _native.render(text, view=0, light=True)
     note: str | None = _native.version_note(_native.made_with())

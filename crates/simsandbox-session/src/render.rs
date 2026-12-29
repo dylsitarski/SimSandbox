@@ -225,7 +225,7 @@ pub fn render_diagram(
             let folder = file
                 .folder
                 .clone()
-                .or_else(simsandbox_core::registry::current_folder);
+                .or_else(simsandbox_core::reading::current_folder);
             inner = crate::edit_use::model_at(file, folder.as_deref(), &names)?;
             &inner
         }
@@ -548,7 +548,7 @@ mod tests {
                 height: 300.0,
                 ..Default::default()
             };
-            let img = simsandbox_core::registry::in_folder(e.folder().as_deref(), || {
+            let img = simsandbox_core::reading::in_folder(e.folder().as_deref(), || {
                 render_diagram(&f, &registry(), &o)
             })
             .unwrap();

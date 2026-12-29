@@ -7,40 +7,8 @@
 use crate::block::{Block, Domain};
 use crate::fusion::GroupSolver;
 use crate::{Result, SimError};
-use std::cell::RefCell;
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
-
-thread_local! {
-    static FOLDER: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
-}
-
-/// Run `f` with `folder` as where blocks on this thread read the files
-/// their settings name when their configuration gives no folder (ADR
-/// 0063): headless tools wrap a command on a model file in the file's
-/// folder, so every function that loads the model's text finds its data.
-pub fn in_folder<T>(folder: Option<&Path>, f: impl FnOnce() -> T) -> T {
-    struct Restore(Option<PathBuf>);
-    impl Drop for Restore {
-        fn drop(&mut self) {
-            FOLDER.with(|c| *c.borrow_mut() = self.0.take());
-        }
-    }
-    let _restore = Restore(set_folder(folder.map(Into::into)));
-    f()
-}
-
-/// Set the folder of [`in_folder`] on this thread until set again, for a
-/// caller that cannot wrap its work in a closure (Python); returns the
-/// folder it replaces.
-pub fn set_folder(folder: Option<PathBuf>) -> Option<PathBuf> {
-    FOLDER.with(|c| c.replace(folder))
-}
-
-/// The folder set by [`in_folder`] on this thread, if any.
-pub fn current_folder() -> Option<PathBuf> {
-    FOLDER.with(|c| c.borrow().clone())
-}
+use std::path::PathBuf;
 
 /// The method a Block should run, as written in a model file: a method name
 /// plus numeric options, e.g. `rk4` with `substeps = 4`.
@@ -79,30 +47,24 @@ pub struct BlockConfig {
     /// (ADR 0045). A type rejects settings it does not have.
     pub settings: BTreeMap<String, String>,
     /// The folder file names in settings are read from: the model file's
-    /// (ADR 0063). `None` for a model not saved in a folder; a type then
-    /// accepts only absolute file names.
+    /// (ADR 0063). `None` for a model not saved in a folder.
     pub folder: Option<PathBuf>,
 }
 
 impl BlockConfig {
-    /// Where the file named in a setting is: as written if absolute, else
-    /// in [`BlockConfig::folder`] or, without one, the folder set by
-    /// [`in_folder`].
+    /// Where the file named in a setting is, from [`BlockConfig::folder`]
+    /// or the thread's folder; an error if the model may not read it (see
+    /// [`crate::reading`]).
     pub fn file(&self, setting: &str) -> Option<Result<PathBuf>> {
         let name = self.settings.get(setting)?;
-        let path = PathBuf::from(name);
-        Some(if path.is_absolute() {
-            Ok(path)
-        } else if let Some(folder) = self.folder.clone().or_else(current_folder) {
-            Ok(folder.join(path))
-        } else {
-            Err(SimError::InvalidSetting {
-                setting: format!("settings.{setting}"),
-                reason: format!(
-                    "'{name}' is read from the model's folder: save the model first, or give a full path"
-                ),
-            })
-        })
+        Some(
+            crate::reading::find(name, self.folder.as_deref()).map_err(|reason| {
+                SimError::InvalidSetting {
+                    setting: format!("settings.{setting}"),
+                    reason,
+                }
+            }),
+        )
     }
 }
 

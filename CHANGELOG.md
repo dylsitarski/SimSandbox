@@ -6,6 +6,7 @@ All notable user-visible changes are recorded here. The format follows [Keep a C
 
 ### Changed
 
+- **A model reads only inside its project folder** and folders you grant ([ADR 0092](docs/decisions/0092-what-a-model-file-may-read.md)). The project folder is the nearest at or above the model file holding a file `simsandbox.project.json` (`{"format": 1}`), else the model's own folder. A model naming a file elsewhere (`../data/wind.csv`, a full path, a link leading out) no longer loads until you put a marker above both, or allow the folder: `--allow-read DIR` or `SIMSANDBOX_READ` on the command line, `allow_read=[…]` in Python, a question in the app (kept under **Files…**). A model not saved in a folder reads only what is allowed. `check` lists every file a model reads under `reads`.
 - `simsandbox --native` and, in Python, `native=True` (`run`, `run_probes`, `render`, `start_from`, `Run.replay`) run large grids of typed equations as native code, built first with the installed Rust toolchain if it is not in the cache ([ADR 0089](docs/decisions/0089-native-code-for-typed-equations.md)). The results are the same; a warning says where native code cannot be had.
 - A model whose explicit method (`euler`, `rk4`) takes steps too long for how fast its equations settle, as on a fine grid with diffusion, says so when it loads and runs: the longest stable step, and the implicit methods that have no such limit ([ADR 0060](docs/decisions/0060-arrays-in-typed-equations.md)).
 - `check --agent` (Python's `check(agent=True)`) fails where a part an agent made reaches inside a separate model file, by a value, a wire, a link or an output; before, it only warned ([ADR 0110](docs/decisions/0110-encapsulated-models.md)). The report counts them in `agent.reaching`.
@@ -337,6 +338,7 @@ All notable user-visible changes are recorded here. The format follows [Keep a C
 
 ### Fixed
 
+- A model used on its user's clock from another folder finds the files beside itself that its equations (`start … = file`, `param … = file`) and studies name; they were looked for in the user's folder.
 - The empty Controls pane says to pin a value in Definitions or the Overview, not in the removed Inspector.
 - A saved arrangement's Overview and Definitions tabs are kept where they were saved; they were dropped when the file loaded and put back in default places.
 - A scene view that fails its check is no longer dropped (and lost on save): its tile says why it is not drawn, and its node on the canvas is marked with the error.

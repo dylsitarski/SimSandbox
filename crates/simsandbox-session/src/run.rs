@@ -993,7 +993,8 @@ pub(crate) fn run_study(
     }
     .clamp(1, rows.max(1));
     let per = rows.div_ceil(threads);
-    let folder = simsandbox_core::registry::current_folder();
+    // The rows read by the same rule as here (ADR 0092).
+    let context = simsandbox_core::reading::current();
     // Only the outermost study counts its runs and can be given up.
     let progress = if in_study() {
         None
@@ -1011,11 +1012,11 @@ pub(crate) fn run_study(
     let chunks: Vec<Result<Vec<Row>, String>> = std::thread::scope(|s| {
         let handles: Vec<_> = (0..threads)
             .map(|k| {
-                let folder = folder.clone();
+                let context = context.clone();
                 let range = k * per..((k + 1) * per).min(rows);
                 s.spawn(move || {
                     let was = IN_STUDY.with(|c| c.replace(true));
-                    let r = simsandbox_core::registry::in_folder(folder.as_deref(), || {
+                    let r = simsandbox_core::reading::with(context, || {
                         run_rows(text, registry, study, range, progress)
                     });
                     IN_STUDY.with(|c| c.set(was));
@@ -1470,7 +1471,7 @@ mod tests {
                 std::fs::write(dir.join(name), text).unwrap();
             }
             let folder = (!e.files.is_empty()).then_some(dir.as_path());
-            let (whole, streamed) = simsandbox_core::registry::in_folder(folder, || {
+            let (whole, streamed) = simsandbox_core::reading::in_folder(folder, || {
                 if simsandbox_file::compose::is_composition(e.text) {
                     let c = crate::compose::run_composition(e.text, &r, Some(0.5)).unwrap();
                     let mut s = Vec::new();

@@ -679,6 +679,15 @@ impl DiagramTab {
         self.cache = None;
     }
 
+    /// Check the draft again, what it may read having changed: the model
+    /// to open if it loads now.
+    pub fn check_again(&mut self, registry: &Registry) -> Option<Outcome> {
+        let (file, _) = self.draft.take()?;
+        let mut out = Vec::new();
+        self.rebuild(file, Vec::new(), registry, &mut out);
+        out.pop()
+    }
+
     /// The edited file that does not load yet, if any.
     pub fn draft_file(&self) -> Option<&ModelFile> {
         self.draft.as_ref().map(|(f, _)| f)
@@ -1352,7 +1361,7 @@ impl DiagramTab {
         out: &mut Vec<Outcome>,
     ) {
         let scope = self.scope.clone();
-        let had_draft = self.draft.take().is_some();
+        let had_draft = self.draft.take().is_some() || changes.is_empty();
         // Fix where every node of this level is, so the layout does not
         // jump.
         for n in Diagram::of(&file, &scope, registry).nodes {

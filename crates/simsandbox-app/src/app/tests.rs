@@ -2785,3 +2785,77 @@ fn choosing_what_a_node_shows_saves_it_without_a_restart() {
     });
     out.textures_delta.clear();
 }
+
+/// A model naming a file outside its project folder asks before it opens
+/// (ADR 0092): allowed, it opens, and the folder is kept in the app.
+#[test]
+fn a_model_reading_outside_its_folder_asks_first() {
+    let root = std::env::temp_dir().join(format!("simsandbox-ask-read-{}", std::process::id()));
+    std::fs::create_dir_all(root.join("models")).unwrap();
+    std::fs::create_dir_all(root.join("data")).unwrap();
+    std::fs::write(root.join("data/wind.csv"), "t,v\n0,1\n1,3\n").unwrap();
+    let path = root.join("models/m.ssbx.json");
+    let text = r#"{"format": 1, "run": {"dt": 0.5, "t_end": 1}, "blocks": [
+        {"name": "w", "type": "input.file", "settings": {"file": "../data/wind.csv"}}]}"#;
+    std::fs::write(&path, text).unwrap();
+    let path = path.to_str().unwrap();
+    let data = simsandbox_core::reading::resolve(&root.join("data"));
+    let ctx = egui::Context::default();
+
+    let mut app = SimApp::new(None, None, None);
+    app.open_example(1);
+    let title = app.session.as_ref().unwrap().model().title.clone();
+    app.open_path(path);
+    let asked = Some(Modal::AllowReading {
+        files: vec![data.join("wind.csv")],
+        open: Some(path.into()),
+    });
+    assert_eq!(app.modal, asked);
+    // The model open before stays until answered, and after a no.
+    app.answer_reading(&ctx, false);
+    assert_eq!(app.modal, None);
+    assert_eq!(app.session.as_ref().unwrap().model().title, title);
+    assert!(app.allowed_read().is_empty());
+    // Opened again, it asks again; a yes opens it.
+    app.open_path(path);
+    assert_eq!(app.modal, asked);
+    app.answer_reading(&ctx, true);
+    assert_eq!((app.modal.clone(), app.error.clone()), (None, None));
+    assert_eq!(app.path.as_deref(), Some(Path::new(path)));
+    assert_eq!(app.allowed_read(), std::slice::from_ref(&data));
+    // The worker reads by the same rule: a study run there reads the file.
+    let live = app.session.as_ref().unwrap();
+    let granted = live
+        .call(|_, _| simsandbox_core::reading::current().granted().to_vec())
+        .unwrap();
+    assert_eq!(granted, vec![data.clone()]);
+
+    // Named on the command line, the model waits for the settings.
+    let mut app = SimApp::new(Some(path.into()), None, None);
+    assert_eq!(app.modal, asked);
+    app.set_allowed_read(&ctx, vec![data.clone()]);
+    assert_eq!(app.modal, None);
+    assert!(app.session.is_some());
+
+    // An edit that names a file elsewhere waits as a draft and asks.
+    std::fs::create_dir_all(root.join("other")).unwrap();
+    std::fs::copy(root.join("data/wind.csv"), root.join("other/wind.csv")).unwrap();
+    app.edit_at(
+        Scope::Model,
+        Edit::SetSetting {
+            block: "w".into(),
+            key: "file".into(),
+            text: "../other/wind.csv".into(),
+        },
+    );
+    assert!(app.diagram.draft_problem().is_some());
+    app.ask_after_edits();
+    assert!(matches!(
+        app.modal,
+        Some(Modal::AllowReading { open: None, .. })
+    ));
+    app.answer_reading(&ctx, true);
+    assert_eq!(app.diagram.draft_problem(), None);
+    assert!(app.saved_text().unwrap().contains("../other/wind.csv"));
+    std::fs::remove_dir_all(&root).ok();
+}

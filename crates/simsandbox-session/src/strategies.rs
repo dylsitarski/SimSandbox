@@ -522,7 +522,7 @@ fn study_spec(
         .ok_or("no study")?;
     let config = entry.config(file.folder.as_deref());
     let block = crate::study::without_running_studies(|| {
-        simsandbox_core::registry::in_folder(file.folder.as_deref(), || {
+        simsandbox_core::reading::in_folder(file.folder.as_deref(), || {
             registry.build(simsandbox_file::STUDY, study, &config)
         })
     })

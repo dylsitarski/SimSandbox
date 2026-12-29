@@ -54,6 +54,9 @@ __all__ = [
 ]
 
 
+_Folders = Iterable["str | os.PathLike[str]"]
+
+
 def describe(type_name: str | None = None) -> dict[str, Any]:
     """Every block, view and filter type SimSandbox has (with ports, units,
     parameters, methods and their speed and accuracy labels), or one type
@@ -67,12 +70,22 @@ def schema() -> dict[str, Any]:
     return cast("dict[str, Any]", json.loads(_native.schema()))
 
 
-def check(model: "Model | dict[str, Any] | str | os.PathLike[str]", agent: bool = False) -> dict[str, Any]:
+def check(
+    model: "Model | dict[str, Any] | str | os.PathLike[str]",
+    agent: bool = False,
+    allow_read: "_Folders" = (),
+) -> dict[str, Any]:
     """Check a model (a :class:`Model`, a dict, JSON text or a path).
     Returns the report: ``ok``, ``errors`` (each with a ``path`` such as
     ``blocks[0].method``, or ``line`` and ``column``), ``warnings``,
     ``params``, what the model records and its views. Never raises for a
     bad model: read ``ok``.
+
+    ``reads`` lists the files the model and the models it uses name
+    (``path``, links followed) and where each is (``in``): ``"project"``,
+    inside the model's project folder; ``"granted"``, in a folder of
+    ``allow_read``; ``"refused"``, in neither, which is an error
+    (ADR 0092; see :class:`Model`).
 
     With ``agent=True`` (ADR 0107), also not ``ok`` where a part an agent
     made (``"agent": true``) does not explain itself: a model's
@@ -81,7 +94,7 @@ def check(model: "Model | dict[str, Any] | str | os.PathLike[str]", agent: bool 
     typed equations (``# …`` after its line); or where it reaches inside
     a separate model file instead of using what that offers (ADR 0110).
     Agents run this before handing a model over."""
-    with _in_folder(_folder(model)):
+    with _reading(model, allow_read):
         return cast("dict[str, Any]", json.loads(_native.check(_text(model), agent)))
 
 
@@ -110,6 +123,7 @@ def explain(
     format: Literal["markdown"] = "markdown",
     part: str = "",
     depth: int = 1,
+    allow_read: "_Folders" = (),
 ) -> str: ...
 @overload
 def explain(
@@ -117,12 +131,14 @@ def explain(
     format: Literal["json"],
     part: str = "",
     depth: int = 1,
+    allow_read: "_Folders" = (),
 ) -> dict[str, Any]: ...
 def explain(
     model: "Model | dict[str, Any] | str | os.PathLike[str]",
     format: str = "markdown",
     part: str = "",
     depth: int = 1,
+    allow_read: "_Folders" = (),
 ) -> "str | dict[str, Any]":
     """The model's card (ADR 0107): what it is, its parts by role, each
     part's summary, equations or bodies, method and labels, parameters by
@@ -141,18 +157,20 @@ def explain(
     part."""
     if format not in ("markdown", "json"):
         raise ValueError(f"format is 'markdown' or 'json', not {format!r}")
-    with _in_folder(_folder(model)):
+    with _reading(model, allow_read):
         if depth < 1:
             raise ValueError(f"depth is a whole number from 1, not {depth!r}")
         text = _native.explain(_text(model), format == "json", part, depth)
     return cast("dict[str, Any]", json.loads(text)) if format == "json" else text
 
 
-def upgrade(model: "Model | dict[str, Any] | str | os.PathLike[str]") -> tuple["Model", list[str]]:
+def upgrade(
+    model: "Model | dict[str, Any] | str | os.PathLike[str]", allow_read: "_Folders" = ()
+) -> tuple["Model", list[str]]:
     """The model in the current form of the file format, and the older
     forms it was converted from (ADR 0044). Files in older forms open
     anyway; this writes them as SimSandbox writes files today."""
-    with _in_folder(_folder(model)):
+    with _reading(model, allow_read):
         text, conversions, _warnings = _native.upgrade(_text(model))
     return Model.from_json(text), conversions
 
@@ -173,14 +191,23 @@ def _block_types() -> list[str]:
 
 
 @contextlib.contextmanager
-def _in_folder(folder: "str | None") -> Iterator[None]:
-    # Blocks that read files (``input.file``, ADR 0063) read them from the
-    # model file's folder.
-    previous = _native.set_folder(folder)
+def _reading(
+    model: "Model | dict[str, Any] | str | os.PathLike[str]", allow_read: "_Folders" = ()
+) -> Iterator[None]:
+    # The files a model names are found from its folder and read inside its
+    # project folder and the folders allowed (ADR 0063, ADR 0092).
+    allowed = [*(model.allow_read if isinstance(model, Model) else []), *_folders(allow_read)]
+    _native.enter_folder(_folder(model), allowed)
     try:
         yield
     finally:
-        _native.set_folder(previous)
+        _native.leave_folder()
+
+
+def _folders(allow_read: "_Folders") -> list[str]:
+    if isinstance(allow_read, (str, os.PathLike)):
+        raise TypeError("allow_read is a list of folders, not one path")
+    return [os.fspath(f) for f in allow_read]
 
 
 @contextlib.contextmanager
@@ -211,7 +238,7 @@ def _folder(model: "Model | dict[str, Any] | str | os.PathLike[str]") -> "str | 
 
 
 def _model_hash(model: "Model") -> str:
-    with _in_folder(model.folder):
+    with _reading(model):
         return _native.model_hash(model.to_json())
 
 
@@ -233,15 +260,29 @@ class Model:
 
     ``folder`` is where blocks read the files their settings name
     (``input.file``, ADR 0063): the folder the model was loaded from or
-    saved to, else ``None`` (only absolute file names then)."""
+    saved to, else ``None``.
 
-    def __init__(self, data: dict[str, Any] | None = None, folder: "str | os.PathLike[str] | None" = None):
+    A model reads only inside its project folder (ADR 0092): the nearest
+    at or above ``folder`` holding a file ``simsandbox.project.json``
+    (``{"format": 1}``), else ``folder`` itself. ``allow_read`` lists
+    further folders it may read, given here and never in the model file;
+    those in the environment variable ``SIMSANDBOX_READ`` (a list as in
+    ``PATH``) are allowed too."""
+
+    def __init__(
+        self,
+        data: dict[str, Any] | None = None,
+        folder: "str | os.PathLike[str] | None" = None,
+        allow_read: "_Folders" = (),
+    ):
         self.data: dict[str, Any] = (
             copy.deepcopy(data)
             if data is not None
             else {"format": 1, "blocks": [], "connections": []}
         )
         self.folder: str | None = None if folder is None else os.fspath(folder)
+        #: Folders this model may read besides its project folder.
+        self.allow_read: list[str] = _folders(allow_read)
         #: What :meth:`start_from` noted of each block, on the model it
         #: returns; empty otherwise.
         self.start_notes: list[str] = []
@@ -249,9 +290,10 @@ class Model:
     # Opening and saving
 
     @classmethod
-    def load(cls, path: str | os.PathLike[str]) -> "Model":
+    def load(cls, path: str | os.PathLike[str], allow_read: "_Folders" = ()) -> "Model":
+        """A model file; ``allow_read`` as for :class:`Model`."""
         with open(path, encoding="utf-8") as f:
-            m = cls.from_json(f.read())
+            m = cls(json.loads(f.read()), allow_read=allow_read)
         m.folder = os.path.dirname(os.path.abspath(path))
         return m
 
@@ -285,7 +327,7 @@ class Model:
         self.folder = os.path.dirname(os.path.abspath(path))
 
     def copy(self) -> "Model":
-        return Model(self.data, self.folder)
+        return Model(self.data, self.folder, self.allow_read)
 
     # Building
 
@@ -365,7 +407,7 @@ class Model:
                 raise ModelError(
                     f"{target!r} is already wired from {c.get('from')!r}; an input or parameter takes one wire"
                 )
-        with _in_folder(self.folder):
+        with _reading(self):
             problem = _native.connection_problem(self.to_json(), source, target)
         if problem is not None:
             raise ModelError(problem)
@@ -415,7 +457,8 @@ class Model:
             view["view_from"] = view_from
         if canvas is not None:
             view["canvas"] = [float(canvas[0]), float(canvas[1])]
-        problem = _native.scene_problem(self.to_json(), json.dumps(view))
+        with _reading(self):
+            problem = _native.scene_problem(self.to_json(), json.dumps(view))
         if problem is not None:
             raise ModelError(problem)
         self.data.setdefault("controls", {}).setdefault("views", []).append(view)
@@ -431,7 +474,7 @@ class Model:
         returns the name, which each use then sets
         (``add_model(..., params={name: value})``). A use sets only what
         its model exposes."""
-        with _in_folder(self.folder):
+        with _reading(self):
             text, made = _native.expose(self.to_json(), model, key, name)
         self.data = json.loads(text)
         self._marked()
@@ -647,7 +690,7 @@ class Model:
         "probe"}`` with its ``probe`` entry, and so on).
         Raises :class:`ModelError` if the model cannot load or has no such
         block."""
-        with _in_folder(self.folder):
+        with _reading(self):
             found: dict[str, Any] = json.loads(_native.definition(self.to_json(), block))
         return found
 
@@ -696,19 +739,19 @@ class Model:
             if dt is not None:
                 raise ValueError("a model using models keeps each model's own clock: dt does not apply")
             try:
-                with _in_folder(self.folder), _native_code(native):
+                with _reading(self), _native_code(native):
                     return Composed(_native.run_composition(self.to_json(), t_end, sig, every))
             except ModelError as e:
-                with _in_folder(self.folder):
+                with _reading(self):
                     report = json.loads(_native.check(self.to_json()))
                 raise ModelError(_errors(report) if not report["ok"] else str(e)) from None
         model, track = self._with_inputs(inputs)
         text = model.to_json()
         try:
-            with _in_folder(self.folder), _native_code(native):
+            with _reading(self), _native_code(native):
                 raw = _native.run(text, t_end, dt, track, sig, every)
         except ModelError as e:
-            with _in_folder(self.folder):
+            with _reading(self):
                 report = json.loads(_native.check(text))
             raise ModelError(_errors(report) if not report["ok"] else str(e)) from None
         return Results(raw)
@@ -850,13 +893,13 @@ class Model:
         text = model.to_json()
         names = None if probes is None else list(probes)
         try:
-            with _in_folder(self.folder), _native_code(native):
+            with _reading(self), _native_code(native):
                 raw = _native.run_probes(
                     text, t_end, dt, track, names, None if save is None else os.fspath(save),
                     memory,
                 )
         except ModelError as e:
-            with _in_folder(self.folder):
+            with _reading(self):
                 report = json.loads(_native.check(text))
             raise ModelError(_errors(report) if not report["ok"] else str(e)) from None
         return ProbeRun(raw)
@@ -959,7 +1002,8 @@ class Model:
         their values and the wires among them, as "Duplicate" does on the
         canvas (ADR 0069); the copies are named like ``car4``. Returns a
         note naming them."""
-        text, note = _native.duplicate(self.to_json(), list(blocks))
+        with _reading(self):
+            text, note = _native.duplicate(self.to_json(), list(blocks))
         self.data = json.loads(text)
         return note
 
@@ -972,7 +1016,8 @@ class Model:
         every connection from ``from_block`` into it that fits, each
         ``{"from", "to", "replaces", "drives"}`` (connecting by intent, ADR
         0108). Make one with :meth:`connect`."""
-        found: list[dict[str, Any]] = json.loads(_native.sources(self.to_json(), target, from_block))
+        with _reading(self):
+            found: list[dict[str, Any]] = json.loads(_native.sources(self.to_json(), target, from_block))
         return found
 
     def arrange(self) -> int:
@@ -982,7 +1027,8 @@ class Model:
         it so their loop is drawn as a loop, what only reads it to the
         right. Changes only positions (``canvas``). Returns how many moved; see
         it with ``render(diagram=True)``."""
-        text, moved = _native.arrange(self.to_json())
+        with _reading(self):
+            text, moved = _native.arrange(self.to_json())
         self.data = json.loads(text)
         return int(moved)
 
@@ -992,7 +1038,8 @@ class Model:
         values of its first parameter, its inputs fed as the use's are.
         Change its ``sample`` in ``data`` to study something else. Returns a
         note naming it."""
-        text, note = _native.study(self.to_json(), use)
+        with _reading(self):
+            text, note = _native.study(self.to_json(), use)
         self.data = json.loads(text)
         return note
 
@@ -1003,7 +1050,8 @@ class Model:
         area of the plane (kg/m²), the mass. The numbers are written once,
         not linked; values set beside the rows for them go. The body needs
         a ``shape`` (``rod``, ``box`` or ``disc``). Returns a note."""
-        text, note = _native.mass_from_shape(self.to_json(), block, body, density)
+        with _reading(self):
+            text, note = _native.mass_from_shape(self.to_json(), block, body, density)
         self.data = json.loads(text)
         return note
 
@@ -1014,7 +1062,8 @@ class Model:
         one before, so rods make a chain; names are numbered on
         (``link1`` → ``link2``, …). The rows stay explicit: no generator is
         written. Returns a note."""
-        text, note = _native.repeat_body(self.to_json(), block, body, n)
+        with _reading(self):
+            text, note = _native.repeat_body(self.to_json(), block, body, n)
         self.data = json.loads(text)
         return note
 
@@ -1026,7 +1075,8 @@ class Model:
         model (``"spring.w"``); or give the whole ``sample``. Without
         either, the study is a grid of 20 points over the model's first
         parameter. Returns a note naming the study block."""
-        text, note = _native.study_model(self.to_json())
+        with _reading(self):
+            text, note = _native.study_model(self.to_json())
         self.data = json.loads(text)
         if params:
             sample = {
@@ -1049,7 +1099,8 @@ class Model:
     # open the strategy block to change it. Returns a note naming it.
 
     def _strategy(self, target: str | None, spec: dict[str, Any]) -> str:
-        text, note = _native.strategy(self.to_json(), json.dumps(spec), target)
+        with _reading(self):
+            text, note = _native.strategy(self.to_json(), json.dumps(spec), target)
         self.data = json.loads(text)
         return note
 
@@ -1171,7 +1222,8 @@ class Model:
         and use it in their place, as "Make model" does on the canvas:
         wires that cross become its input blocks and declared outputs.
         Returns a note naming it."""
-        text, note = _native.group(self.to_json(), list(blocks))
+        with _reading(self):
+            text, note = _native.group(self.to_json(), list(blocks))
         self.data = json.loads(text)
         return note
 
@@ -1182,7 +1234,8 @@ class Model:
         the filter then read the block. With ``to`` (``"car.F"``), its
         output is also connected there; a filter itself can never feed
         the model. Returns a note naming the block."""
-        text, note = _native.promote(self.to_json(), filter, to)
+        with _reading(self):
+            text, note = _native.promote(self.to_json(), filter, to)
         self.data = json.loads(text)
         return note
 
@@ -1194,10 +1247,11 @@ class Model:
         other blocks get a ``start`` entry with their state and tables.
         The notes say which (``.start_notes``). ``native`` is as for
         :meth:`run`."""
-        with _in_folder(self.folder), _native_code(native):
+        with _reading(self), _native_code(native):
             text, notes = _native.start_from(self.to_json(), float(t))
         m = Model.from_json(text)
         m.folder = self.folder
+        m.allow_read = list(self.allow_read)
         m.start_notes = notes
         return m
 
@@ -1256,7 +1310,7 @@ class Model:
                 raise ValueError("t_end and view do not apply to a diagram")
             if inputs is not None:
                 raise ValueError("inputs change a run; a diagram is drawn without one")
-            with _in_folder(self.folder):
+            with _reading(self):
                 image = _native.render_diagram(
                     self.to_json(),
                     float(width),
@@ -1278,7 +1332,8 @@ class Model:
                     shown = _native.apply_views(model.to_json(), f.read(), True)
                 model = Model.from_json(shown)
                 model.folder = self.folder
-            with _in_folder(self.folder), _native_code(native):
+                model.allow_read = list(self.allow_read)
+            with _reading(self), _native_code(native):
                 image, warnings = _native.render(
                     model.to_json(), t_end, view, float(width), float(height), float(scale), light, track
                 )
@@ -1341,9 +1396,10 @@ class Run:
         self.stale = False
 
     @classmethod
-    def load(cls, path: str | os.PathLike[str]) -> "Run":
+    def load(cls, path: str | os.PathLike[str], allow_read: "_Folders" = ()) -> "Run":
         """Read a run file and the model it names (relative to it). Warns
-        if the model changed since the run was made."""
+        if the model changed since the run was made. ``allow_read`` as for
+        :class:`Model`."""
         with open(path, encoding="utf-8") as f:
             text = f.read()
         # Read as the CLI and the app read it: unknown fields and a newer
@@ -1353,7 +1409,7 @@ class Run:
         except ModelError as e:
             raise ModelError(f"{os.fspath(path)}: {e}") from None
         model_path = os.path.join(os.path.dirname(os.fspath(path)), data["model"])
-        model = Model.load(model_path)
+        model = Model.load(model_path, allow_read)
         settings = data.get("run", {})
         run = cls(
             model,
@@ -1373,7 +1429,7 @@ class Run:
             import warnings as _w
 
             _w.warn(f"{os.fspath(path)}: {note}", stacklevel=2)
-        with _in_folder(model.folder):
+        with _reading(model):
             run.stale = _native.model_hash(model.to_json()) != data["model_hash"]
         if run.stale:
             import warnings as _w

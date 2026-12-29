@@ -38,7 +38,7 @@ fn main() {
     let registry = simsandbox_session::examples::registry();
     let folder = std::path::Path::new(path).parent().map(|p| p.to_path_buf());
     let start = Instant::now();
-    let run = simsandbox_core::registry::in_folder(folder.as_deref(), || {
+    let run = simsandbox_core::reading::in_folder(folder.as_deref(), || {
         if simsandbox_file::compose::is_composition(&text) && !merged {
             simsandbox_session::compose::run_composition_keeping(
                 &text,

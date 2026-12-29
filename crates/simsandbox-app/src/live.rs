@@ -256,6 +256,7 @@ impl Live {
         *lock(&shared.status) = status(&session, running, speed, false);
         let (commands, rx) = mpsc::channel();
         let worker_shared = Arc::clone(&shared);
+        let reading = simsandbox_core::reading::current();
         let control = Control {
             running,
             speed,
@@ -264,7 +265,11 @@ impl Live {
         };
         std::thread::Builder::new()
             .name("simulation".into())
-            .spawn(move || work(session, worker_shared, rx, control))
+            .spawn(move || {
+                // What the model may read, as on the thread that opened it.
+                simsandbox_core::reading::set(reading);
+                work(session, worker_shared, rx, control);
+            })
             .expect("the simulation thread starts");
         Self {
             shared,

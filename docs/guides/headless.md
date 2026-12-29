@@ -71,6 +71,7 @@ A failure has `kind` and `message`, and where they exist `file`, `errors` (as in
 | `ok` | The model loads and can run |
 | `errors` | Each `{path, message}` (file structure) or `{line, column, message}` (JSON syntax) or `{message}`. Every block's error and every wire's (between blocks that were built) are listed; other stages, and a typed-equations block's own lines, stop at the first ([ADR 0099](../decisions/0099-cli-exit-codes-and-json-errors.md)) |
 | `warnings` | Problems that were worked around, e.g. a saved view that cannot be shown; how loops are solved; a step too long for an explicit method (use the implicit `trbdf2`, or a smaller `run.dt`) |
+| `reads` | Every file the model and the models it uses name: `path` in full, `in`: `project`, `granted` or `refused` ([files a model may read](#files-a-model-may-read)) |
 | `conversions` | Older forms of the format the file was written in, converted on reading; `simsandbox upgrade` writes the current form |
 | `params` | Every parameter: `key` (`block.param`; a model parameter's `name`, a used model's `use.name`; blocks inside uses `use/inner.param`), `value`, `formula` (set when a formula computes it), `unit`, `suggested` range, `initial_condition`, `description` |
 | `definitions`, `blocks` | Each model defined in the file, with its input blocks, declared outputs and uses ([ADR 0068](../decisions/0068-one-kind-of-nested-model.md)); every block after flattening, as signals and sliders name them |
@@ -136,7 +137,7 @@ A model-level connection may come from a probe: `{"from": "probe:sensor.car.v", 
 
 ## Data files as inputs
 
-An `input.file` block reads recorded data as an input over time: a probe's file, or any CSV or `.npy` ([ADR 0063](../decisions/0063-probes-on-wires.md)). File names are read from the model file's folder (absolute names work anywhere); the CLI and Python (`Model.load`, `Model.save`) use the model's folder, and a model never saved can name files only by full path.
+An `input.file` block reads recorded data as an input over time: a probe's file, or any CSV or `.npy` ([ADR 0063](../decisions/0063-probes-on-wires.md)). File names are read from the model file's folder; the CLI and Python (`Model.load`, `Model.save`) use the model's folder. Which files it may name is [below](#files-a-model-may-read).
 
 ```json
 {"name": "recorded", "type": "input.file", "settings": {"file": "speed.csv", "unit.car.v": "m/s"}}
@@ -154,6 +155,22 @@ An `input.file` block reads recorded data as an input over time: a probe's file,
 The file is read when the model is built (opened, or changed on the canvas). Its contents count in a run file's model hash: the same model with a different data file is a different model. `describe input.file` lists the settings that name files (`files`). The value is taken at each step's end and held over the next step, like any block's output; the block never joins a fused group.
 
 **Time from data** ([ADR 0067](../decisions/0067-experiments-and-time-from-data.md) step 4): a model with no states that reads data, and writes no `run.dt` of its own, runs at the data's own sample times, even irregular ones: each sample time is an instant (exact, as decimals join the clocks' common tick), and without `run.t_end` the run ends at the last sample. It is not swept. A model that writes a `run.dt`, or has states, runs every `dt` as before, the data held (or interpolated) between samples.
+
+## Files a model may read
+
+A model names files: models it uses, data, start tables and meshes, a study's points. It, and every model it uses, may read only ([ADR 0092](../decisions/0092-what-a-model-file-may-read.md)):
+
+- inside its **project folder**: the nearest folder at or above the model file opened that holds a file `simsandbox.project.json`, else the model file's own folder. To let models in sibling folders share data (`../data/wind.csv`), put that file, holding `{"format": 1}`, in the folder above them;
+- inside **folders you grant**, never from the model file: `--allow-read DIR` anywhere on the line (repeatable), the environment variable `SIMSANDBOX_READ` (a list as in `PATH`), `allow_read=[…]` in Python (`Model`, `Model.load`, `Run.load`, `check`, `explain`, `upgrade`). In the app a question asks when a model needs one; **Files…** lists the folders allowed.
+
+Links are followed first. A model not saved in a folder reads only what is granted. A path elsewhere is an error where it is written, naming the option that grants it:
+
+```sh
+simsandbox check models/farm.ssbx.json                               # reads: which files, and where they lie
+simsandbox run models/farm.ssbx.json --allow-read /data/shared
+```
+
+`check` lists the files under `reads`, before anything runs: `path` in full and `in`, one of `project`, `granted` or `refused`. A refused model file is not opened, so what it names in turn is listed once it is allowed. What a model reads can end up in its results: look at `reads` before granting a folder to a model you did not write.
 
 ## Models that use model files
 

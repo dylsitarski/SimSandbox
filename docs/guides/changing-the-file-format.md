@@ -8,6 +8,7 @@ How to add to or change the model file format without breaking files people alre
 2. Describe it in `model.schema.json` and, if it affects meaning, check it in `load` with an error at its path (`blocks[2].at`).
 3. Test that it round-trips (`ModelFile::from_json` then `to_json`) and loads.
 4. Mention it in `CHANGELOG.md`; the examples stay in the current form (`the_examples_are_in_the_current_form`).
+5. A field that names a file is found with `simsandbox_core::reading::find` (or `read`), never opened directly, so that it is held to the project folder and the grants and listed in `check`'s `reads` ([ADR 0092](../decisions/0092-what-a-model-file-may-read.md)); add it to `compose::name_files` and to the ways tested in `crates/simsandbox-session/tests/reading.rs`. A block setting declared with `TypeInfo::file` and read through `BlockConfig::file` has all this already.
 
 ## Replacing a spelling within the format
 
@@ -24,3 +25,7 @@ Only when a change cannot be made by adding (a field removed or redefined):
 1. Write an ADR.
 2. Raise `FORMAT_VERSION`, and convert the previous version's JSON into the new one before parsing, as one step in a chain, so every older version still opens.
 3. Keep the old fixtures; add the new version's examples as `.current.json`.
+
+## The project marker
+
+`simsandbox.project.json` has a format of its own, `{"format": 1}` (`check_marker` in `crates/simsandbox-file/src/lib.rs`): another number or an unknown field is refused, so a later version can give it meaning. Where a model's files lie is not part of the model's form: `simsandbox upgrade` leaves outward paths as they are and says so.

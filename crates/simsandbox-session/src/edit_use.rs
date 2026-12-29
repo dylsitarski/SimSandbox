@@ -321,7 +321,12 @@ fn container(
         Some(p) => {
             let text = match edited.get(p) {
                 Some(t) => t.clone(),
-                None => std::fs::read_to_string(p).map_err(|e| format!("{}: {e}", p.display()))?,
+                None => {
+                    // Found already, so not from the folder again.
+                    let at = std::path::absolute(p).unwrap_or_else(|_| p.clone());
+                    String::from_utf8(simsandbox_core::reading::read(at, top.folder.as_deref())?)
+                        .map_err(|_| format!("{}: not a text file", p.display()))?
+                }
             };
             let (mut m, _) =
                 ModelFile::from_json(&text).map_err(|e| format!("{}: {e}", p.display()))?;

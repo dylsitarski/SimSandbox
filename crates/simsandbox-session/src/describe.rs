@@ -6,6 +6,7 @@
 use crate::Session;
 use serde_json::{json, Value};
 use simsandbox_core::block::{Block, Causality, MethodLabels, PortSpec, Shape};
+use simsandbox_core::reading;
 use simsandbox_core::registry::{BlockConfig, MethodSettings, Registry};
 use simsandbox_file::FileError;
 use simsandbox_views::{SlotKind, ViewRegistry, ViewType};
@@ -340,12 +341,29 @@ pub fn catalogue(r: &Registry, views: &ViewRegistry) -> Value {
 pub fn upgrade(text: &str, r: &Registry) -> Result<(String, Vec<String>, Vec<String>), String> {
     // A model that uses models loads as one (ADR 0090), and keeps the file
     // as written, converted (ADR 0110).
-    let loaded = if simsandbox_file::compose::is_composition(text) {
-        simsandbox_file::compose::load_merged(text, r, None)
-    } else {
-        simsandbox_file::load(text, r)
+    let (loaded, reads) = reading::recording(|| {
+        if simsandbox_file::compose::is_composition(text) {
+            simsandbox_file::compose::load_merged(text, r, None)
+        } else {
+            simsandbox_file::load(text, r)
+        }
+    });
+    let mut loaded = loaded.map_err(|e| {
+        if reads.values().any(|p| *p == reading::Place::Refused) {
+            format!("{e}. Upgrading cannot change what a model may read")
+        } else {
+            e.to_string()
+        }
+    })?;
+    // Where files lie is not of the file's form (ADR 0092).
+    for (path, _) in reads.iter().filter(|(_, p)| **p == reading::Place::Granted) {
+        loaded.warnings.push(format!(
+            "it reads {}, outside its project folder: upgrading leaves that as it is, \
+             and the model still needs the folder allowed or a {} above both",
+            reading::shown(path),
+            reading::MARKER
+        ));
     }
-    .map_err(|e| e.to_string())?;
     Ok((loaded.file.to_json(), loaded.conversions, loaded.warnings))
 }
 
@@ -393,8 +411,29 @@ fn reaching_files(text: &str, report: &mut Value) -> Vec<Value> {
 
 /// Check a model file: load it as the app does (building the model,
 /// evaluating its sweep) and report every problem found. `ok` is false
-/// when it cannot run.
+/// when it cannot run. `reads` lists the files it and the models it uses
+/// name, links followed, and whether each lies in the project folder, one
+/// granted, or neither (ADR 0092).
 pub fn check(text: &str, r: &Registry) -> Value {
+    let (mut report, mut reads) = reading::recording(|| check_loading(text, r));
+    if report["ok"] != true {
+        // Loading stops at the first file refused; all of them are listed.
+        reads.extend(files_read(text, r));
+    }
+    report["reads"] = reads
+        .iter()
+        .map(|(p, place)| json!({"path": reading::shown(p), "in": place.name()}))
+        .collect();
+    report
+}
+
+/// Every file the model `text` and the models it uses name, found by
+/// reading the model files alone, and where each lies (ADR 0092).
+pub fn files_read(text: &str, r: &Registry) -> reading::Reads {
+    reading::recording(|| simsandbox_file::compose::name_files(text, r)).1
+}
+
+fn check_loading(text: &str, r: &Registry) -> Value {
     if simsandbox_file::compose::is_composition(text) {
         return crate::compose::check(text, r);
     }

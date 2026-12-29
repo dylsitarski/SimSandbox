@@ -667,8 +667,16 @@ enum WrittenAt {
 }
 
 /// Read and build a model that uses model files, saved in `folder` (or the
-/// thread's folder, `in_folder`; without one, only absolute paths).
+/// thread's folder, [`simsandbox_core::reading::in_folder`]).
 pub fn load_composition(
+    text: &str,
+    registry: &Registry,
+    folder: Option<&Path>,
+) -> Result<Composition, FileError> {
+    crate::in_model_folder(folder, |f| load_composition_in(text, registry, f))
+}
+
+fn load_composition_in(
     text: &str,
     registry: &Registry,
     folder: Option<&Path>,
@@ -683,9 +691,6 @@ pub fn load_composition(
     if !file.blocks.iter().any(BlockEntry::is_use) {
         return Err(invalid("blocks", "this model uses no model files"));
     }
-    let folder = folder
-        .map(Path::to_path_buf)
-        .or_else(simsandbox_core::registry::current_folder);
     let mut l = Loader {
         registry,
         seed: file
@@ -703,7 +708,7 @@ pub fn load_composition(
         inlined: BTreeMap::new(),
         activations: Vec::new(),
     };
-    l.level(&file, "", folder.as_deref(), None, file.run.dt, false)?;
+    l.level(&file, "", folder, None, file.run.dt, false)?;
     let mut clocks = Vec::new();
     let mut dts = Vec::new();
     for d in &l.domains {
@@ -773,6 +778,14 @@ pub fn load_merged_with(
     registry: &Registry,
     folder: Option<&Path>,
 ) -> Result<(Loaded, Composition), FileError> {
+    crate::in_model_folder(folder, |f| load_merged_in(text, registry, f))
+}
+
+fn load_merged_in(
+    text: &str,
+    registry: &Registry,
+    folder: Option<&Path>,
+) -> Result<(Loaded, Composition), FileError> {
     let c = load_composition(text, registry, folder)?;
     // The file in its encapsulated form (ADR 0110), converted as
     // `load_composition` converted it.
@@ -780,9 +793,6 @@ pub fn load_merged_with(
     let text = enc.text.as_str();
     let (file, _) = ModelFile::from_json(text)?;
     runs_alone(&file)?;
-    let folder = folder
-        .map(Path::to_path_buf)
-        .or_else(simsandbox_core::registry::current_folder);
     let top_seed = file
         .run
         .seed
@@ -802,7 +812,7 @@ pub fn load_merged_with(
         activations: Vec::new(),
     };
     let mut merged = file.clone();
-    let (_, _, mut aliases) = l.inline_shared(&mut merged, "", folder.as_deref())?;
+    let (_, _, mut aliases) = l.inline_shared(&mut merged, "", folder)?;
     for o in &file.outputs {
         aliases.insert(o.name.clone(), o.from.clone());
     }
@@ -862,9 +872,7 @@ pub fn load_merged_with(
     // Every use was built and checked on its own as a domain above, so the
     // subsystems they are put in place as are not built alone again.
     let mut loaded = with_activated(&l.activations, "", || {
-        with_subsystems(|| {
-            already_checked(|| load_in(&merged.to_json(), registry, folder.as_deref()))
-        })
+        with_subsystems(|| already_checked(|| load_in(&merged.to_json(), registry, folder)))
     })?;
     register_activations(&mut loaded, &l.activations, "")?;
     let mut clocks: Vec<simsandbox_core::graph::Clock> = c
@@ -928,7 +936,7 @@ pub fn load_merged_with(
     loaded.aliases = aliases.keys().map(|k| (k.clone(), flat(k))).collect();
     // Saving writes the file as written, not the merged one.
     let mut written = file;
-    written.folder = folder;
+    written.folder = folder.map(Path::to_path_buf);
     loaded.file = written;
     for conv in &c.conversions {
         if !loaded.conversions.contains(conv) {
@@ -959,7 +967,7 @@ fn map_strings(v: &mut serde_json::Value, f: &dyn Fn(&str) -> Option<String>) {
     }
 }
 
-fn digest(bytes: &[u8]) -> String {
+pub(crate) fn digest(bytes: &[u8]) -> String {
     use sha2::{Digest, Sha256};
     let d = Sha256::digest(bytes);
     let hex: String = d.iter().map(|b| format!("{b:02x}")).collect();
@@ -1054,11 +1062,7 @@ pub fn used_model(
     let (mut model, at) = match (&u.resolved, &u.file) {
         (Some(def), _) => ((**def).clone(), None),
         (None, Some(name)) => {
-            let at = PathBuf::from(name);
-            let at = match folder {
-                Some(f) if at.is_relative() => f.join(at),
-                _ => at,
-            };
+            let at = simsandbox_core::reading::find(name, folder)?;
             let bytes = read_model(&at).map_err(|e| format!("{}: {e}", at.display()))?;
             let text = String::from_utf8(bytes)
                 .map_err(|_| format!("{}: not a text file", at.display()))?;
@@ -1116,6 +1120,66 @@ pub fn templates_in(
     out
 }
 
+/// Name every file the model `text` reads (found from the thread's
+/// folder), those of the models it uses included, so that
+/// [`simsandbox_core::reading::recording`] has them all though loading
+/// the model stops at the first it may not read. What cannot be read is
+/// not looked into.
+pub fn name_files(text: &str, registry: &Registry) {
+    fn walk(file: &ModelFile, registry: &Registry, folder: Option<&Path>, depth: usize) {
+        if depth >= 16 {
+            return;
+        }
+        let find = |name: &str| {
+            let _ = simsandbox_core::reading::find(name, folder);
+        };
+        let inner_blocks = file.subsystems.values().flat_map(|s| &s.blocks);
+        for b in file.blocks.iter().chain(inner_blocks) {
+            if b.is_use() {
+                if let Ok((model, _, inner)) = used_model(b, folder) {
+                    walk(&model, registry, inner.as_deref(), depth + 1);
+                }
+                continue;
+            }
+            for line in &b.equations {
+                if let Some(f) = crate::mesh_file(line).or_else(|| crate::param_file(line)) {
+                    find(&f);
+                }
+            }
+            let config = b.config(folder);
+            for setting in registry
+                .info(&b.type_name)
+                .into_iter()
+                .flat_map(|i| &i.files)
+            {
+                let _ = config.file(setting);
+            }
+            if b.type_name != crate::STUDY {
+                continue;
+            }
+            let (text, inner) = match (&b.study_model, config.file("file")) {
+                (Some(text), _) => (Some(text.clone()), folder.map(Path::to_path_buf)),
+                (None, Some(Ok(at))) => (
+                    read_model(&at).ok().and_then(|t| String::from_utf8(t).ok()),
+                    at.parent().map(Path::to_path_buf),
+                ),
+                _ => (None, None),
+            };
+            if let Some(points) = b.sample.as_ref().and_then(|s| s.file.as_ref()) {
+                // Found from the folder of the model studied.
+                let _ = simsandbox_core::reading::find(points, inner.as_deref());
+            }
+            if let Some(Ok((model, _))) = text.map(|t| ModelFile::from_json(&t)) {
+                walk(&model, registry, inner.as_deref(), depth + 1);
+            }
+        }
+    }
+    if let Ok((file, _)) = ModelFile::from_json(text) {
+        let folder = simsandbox_core::reading::current_folder();
+        walk(&file, registry, folder.as_deref(), 0);
+    }
+}
+
 /// Whether the use `u` (in a file saved in `folder`) runs on its user's
 /// clock: `"shared"`, or no clock, a model that writes no `run.dt`, and a
 /// wire reaching it (`wired`), since wires never cross clocks (ADR 0068).
@@ -1126,17 +1190,11 @@ pub fn runs_shared(u: &BlockEntry, folder: Option<&Path>, wired: bool) -> bool {
         None if !wired => false,
         None => match (&u.resolved, &u.file) {
             (Some(def), _) => !def.run.dt_written,
-            (None, Some(name)) => {
-                let at = PathBuf::from(name);
-                let at = match folder {
-                    Some(f) if at.is_relative() => f.join(at),
-                    _ => at,
-                };
-                read_model(&at)
-                    .ok()
-                    .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
-                    .is_some_and(|v| v.get("run").and_then(|r| r.get("dt")).is_none())
-            }
+            (None, Some(name)) => simsandbox_core::reading::find(name, folder)
+                .ok()
+                .and_then(|at| read_model(&at).ok())
+                .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+                .is_some_and(|v| v.get("run").and_then(|r| r.get("dt")).is_none()),
             (None, None) => false,
         },
     }
@@ -2050,19 +2108,7 @@ impl Loader<'_> {
             return Ok((model, shown.clone(), shown));
         }
         let name = u.file.as_deref().expect("a use names a file");
-        let found = PathBuf::from(name);
-        let found = match (folder, found.is_absolute()) {
-            (_, true) => found,
-            (Some(f), false) => f.join(found),
-            (None, false) => {
-                return Err(invalid(
-                    "file",
-                    format!(
-                    "'{name}' is found from the model's folder: save it first, or give a full path"
-                ),
-                ))
-            }
-        };
+        let found = simsandbox_core::reading::find(name, folder).map_err(|e| invalid("file", e))?;
         let canonical = found.canonicalize().unwrap_or_else(|_| found.clone());
         if self.stack.contains(&canonical) {
             let chain: Vec<String> = self
@@ -2309,9 +2355,11 @@ impl Loader<'_> {
                 file.groups.push(g);
             }
             // Data files are read from the used file's folder.
-            self.absolute_files(&mut child.blocks, child_folder.as_deref());
-            for d in child.subsystems.values_mut() {
-                self.absolute_files(&mut d.blocks, child_folder.as_deref());
+            if child_folder.as_deref() != folder {
+                self.absolute_files(&mut child.blocks, child_folder.as_deref());
+                for d in child.subsystems.values_mut() {
+                    self.absolute_files(&mut d.blocks, child_folder.as_deref());
+                }
             }
             // Its subsystems join file's, under names of their own.
             let renamed: BTreeMap<String, String> = child
@@ -2467,18 +2515,33 @@ impl Loader<'_> {
         Ok((lifted, tree, aliases))
     }
 
-    /// Make the files blocks' settings name absolute, from `folder`.
+    /// Make the files blocks name full paths, from `folder`: in their
+    /// settings, in lines that start tables or give arrays from files, and
+    /// a study's model and points.
     fn absolute_files(&self, blocks: &mut [BlockEntry], folder: Option<&Path>) {
         let Some(folder) = folder else { return };
+        let full = |v: &str| folder.join(v).to_string_lossy().into_owned();
         for b in blocks {
+            for line in &mut b.equations {
+                if let Some(f) = crate::mesh_file(line).or_else(|| crate::param_file(line)) {
+                    *line = line.replacen(&format!("\"{f}\""), &format!("\"{}\"", full(&f)), 1);
+                }
+            }
+            if b.type_name == crate::STUDY {
+                // A study of a file reads its points from that file's
+                // folder; of a model defined here, from this one.
+                if let Some(f) = &mut b.file {
+                    *f = full(f);
+                } else if let Some(f) = b.sample.as_mut().and_then(|s| s.file.as_mut()) {
+                    *f = full(f);
+                }
+            }
             let Some(info) = self.registry.info(&b.type_name) else {
                 continue;
             };
             for key in &info.files {
                 if let Some(v) = b.settings.get_mut(key) {
-                    if !Path::new(v.as_str()).is_absolute() {
-                        *v = folder.join(v.as_str()).to_string_lossy().into_owned();
-                    }
+                    *v = full(v);
                 }
             }
         }

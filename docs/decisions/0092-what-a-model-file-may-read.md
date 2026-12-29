@@ -1,6 +1,6 @@
 # 0092 — What a model file may read: its project folder, and folders the user grants
 
-- **Status:** Accepted (owner, 2026-11-14); not built yet
+- **Status:** Accepted (owner, 2026-11-14); built 2026-12-29
 - **Date:** 2026-11-14
 - **Builds on:** [ADR 0063](0063-probes-on-wires.md), [ADR 0066](0066-models-nest-as-blocks.md); answers [Q59](../open-questions.md)
 
@@ -33,3 +33,14 @@ C.
 - Documents to update when built: [headless guide](../guides/headless.md), [changing the file format](../guides/changing-the-file-format.md).
 
 **Concepts added or removed** ([concept list](../architecture/overview.md#concepts)): none user-visible in models; the project folder is a setting of where files live, not of a model.
+
+## Built (2026-12-29)
+
+All points. The load context is `simsandbox_core::reading`: the folder names are found from, the project folder, the grants and what was named. It stays the thread's (block factories take no context), but holds more than a folder and is no wider when absent; threads that load models take it along. Settled while building:
+
+- A folder entered while a model is being read (a used model's, a study's) moves where names are found, never what may be read; a marker beside a used model gives nothing. The model a run file names is opened as a model of its own.
+- A model not saved in a folder has no project: it reads only what is granted, full paths included.
+- `reads` gives each file's full path, links followed, and `project`, `granted` or `refused`. When loading fails, the model files alone are walked (`compose::name_files`), so all refused files are listed, and asked about in the app, at once; what a refused model file names is not known until it is read.
+- A path outside is refused the same whether or not it exists.
+- The marker's contents are checked: another format or an unknown field is an error.
+- In the app, a model opened stays until the question is answered; an edit that names a file elsewhere waits as a draft. The folders allowed are listed, and removed, under **Files…**.

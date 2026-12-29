@@ -39,7 +39,7 @@ impl Example {
 
     /// A folder holding the example and its files, written once per
     /// process under the system's temporary folder; `None` when it reads
-    /// no files. For loading it headless: `registry::in_folder(e.folder()…)`.
+    /// no files. For loading it headless: `reading::in_folder(e.folder()…)`.
     pub fn folder(&self) -> Option<std::path::PathBuf> {
         if self.files.is_empty() {
             return None;
@@ -263,7 +263,7 @@ mod tests {
                 e.name,
                 loaded.warnings
             );
-            let ran = simsandbox_core::registry::in_folder(folder.as_deref(), || {
+            let ran = simsandbox_core::reading::in_folder(folder.as_deref(), || {
                 crate::run::run(e.text, &r, Some(0.5), None)
                     // A swept model takes no end time: run it as written.
                     .or_else(|_| crate::run::run(e.text, &r, None, None))

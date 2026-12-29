@@ -9,7 +9,8 @@
 //! `forms` (forms of particular blocks), `views` (view tiles),
 //! `diagram_tab` (the canvas and its outcomes), `editors` (the equation editor
 //! window, for a block inside a used model, and equations as text) and `data`
-//! (a cut filter's form).
+//! (a cut filter's form) and `reading` (the folders models may read, and the
+//! question about them).
 
 use crate::diagram::{DiagramTab, Outcome};
 use crate::dock::{Dock, Pane};
@@ -39,6 +40,7 @@ mod interface;
 mod mechanism;
 mod overview;
 mod param_rows;
+mod reading;
 mod run_menu;
 mod scene;
 #[cfg(test)]
@@ -95,6 +97,13 @@ pub enum Modal {
     SaveRun { name: String, note: String },
     /// Waiting for an answer before doing this: save, discard or cancel.
     Unsaved(Discard),
+    /// Whether the model may read files outside its project folder
+    /// (ADR 0092): the files, and the file to open once allowed (`None`:
+    /// an edit of the open model names them).
+    AllowReading {
+        files: Vec<PathBuf>,
+        open: Option<String>,
+    },
     /// Doing what the person agreed to discard the changes for, for the
     /// length of that action.
     Discarding,
@@ -139,6 +148,10 @@ pub struct SimApp {
     /// The memory budget in MB (ADR 0062 step 5), an app setting kept
     /// between launches.
     memory_mb: f64,
+    /// The folders models may read (ADR 0092).
+    allowed: reading::Allowed,
+    /// What the model that last failed to open names.
+    refused: simsandbox_core::reading::Reads,
     error: Option<String>,
     /// Success messages, e.g. "Saved to …".
     /// Notices, warnings and errors, shown in the status tile.
@@ -283,6 +296,8 @@ impl SimApp {
             session: None,
             speed: 1.0,
             memory_mb: simsandbox_session::session::DEFAULT_MEMORY_MB,
+            allowed: Default::default(),
+            refused: Default::default(),
             error: None,
             log: Log::default(),
             logged_error: None,
@@ -654,6 +669,8 @@ impl eframe::App for SimApp {
         self.wiring_window(&ctx);
         self.guard_close(&ctx);
         self.unsaved_dialog(&ctx);
+        self.ask_after_edits();
+        self.allow_reading_dialog(&ctx);
         self.run_dialog(&ctx);
         self.check_unsaved();
 

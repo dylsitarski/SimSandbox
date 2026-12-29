@@ -116,7 +116,7 @@ fn run_file(text: &str) -> PyResult<String> {
 #[pyo3(signature = (text, json = false, part = "", depth = 1))]
 fn explain(text: &str, json: bool, part: &str, depth: usize) -> PyResult<String> {
     let r = registry();
-    let folder = simsandbox_core::registry::current_folder();
+    let folder = simsandbox_core::reading::current_folder();
     let s = simsandbox_session::Session::load_in("model", text, &r, folder.as_deref())
         .map_err(ModelError::new_err)?;
     let card = simsandbox_session::card::card_at(
@@ -138,7 +138,7 @@ fn explain(text: &str, json: bool, part: &str, depth: usize) -> PyResult<String>
 #[pyfunction]
 fn definition(text: &str, block: &str) -> PyResult<String> {
     let r = registry();
-    let folder = simsandbox_core::registry::current_folder();
+    let folder = simsandbox_core::reading::current_folder();
     let s = simsandbox_session::Session::load_in("model", text, &r, folder.as_deref())
         .map_err(ModelError::new_err)?;
     simsandbox_session::definition::definition(&s, block)
@@ -531,7 +531,7 @@ fn expose(
     key: &str,
     name: Option<&str>,
 ) -> PyResult<(String, String)> {
-    let folder = simsandbox_core::registry::current_folder();
+    let folder = simsandbox_core::reading::current_folder();
     simsandbox_file::encapsulate::expose(text, &registry(), folder.as_deref(), model, key, name)
         .map_err(ModelError::new_err)
 }
@@ -730,13 +730,31 @@ fn promote(text: &str, filter: String, to: Option<String>) -> PyResult<(String, 
     Ok((file.to_json(), note))
 }
 
-/// Set the folder blocks on this thread read the files their settings
-/// name from (ADR 0063): the model file's. Returns the folder it replaces,
-/// to set back.
+thread_local! {
+    /// What this thread read by before each `enter_folder`, innermost last.
+    static ENTERED: std::cell::RefCell<Vec<simsandbox_core::reading::Context>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Read the files models on this thread name as a model saved in `folder`
+/// does, until the matching `leave_folder`: found from there, inside its
+/// project folder, `allow_read` and the folders of `SIMSANDBOX_READ`
+/// (ADR 0092).
 #[pyfunction]
-#[pyo3(signature = (folder=None))]
-fn set_folder(folder: Option<std::path::PathBuf>) -> Option<std::path::PathBuf> {
-    simsandbox_core::registry::set_folder(folder)
+fn enter_folder(folder: Option<std::path::PathBuf>, allow_read: Vec<std::path::PathBuf>) {
+    use simsandbox_core::reading;
+    let mut granted = reading::granted_by_environment();
+    granted.extend(allow_read);
+    let before = reading::set(reading::Context::open(folder.as_deref(), &granted));
+    ENTERED.with(|e| e.borrow_mut().push(before));
+}
+
+/// Undo the last `enter_folder` on this thread.
+#[pyfunction]
+fn leave_folder() {
+    if let Some(before) = ENTERED.with(|e| e.borrow_mut().pop()) {
+        simsandbox_core::reading::set(before);
+    }
 }
 
 /// Why a wire from `source` to `target` cannot be added to the model file
@@ -929,7 +947,7 @@ fn scene_problem(text: &str, scene: &str) -> Option<String> {
     ) {
         Ok(entry) if simsandbox_file::templates::uses_templates(&entry) => {
             // Its own and those the models it uses offer (ADR 0113).
-            let folder = simsandbox_core::registry::current_folder();
+            let folder = simsandbox_core::reading::current_folder();
             let templates = match simsandbox_file::ModelFile::from_json(text) {
                 Ok((file, _)) => simsandbox_file::compose::templates_in(&file, folder.as_deref()),
                 Err(_) => data
@@ -1023,7 +1041,8 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("ModelError", m.py().get_type::<ModelError>())?;
     m.add_function(wrap_pyfunction!(describe, m)?)?;
     m.add_function(wrap_pyfunction!(promote, m)?)?;
-    m.add_function(wrap_pyfunction!(set_folder, m)?)?;
+    m.add_function(wrap_pyfunction!(enter_folder, m)?)?;
+    m.add_function(wrap_pyfunction!(leave_folder, m)?)?;
     m.add_function(wrap_pyfunction!(native_code, m)?)?;
     m.add_function(wrap_pyfunction!(run_composition, m)?)?;
     m.add_function(wrap_pyfunction!(schema, m)?)?;

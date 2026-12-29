@@ -536,10 +536,7 @@ impl Converter<'_> {
         let Some(name) = field(entry, "model") else {
             // A use of a model file: what that file gives it.
             let file = field(entry, "file").ok_or("its model is not found")?;
-            let found = match self.folder {
-                Some(f) if !Path::new(file).is_absolute() => f.join(file),
-                _ => Path::new(file).to_path_buf(),
-            };
+            let found = simsandbox_core::reading::find(file, self.folder)?;
             let read =
                 std::fs::read_to_string(&found).map_err(|e| format!("{}: {e}", found.display()))?;
             let file_root: Value =

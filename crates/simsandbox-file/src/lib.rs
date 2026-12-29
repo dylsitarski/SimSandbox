@@ -385,24 +385,16 @@ fn is_default<T: Default + PartialEq>(v: &T) -> bool {
 }
 
 /// Where a CSV of points named `name` is: from the model's folder (or the
-/// thread's).
-fn points_path(file: &ModelFile, name: &str) -> std::path::PathBuf {
-    let at = std::path::PathBuf::from(name);
-    match file
-        .folder
-        .clone()
-        .or_else(simsandbox_core::registry::current_folder)
-    {
-        Some(f) if at.is_relative() => f.join(at),
-        _ => at,
-    }
+/// thread's), if the model may read it.
+fn points_path(file: &ModelFile, name: &str) -> Result<std::path::PathBuf, String> {
+    simsandbox_core::reading::find(name, file.folder.as_deref())
 }
 
 /// The parameter columns and rows of a CSV of points (ADR 0067), and the
 /// points' ids if a column is named `id` (ADR 0070 step 4): whole numbers
 /// from 0, each once.
 fn read_points(file: &ModelFile, name: &str) -> Result<Points, FileError> {
-    let at = points_path(file, name);
+    let at = points_path(file, name).map_err(|e| invalid("sample.file", e))?;
     let text = std::fs::read_to_string(&at)
         .map_err(|e| invalid("sample.file", format!("{}: {e}", at.display())))?;
     let mut lines = text.lines().filter(|l| !l.trim().is_empty());
@@ -1967,15 +1959,7 @@ impl Loaded {
         let (Design::File, Some(name)) = (sampling.design, &sampling.file) else {
             return None;
         };
-        Some(std::fs::read(points_path(&self.file, name)).map_or_else(
-            |_| "missing".to_string(),
-            |bytes| {
-                use sha2::{Digest, Sha256};
-                let d = Sha256::digest(&bytes);
-                let hex: String = d.iter().map(|b| format!("{b:02x}")).collect();
-                format!("sha256:{hex}")
-            },
-        ))
+        Some(digest_of(points_path(&self.file, name)))
     }
 
     /// Whether no block has states, nor reads recorded data, nor is a
@@ -1988,9 +1972,9 @@ impl Loaded {
 /// Parse a model file and build its model, one that uses models too
 /// (ADR 0066 step 5): those are put in place as one model, each part on
 /// its own clock ([`compose::load_merged`]), as the app runs them. Files
-/// are found from `folder`, else the thread's ([`registry::in_folder`]).
+/// are found from `folder`, else the thread's ([`reading::in_folder`]).
 ///
-/// [`registry::in_folder`]: simsandbox_core::registry::in_folder
+/// [`reading::in_folder`]: simsandbox_core::reading::in_folder
 pub fn load_any(
     text: &str,
     registry: &Registry,
@@ -2129,13 +2113,52 @@ pub fn load_in(
     registry: &Registry,
     folder: Option<&std::path::Path>,
 ) -> Result<Loaded, FileError> {
-    // Blocks that read files while they are built (a mesh, ADR 0085) find
-    // them in the model's folder, as under the headless tools.
-    match folder {
-        Some(f) => simsandbox_core::registry::in_folder(Some(f), || {
-            load_in_folder(text, registry, Some(f))
-        }),
-        None => load_in_folder(text, registry, None),
+    in_model_folder(folder, |folder| load_in_folder(text, registry, folder))
+}
+
+/// Run `f` with the files a model names found from `folder`, else the
+/// thread's, once the marker of its project folder is one this version
+/// reads (ADR 0092). Blocks that read files while they are built (a mesh,
+/// ADR 0085) find them there too.
+pub(crate) fn in_model_folder<T>(
+    folder: Option<&std::path::Path>,
+    f: impl FnOnce(Option<&std::path::Path>) -> Result<T, FileError>,
+) -> Result<T, FileError> {
+    use simsandbox_core::reading;
+    // In full: the files used models name are found from here, then found
+    // again when the merged model is built.
+    let folder = folder
+        .map(Into::into)
+        .or_else(reading::current_folder)
+        .map(|f| std::path::absolute(&f).unwrap_or(f));
+    reading::in_folder(folder.as_deref(), || {
+        if let Some(project) = reading::current().project() {
+            check_marker(&project.join(reading::MARKER))?;
+        }
+        f(folder.as_deref())
+    })
+}
+
+/// A project folder's marker says `{"format": 1}`; a folder without one
+/// is a model's own.
+fn check_marker(marker: &std::path::Path) -> Result<(), FileError> {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Marker {
+        format: u32,
+    }
+    let bad = |m: String| invalid(marker.display().to_string(), m);
+    let text = match std::fs::read_to_string(marker) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(bad(e.to_string())),
+    };
+    match serde_json::from_str::<Marker>(&text) {
+        Ok(Marker { format: 1 }) => Ok(()),
+        Ok(Marker { format }) => Err(bad(format!(
+            "format {format} is not known to this version (1)"
+        ))),
+        Err(e) => Err(bad(format!("expected {{\"format\": 1}}: {e}"))),
     }
 }
 
@@ -2159,7 +2182,7 @@ pub fn load_errors(text: &str, registry: &Registry) -> Vec<FileError> {
         if file.blocks.iter().any(BlockEntry::is_use) {
             return None;
         }
-        file.folder = simsandbox_core::registry::current_folder();
+        file.folder = simsandbox_core::reading::current_folder();
         let flat = file.flatten().ok()?;
         if !compose::subsystems_checked() {
             for c in &flat.checks {
@@ -2199,7 +2222,7 @@ fn load_in_folder(
     }
     file.folder = folder
         .map(Into::into)
-        .or_else(simsandbox_core::registry::current_folder);
+        .or_else(simsandbox_core::reading::current_folder);
     let subsystems::Flat {
         file: mut flat,
         plan: mut params,
@@ -2327,6 +2350,15 @@ fn file_of(rest: &str) -> Option<String> {
     Some(quoted.split_once('"')?.0.to_string())
 }
 
+/// The SHA-256 of a file a model reads; one that cannot be read, or may
+/// not be, is `missing`.
+fn digest_of(path: Result<std::path::PathBuf, String>) -> String {
+    match path.map(std::fs::read) {
+        Ok(Ok(bytes)) => compose::digest(&bytes),
+        _ => "missing".into(),
+    }
+}
+
 /// The SHA-256 of each file a block reads, by `block.setting`, of each
 /// file a typed-equations block starts a table from, by `block.mesh:path`
 /// (meshes and CSV tables alike), and of each file it reads an array
@@ -2336,18 +2368,7 @@ fn data_digests(
     registry: &Registry,
     folder: Option<&std::path::Path>,
 ) -> BTreeMap<String, String> {
-    use sha2::{Digest, Sha256};
     let mut data = BTreeMap::new();
-    let digest_of = |path: &std::path::Path| {
-        std::fs::read(path).map_or_else(
-            |_| "missing".to_string(),
-            |bytes| {
-                let d = Sha256::digest(&bytes);
-                let hex: String = d.iter().map(|b| format!("{b:02x}")).collect();
-                format!("sha256:{hex}")
-            },
-        )
-    };
     for b in &flat.blocks {
         // Mesh files typed equations start from (ADR 0085): `start c =
         // file "part.msh" at x, y`.
@@ -2357,12 +2378,17 @@ fn data_digests(
                 (_, Some(p)) => ("param", p),
                 _ => continue,
             };
-            let file = std::path::PathBuf::from(&path);
-            let file = match (file.is_absolute(), folder) {
-                (false, Some(dir)) => dir.join(file),
-                _ => file,
-            };
-            data.insert(format!("{}.{key}:{path}", b.name), digest_of(&file));
+            let file = simsandbox_core::reading::find(&path, folder);
+            // Named from the folder, where a used model's was made a full
+            // path: the hash does not depend on where the project is.
+            let path = std::path::Path::new(&path);
+            let path = folder
+                .and_then(|f| path.strip_prefix(f).ok())
+                .unwrap_or(path);
+            data.insert(
+                format!("{}.{key}:{}", b.name, path.display()),
+                digest_of(file),
+            );
         }
         let Some(info) = registry.info(&b.type_name) else {
             continue;
@@ -2378,15 +2404,7 @@ fn data_digests(
             let Some(Ok(path)) = config.file(setting) else {
                 continue;
             };
-            let digest = std::fs::read(&path).map_or_else(
-                |_| "missing".to_string(),
-                |bytes| {
-                    let d = Sha256::digest(&bytes);
-                    let hex: String = d.iter().map(|b| format!("{b:02x}")).collect();
-                    format!("sha256:{hex}")
-                },
-            );
-            data.insert(format!("{}.{setting}", b.name), digest);
+            data.insert(format!("{}.{setting}", b.name), digest_of(Ok(path)));
         }
     }
     data

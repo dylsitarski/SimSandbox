@@ -98,6 +98,9 @@ struct Shared(std::sync::Arc<std::sync::Mutex<SimApp>>);
 /// step 5), in eframe's storage.
 const MEMORY_KEY: &str = "memory_budget_mb";
 
+/// Where it keeps the folders models may read (ADR 0092), one a line.
+const READ_KEY: &str = "allowed_read";
+
 impl eframe::App for Shared {
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let mut app = self
@@ -114,6 +117,9 @@ impl eframe::App for Shared {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         storage.set_string(MEMORY_KEY, app.memory_budget().to_string());
+        let folders = app.allowed_read().iter();
+        let folders: Vec<String> = folders.map(|f| f.display().to_string()).collect();
+        storage.set_string(READ_KEY, folders.join("\n"));
     }
 
     fn persist_egui_memory(&self) -> bool {
@@ -167,6 +173,10 @@ fn main() -> ExitCode {
                 .and_then(|v| v.parse::<f64>().ok())
             {
                 app.set_memory_budget(mb);
+            }
+            if let Some(folders) = cc.storage.and_then(|s| s.get_string(READ_KEY)) {
+                let folders = folders.lines().filter(|l| !l.is_empty());
+                app.set_allowed_read(&cc.egui_ctx, folders.map(Into::into).collect());
             }
             Ok(Box::new(Shared(app.shared())))
         }),

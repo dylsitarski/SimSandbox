@@ -220,7 +220,7 @@ pub fn definitions(file: &simsandbox_file::ModelFile) -> Value {
 
 /// Run a model that uses model files to `t_end` (the file's, if not
 /// given). Used files are found from its folder (see
-/// [`simsandbox_core::registry::in_folder`]).
+/// [`simsandbox_core::reading::in_folder`]).
 pub fn run_composition(
     text: &str,
     registry: &Registry,
@@ -271,7 +271,7 @@ mod tests {
     }
 
     fn run_in(dir: &Path, model: &Value) -> Composed {
-        simsandbox_core::registry::in_folder(Some(dir), || {
+        simsandbox_core::reading::in_folder(Some(dir), || {
             run_composition(&model.to_string(), &registry(), None)
         })
         .unwrap()
@@ -285,7 +285,7 @@ mod tests {
             signals: signals.clone(),
             every,
         };
-        let some = simsandbox_core::registry::in_folder(Some(dir), || {
+        let some = simsandbox_core::reading::in_folder(Some(dir), || {
             run_composition_keeping(&model.to_string(), &registry(), None, Parallel::Auto, &keep)
         })
         .unwrap();
@@ -322,7 +322,7 @@ mod tests {
     }
 
     fn check_in(dir: &Path, v: &Value) -> Value {
-        simsandbox_core::registry::in_folder(Some(dir), || check(&v.to_string(), &registry()))
+        simsandbox_core::reading::in_folder(Some(dir), || check(&v.to_string(), &registry()))
     }
 
     fn series<'a>(r: &'a Results, name: &str) -> &'a [f64] {
@@ -1003,7 +1003,7 @@ mod tests {
             .unwrap()
             .push(json!({"name": "rec", "record": ["slow/acc.z"]}));
         let text = top.to_string();
-        simsandbox_core::registry::in_folder(Some(&dir), || {
+        simsandbox_core::reading::in_folder(Some(&dir), || {
             // The schedule reaches an input block inside a use, by path.
             let r = run_with(&text, &registry(), None, None, Vec::new()).unwrap();
             let z = series(&r, "slow/acc.z");
@@ -1105,7 +1105,7 @@ mod tests {
         .unwrap();
         let mut from_file = ex("Cruise control");
         from_file["sample"] = json!({"design": "file", "file": "gains.csv"});
-        let f = simsandbox_core::registry::in_folder(Some(&dir), || {
+        let f = simsandbox_core::reading::in_folder(Some(&dir), || {
             crate::run::run_sampled(&from_file.to_string(), &r, Some(2.0), None)
         })
         .unwrap();
@@ -1167,7 +1167,7 @@ mod tests {
         let dir = temp_dir("point-ids");
         let rows = |csv: &str| {
             std::fs::write(dir.join("points.csv"), csv).unwrap();
-            simsandbox_core::registry::in_folder(Some(&dir), || {
+            simsandbox_core::reading::in_folder(Some(&dir), || {
                 crate::run::run_sampled(&grazing.to_string(), &r, Some(20.0), None)
             })
             .unwrap()
@@ -1202,7 +1202,7 @@ mod tests {
             ("id,size\n-1,40\n", "whole number"),
         ] {
             std::fs::write(dir.join("points.csv"), csv).unwrap();
-            let e = simsandbox_core::registry::in_folder(Some(&dir), || {
+            let e = simsandbox_core::reading::in_folder(Some(&dir), || {
                 crate::run::run_sampled(&grazing.to_string(), &r, Some(1.0), None)
             })
             .unwrap_err();
@@ -1672,7 +1672,7 @@ mod tests {
         let mut c = pair(&dir, 0.1, 0.1);
         c["run"] = json!({"t_end": 3});
         let with = |p: Parallel| {
-            simsandbox_core::registry::in_folder(Some(&dir), || {
+            simsandbox_core::reading::in_folder(Some(&dir), || {
                 run_composition_with(&c.to_string(), &registry(), None, p)
             })
             .unwrap()
@@ -1692,7 +1692,7 @@ mod tests {
         unlinked["controls"] = json!({});
         let text = unlinked.to_string();
         let with = |p: Parallel| {
-            simsandbox_core::registry::in_folder(Some(&dir), || {
+            simsandbox_core::reading::in_folder(Some(&dir), || {
                 run_composition_with(&text, &registry(), None, p)
             })
             .unwrap()
@@ -1736,7 +1736,7 @@ mod tests {
             use_of("b2", "b.ssbx.json")
         ]);
         c["run"] = json!({"seed": 7});
-        let built = simsandbox_core::registry::in_folder(Some(&dir), || {
+        let built = simsandbox_core::reading::in_folder(Some(&dir), || {
             simsandbox_file::compose::load_composition(&c.to_string(), &registry(), None)
         })
         .unwrap();
@@ -1748,7 +1748,7 @@ mod tests {
         assert_ne!(seeds[1], seeds[2]);
         // From the top level's seed: another seed, other draws.
         c["run"] = json!({"seed": 8});
-        let other = simsandbox_core::registry::in_folder(Some(&dir), || {
+        let other = simsandbox_core::reading::in_folder(Some(&dir), || {
             simsandbox_file::compose::load_composition(&c.to_string(), &registry(), None)
         })
         .unwrap();
@@ -1771,7 +1771,7 @@ mod tests {
             .unwrap()
             .contains(&json!("a/count.x")));
         assert_eq!(report["links"][0]["to"], "b/u");
-        let via = simsandbox_core::registry::in_folder(Some(&dir), || {
+        let via = simsandbox_core::reading::in_folder(Some(&dir), || {
             crate::describe::check(&c.to_string(), &registry())
         });
         assert_eq!(via["composition"], true);
@@ -1915,7 +1915,7 @@ mod tests {
             );
         }
         // Fused across the boundary, the input blocks dropped.
-        let built = simsandbox_core::registry::in_folder(Some(&dir), || {
+        let built = simsandbox_core::reading::in_folder(Some(&dir), || {
             simsandbox_file::compose::load_composition(&top.to_string(), &registry(), None)
         })
         .unwrap();
@@ -2005,7 +2005,7 @@ mod tests {
         let data = data_files(&dir);
         let r = registry();
         let run = |t_end: Option<f64>| {
-            simsandbox_core::registry::in_folder(Some(&dir), || {
+            simsandbox_core::reading::in_folder(Some(&dir), || {
                 crate::run::run(&data.to_string(), &r, t_end, None)
             })
             .unwrap()
@@ -2016,7 +2016,7 @@ mod tests {
         // An end given stops before the last sample.
         assert_eq!(index_t(&run(Some(1.0))), [0.0, 0.3, 0.35]);
         // It runs in time; the app pauses at the last sample.
-        let s = simsandbox_core::registry::in_folder(Some(&dir), || {
+        let s = simsandbox_core::reading::in_folder(Some(&dir), || {
             crate::Session::load("data", &data.to_string(), &r)
         })
         .unwrap();
@@ -2026,7 +2026,7 @@ mod tests {
         // A step of its own written: every dt, as before.
         let mut stepped = data.clone();
         stepped["run"] = json!({"dt": 0.5, "t_end": 1.0});
-        let r2 = simsandbox_core::registry::in_folder(Some(&dir), || {
+        let r2 = simsandbox_core::reading::in_folder(Some(&dir), || {
             crate::run::run(&stepped.to_string(), &r, None, None)
         })
         .unwrap();
@@ -2049,7 +2049,7 @@ mod tests {
         assert_eq!(index_t(d), [0.0, 0.3, 0.35, 1.2]);
         assert_eq!(series(d, "d/f.y"), [2.0, 4.0, 8.0, 16.0]);
         // As one model: every instant of either, the same values.
-        let one = simsandbox_core::registry::in_folder(Some(&dir), || {
+        let one = simsandbox_core::reading::in_folder(Some(&dir), || {
             crate::run::run(&top.to_string(), &r, None, None)
         })
         .unwrap();
@@ -2059,7 +2059,7 @@ mod tests {
         let alone = json!({"format": 1, "blocks": [use_of("d", "data.ssbx.json")]});
         let apart = run_in(&dir, &alone);
         assert_eq!(index_t(apart.model("d").unwrap()), [0.0, 0.3, 0.35, 1.2]);
-        let one = simsandbox_core::registry::in_folder(Some(&dir), || {
+        let one = simsandbox_core::reading::in_folder(Some(&dir), || {
             crate::run::run(&alone.to_string(), &r, None, None)
         })
         .unwrap();
@@ -2145,7 +2145,7 @@ mod tests {
         let u = apart.model("u").unwrap();
         assert_eq!(index_t(u), [0.0, 0.2, 0.5, 1.0]);
         assert_eq!(bits(series(u, "u/p.x")), bits(&expect));
-        let one = simsandbox_core::registry::in_folder(Some(&dir), || {
+        let one = simsandbox_core::reading::in_folder(Some(&dir), || {
             crate::run::run(&top.to_string(), &r, None, None)
         })
         .unwrap();
@@ -2320,7 +2320,7 @@ mod tests {
             bits(used.values("g/car.v").unwrap()),
             bits(series(&direct, "car.v"))
         );
-        let built = simsandbox_core::registry::in_folder(Some(&dir), || {
+        let built = simsandbox_core::reading::in_folder(Some(&dir), || {
             simsandbox_file::compose::load_composition(&top.to_string(), &registry(), None)
         })
         .unwrap();
@@ -2363,7 +2363,7 @@ mod tests {
         }
         // A formula is live on a shared clock: the mass follows the
         // declared parameter.
-        let built = simsandbox_core::registry::in_folder(Some(&dir), || {
+        let built = simsandbox_core::reading::in_folder(Some(&dir), || {
             simsandbox_file::compose::load_composition(
                 &top(json!("mass")).to_string(),
                 &registry(),
@@ -2726,7 +2726,7 @@ mod tests {
         cruise_files(&dir);
         let diagram = |v: &Value| {
             let (file, _) = simsandbox_file::ModelFile::from_json(&v.to_string()).unwrap();
-            simsandbox_core::registry::in_folder(Some(&dir), || {
+            simsandbox_core::reading::in_folder(Some(&dir), || {
                 let mut d = Diagram::new(&file, &registry());
                 d.observe(&file, &crate::examples::view_registry());
                 d
@@ -2880,7 +2880,7 @@ mod tests {
         declared_files(&dir);
         let diagram = |v: &Value| {
             let (file, _) = simsandbox_file::ModelFile::from_json(&v.to_string()).unwrap();
-            simsandbox_core::registry::in_folder(Some(&dir), || {
+            simsandbox_core::reading::in_folder(Some(&dir), || {
                 let mut d = Diagram::new(&file, &registry());
                 d.observe(&file, &crate::examples::view_registry());
                 d

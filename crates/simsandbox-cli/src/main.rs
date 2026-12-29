@@ -21,7 +21,8 @@ use std::io::{self, BufWriter, Write};
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-const USAGE: &str = "usage: simsandbox [--errors text|json] [--native] COMMAND [ARGS]
+const USAGE: &str =
+    "usage: simsandbox [--errors text|json] [--native] [--allow-read DIR] COMMAND [ARGS]
 
 Commands:
   run FILE          run a model, or replay a run file, and print its outputs (CSV or JSON)
@@ -41,6 +42,9 @@ Options (anywhere on the line):
   --native            run large grids of typed equations as native code, built first with
                       the installed Rust toolchain if it is not in the cache yet (seconds,
                       once per set of equations): faster, with the same results
+  --allow-read DIR    let the model read files in DIR, outside its project folder (the
+                      nearest above it holding simsandbox.project.json, else its own);
+                      repeatable, and SIMSANDBOX_READ lists more. check shows its reads
   -h, --help          this text
   -V, --version       the version
 
@@ -1179,23 +1183,49 @@ fn native_option(args: &mut Vec<String>) -> bool {
     args.len() < before
 }
 
+/// Take every `--allow-read DIR` (or `--allow-read=DIR`) out of the
+/// arguments, wherever it is: the folders models may read outside their
+/// project folder, with those of `SIMSANDBOX_READ` (ADR 0092).
+fn allow_read_option(args: &mut Vec<String>) -> Result<Vec<std::path::PathBuf>> {
+    let mut granted = simsandbox_core::reading::granted_by_environment();
+    while let Some(k) = args
+        .iter()
+        .position(|a| a == "--allow-read" || a.starts_with("--allow-read="))
+    {
+        let folder = match args[k].strip_prefix("--allow-read=") {
+            Some(f) => f.to_string(),
+            None if k + 1 < args.len() => args.remove(k + 1),
+            None => String::new(),
+        };
+        args.remove(k);
+        if !std::path::Path::new(&folder).is_dir() {
+            return Err(Failure::usage(format!(
+                "--allow-read takes a folder, not '{folder}'"
+            )));
+        }
+        granted.push(folder.into());
+    }
+    Ok(granted)
+}
+
 fn main() -> ExitCode {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     let native = native_option(&mut args);
     if native {
         simsandbox_compiled::native::ask();
     }
-    let result = match errors_option(&mut args) {
-        Ok(json) => {
-            JSON_ERRORS.store(json, Ordering::Relaxed);
-            let rest = args.get(1..).unwrap_or(&[]);
-            let folder = rest.first().and_then(|p| model_folder(p));
-            simsandbox_core::registry::in_folder(folder.as_deref(), || {
-                command(&args, rest).map_err(|f| with_check_errors(f, &args))
-            })
-        }
-        Err(f) => Err(f),
-    };
+    let options = errors_option(&mut args).and_then(|json| {
+        JSON_ERRORS.store(json, Ordering::Relaxed);
+        allow_read_option(&mut args)
+    });
+    let result = options.and_then(|granted| {
+        use simsandbox_core::reading::{with, Context};
+        let rest = args.get(1..).unwrap_or(&[]);
+        let folder = rest.first().and_then(|p| model_folder(p));
+        with(Context::open(folder.as_deref(), &granted), || {
+            command(&args, rest).map_err(|f| with_check_errors(f, &args))
+        })
+    });
     if native {
         for why in simsandbox_compiled::native::asked_done() {
             warning(None, &why);

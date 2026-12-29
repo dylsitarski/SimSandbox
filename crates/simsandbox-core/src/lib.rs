@@ -16,6 +16,8 @@
 //!   (ADR 0040).
 //! - [`sim`]: the co-simulation master and the kernel-owned state store.
 //! - [`registry`]: block types by name, for loading models from files.
+//! - [`reading`]: which files a model may read, and from which folder
+//!   (ADR 0092).
 //! - [`table`]: populations of rows owned by the kernel (ADR 0034).
 //! - [`random`]: counter-based random numbers (ADR 0034).
 
@@ -28,6 +30,7 @@ pub mod graph;
 pub mod loops;
 pub mod parallel;
 pub mod random;
+pub mod reading;
 pub mod registry;
 pub mod sim;
 pub mod table;

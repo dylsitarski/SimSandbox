@@ -10,6 +10,11 @@ impl SimApp {
         if self.ask_first(Discard::OpenPath(path.into())) {
             return;
         }
+        self.open_file(path);
+        self.ask_after_opening(path);
+    }
+
+    fn open_file(&mut self, path: &str) {
         if path.ends_with(".run.json") {
             self.open_run(Path::new(path));
             return;
@@ -287,11 +292,12 @@ impl SimApp {
             .as_deref()
             .and_then(Path::parent)
             .or(self.example_folder.as_ref().map(|e| e.0.as_path()));
-        self.diagram.folder = folder.map(Path::to_path_buf);
         // Blocks the window builds (the diagram's nodes, Definitions,
-        // equation edits) read their files from the model's folder, as the
-        // session's do (ADR 0063, ADR 0069 step 3).
-        simsandbox_core::registry::set_folder(folder.map(Path::to_path_buf));
+        // equation edits) read their files as the session's do: from the
+        // model's folder (ADR 0063), where it may read (ADR 0092).
+        let before = simsandbox_core::reading::set(self.reading_from(folder));
+        let diagram_folder = self.diagram.folder.take();
+        self.diagram.folder = folder.map(Path::to_path_buf);
         // Its studies run on the worker, which shows their progress
         // (ADR 0071): the window never waits for them.
         let loaded = simsandbox_session::study::without_running_studies(|| {
@@ -369,7 +375,13 @@ impl SimApp {
                 }
                 self.rewind_t = 0.0;
             }
-            Err(e) => self.error = Some(format!("{title}: {e}")),
+            Err(e) => {
+                self.error = Some(format!("{title}: {e}"));
+                self.refused_opening(text);
+                // The model open before stays.
+                simsandbox_core::reading::set(before);
+                self.diagram.folder = diagram_folder;
+            }
         }
     }
 
@@ -488,7 +500,8 @@ impl SimApp {
                 self.path = Some(path.to_path_buf());
                 self.example_folder = None;
                 self.diagram.folder = path.parent().map(Path::to_path_buf);
-                simsandbox_core::registry::set_folder(self.diagram.folder.clone());
+                let folder = self.diagram.folder.as_deref();
+                simsandbox_core::reading::set(self.reading_from(folder));
                 self.mark_saved();
             }
             Err(e) => self.error = Some(format!("{}: {e}", path.display())),

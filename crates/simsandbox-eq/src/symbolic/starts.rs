@@ -34,16 +34,7 @@ impl StartCsv {
         type Cache =
             std::collections::HashMap<std::path::PathBuf, (Vec<u8>, std::sync::Arc<StartCsv>)>;
         static CACHE: std::sync::Mutex<Option<Cache>> = std::sync::Mutex::new(None);
-        let file = std::path::PathBuf::from(path);
-        let file = match (file.is_absolute(), simsandbox_core::registry::current_folder()) {
-            (false, Some(folder)) => folder.join(file),
-            (false, None) => {
-                return Err(format!(
-                    "{path} is relative to the model's folder: save the model first, or give a full path"
-                ))
-            }
-            _ => file,
-        };
+        let file = simsandbox_core::reading::find(path, None)?;
         let bytes = std::fs::read(&file).map_err(|e| format!("{}: {e}", file.display()))?;
         let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
         let cache = cache.get_or_insert_with(Default::default);
@@ -218,14 +209,7 @@ pub(super) fn start_meshes(
                 out.insert(c.clone(), (g.points(), g.cells(*shape).map_err(err)?));
             }
             MeshSpec::File { path, at } => {
-                let file = std::path::PathBuf::from(path);
-                let file = match (
-                    file.is_absolute(),
-                    simsandbox_core::registry::current_folder(),
-                ) {
-                    (false, Some(folder)) => folder.join(file),
-                    _ => file,
-                };
+                let file = simsandbox_core::reading::find(path, None).map_err(err)?;
                 let mesh = crate::mesh::FileMesh::load(&file).map_err(err)?;
                 // Every table over these points starting from this file.
                 let group: Vec<(&String, crate::mesh::CellShape)> = specs

@@ -430,6 +430,7 @@ impl SimApp {
             "Filters: signals computed from others (such as an energy), and cuts through 2D grids",
         );
         self.memory_menu(ui);
+        self.files_menu(ui);
         native_status(ui);
     }
 

@@ -254,7 +254,7 @@ impl StudyBlock {
                 text.clone(),
                 c.folder
                     .clone()
-                    .or_else(simsandbox_core::registry::current_folder),
+                    .or_else(simsandbox_core::reading::current_folder),
                 "a model defined in the file".to_string(),
             ),
             (None, Some(path)) => {
@@ -760,7 +760,7 @@ impl StudyBlock {
         };
         let folder = self.folder.as_deref();
         let loaded = load(&self.text, folder, &self.label)?;
-        let results = simsandbox_core::registry::in_folder(folder, || {
+        let results = simsandbox_core::reading::in_folder(folder, || {
             run_study(
                 &self.text,
                 &crate::examples::registry(),
@@ -890,7 +890,7 @@ fn load(
         c.borrow_mut()
             .push((folder_buf, text.to_string(), label.to_string()))
     });
-    let r = simsandbox_core::registry::in_folder(folder, || {
+    let r = simsandbox_core::reading::in_folder(folder, || {
         simsandbox_file::load_any(text, &crate::examples::registry(), folder)
     })
     .map_err(|e| invalid(format!("its model: {e}")));
@@ -1596,7 +1596,7 @@ mod tests {
         let by_file = json!({"format": 1,
             "blocks": [{"name": "s", "type": "study", "file": "cruise-control.ssbx.json", "sample": sample()}],
             "run": {"dt": 0.5, "t_end": 0.5}});
-        let z = simsandbox_core::registry::in_folder(Some(&examples), || {
+        let z = simsandbox_core::reading::in_folder(Some(&examples), || {
             run(&by_file.to_string(), &r, None, None)
         })
         .unwrap();
@@ -1696,13 +1696,13 @@ mod tests {
             "connections": [{"from": "rate.y", "to": "s.k"}, {"from": "rate.y", "to": "s2.k"},
                             {"from": "pick.x0", "to": "s2.x_x0"}, {"from": "s.res", "to": "fit.res"}]});
         let text = file.to_string();
-        let in_dir = |f: &dyn Fn() -> Results| simsandbox_core::registry::in_folder(Some(&dir), f);
+        let in_dir = |f: &dyn Fn() -> Results| simsandbox_core::reading::in_folder(Some(&dir), f);
         let check =
-            simsandbox_core::registry::in_folder(Some(&dir), || crate::describe::check(&text, &r));
+            simsandbox_core::reading::in_folder(Some(&dir), || crate::describe::check(&text, &r));
         assert_eq!(check["ok"], true, "{check}");
         // Shapes: a vector per run is over [its own axis, runs]; the
         // swept parameter places the runs, along the second axis.
-        let loaded = simsandbox_core::registry::in_folder(Some(&dir), || {
+        let loaded = simsandbox_core::reading::in_folder(Some(&dir), || {
             simsandbox_file::load_in(&text, &r, Some(&dir))
         })
         .unwrap();
@@ -1750,7 +1750,7 @@ mod tests {
             let mut f = file.clone();
             f["blocks"][2]["sample"]["reduce"] = json!({"z": formula});
             let t = f.to_string();
-            simsandbox_core::registry::in_folder(Some(&dir), || crate::describe::check(&t, &r))
+            simsandbox_core::reading::in_folder(Some(&dir), || crate::describe::check(&t, &r))
                 .to_string()
         };
         assert!(bad("at_samples(x.x, k)").contains("not recorded data"));
@@ -1894,7 +1894,7 @@ mod tests {
                 {"name": "s", "type": "study", "model": "decay",
                 "sample": {"design": "file", "file": "starts.csv", "reduce": {"half": "first_time(x.x < 0.5)"}}}],
             "connections": [{"from": "rate.y", "to": "s.k"}]});
-        let y = simsandbox_core::registry::in_folder(Some(&dir), || {
+        let y = simsandbox_core::reading::in_folder(Some(&dir), || {
             run(&file.to_string(), &r, None, None)
         })
         .unwrap();

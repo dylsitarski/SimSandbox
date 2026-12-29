@@ -1126,3 +1126,46 @@ fn native_code_is_built_for_the_run_that_asks() {
     assert_eq!(report["code"]["heat"], "native", "{report}");
     let _ = std::fs::remove_dir_all(&cache);
 }
+
+/// A model reads outside its project folder only what `--allow-read` or
+/// `SIMSANDBOX_READ` grants (ADR 0092), for every command.
+#[test]
+fn folders_outside_the_project_are_granted_on_the_command_line() {
+    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("allow-read-{}", std::process::id()));
+    std::fs::create_dir_all(root.join("models")).unwrap();
+    std::fs::create_dir_all(root.join("data")).unwrap();
+    std::fs::write(root.join("data/wind.csv"), "t,v\n0,1\n1,3\n").unwrap();
+    let model = root.join("models/m.ssbx.json");
+    std::fs::write(
+        &model,
+        r#"{"format": 1, "run": {"dt": 0.5, "t_end": 1}, "blocks": [
+            {"name": "w", "type": "input.file", "settings": {"file": "../data/wind.csv"}}]}"#,
+    )
+    .unwrap();
+    let (model, data) = (model.to_str().unwrap(), root.join("data"));
+    let data = data.to_str().unwrap();
+
+    let refused = simsandbox(&["run", model]);
+    assert_eq!(refused.status.code(), Some(1));
+    let said = String::from_utf8_lossy(&refused.stderr);
+    assert!(said.contains("--allow-read "), "{said}");
+    let report = json(&simsandbox(&["check", model]));
+    assert_eq!(report["errors"][0]["path"], "blocks[0].settings.file");
+    assert_eq!(report["reads"][0]["in"], "refused");
+
+    let granted = simsandbox(&["--allow-read", data, "run", model]);
+    assert!(granted.status.success());
+    let after = simsandbox(&["check", model, &format!("--allow-read={data}")]);
+    assert_eq!(json(&after)["reads"][0]["in"], "granted");
+    let by_environment = Command::new(env!("CARGO_BIN_EXE_simsandbox"))
+        .args(["run", model])
+        .env("SIMSANDBOX_READ", data)
+        .output()
+        .unwrap();
+    assert_eq!(by_environment.stdout, granted.stdout);
+
+    let missing = simsandbox(&["run", model, "--allow-read", "/no/such/folder"]);
+    assert_eq!(missing.status.code(), Some(2));
+    std::fs::remove_dir_all(root).unwrap();
+}

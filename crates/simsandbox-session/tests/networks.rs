@@ -3,7 +3,7 @@
 //! their ends (`outflow`), and array parameters read from a file.
 
 use serde_json::json;
-use simsandbox_core::registry::in_folder;
+use simsandbox_core::reading::in_folder;
 use simsandbox_session::examples::registry;
 use simsandbox_session::run::{run, Results};
 use std::path::{Path, PathBuf};

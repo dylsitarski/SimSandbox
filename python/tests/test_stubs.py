@@ -110,8 +110,8 @@ def test_values_have_the_types_the_stub_gives():
     name, shape, data = raw["outputs"][0]
     assert isinstance(shape, str) and isinstance(data, bytes)
     assert isinstance(raw["labels"], str)
-    previous = _native.set_folder(os.getcwd())
-    assert isinstance(_native.set_folder(previous), Path)
+    assert _native.enter_folder(os.getcwd(), []) is None
+    assert _native.leave_folder() is None
     name, model, folder = _native.examples()[0]
     assert isinstance(name, str) and isinstance(model, str) and (folder is None or isinstance(folder, str))
     assert _native.version_note(_native.made_with()) is None

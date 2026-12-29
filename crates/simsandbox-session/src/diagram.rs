@@ -1011,7 +1011,7 @@ fn use_node(
     };
     let folder = folder
         .map(std::path::Path::to_path_buf)
-        .or_else(simsandbox_core::registry::current_folder);
+        .or_else(simsandbox_core::reading::current_folder);
     // As the run reads it: edited files and replacements (ADR 0066 4c).
     let read = simsandbox_file::compose::used_model(b, folder.as_deref());
     let (mut model, inner_folder) = match read {
@@ -5217,9 +5217,8 @@ mod tests {
         let r = registry();
         for e in EXAMPLES {
             let (f, _) = ModelFile::from_json(e.text).unwrap();
-            let d = simsandbox_core::registry::in_folder(e.folder().as_deref(), || {
-                Diagram::new(&f, &r)
-            });
+            let d =
+                simsandbox_core::reading::in_folder(e.folder().as_deref(), || Diagram::new(&f, &r));
             assert_eq!(d.nodes.len(), f.blocks.len(), "{}", e.name);
             assert_eq!(d.wires.len(), f.connections.len(), "{}", e.name);
             assert!(d.nodes.iter().all(|n| n.error.is_none()), "{}", e.name);

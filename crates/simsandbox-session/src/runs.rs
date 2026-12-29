@@ -109,11 +109,13 @@ pub fn read_run(path: &Path) -> Result<Opened, ReadError> {
 /// Whether the model saved at `model` is the one `run` was made with.
 /// A model that cannot be read or loaded is not.
 pub fn fits_disk(run: &RunFile, model: &Path, registry: &Registry) -> bool {
-    std::fs::read_to_string(model)
-        .ok()
-        .and_then(|t| simsandbox_file::load_any(&t, registry, model.parent()).ok())
-        .and_then(|l| run.fits(&l).ok())
-        .unwrap_or(false)
+    simsandbox_core::reading::opening(model.parent(), || {
+        std::fs::read_to_string(model)
+            .ok()
+            .and_then(|t| simsandbox_file::load_any(&t, registry, None).ok())
+            .and_then(|l| run.fits(&l).ok())
+            .unwrap_or(false)
+    })
 }
 
 /// What a headless command runs: the model text, the recorded input to
@@ -145,8 +147,10 @@ pub fn model_and_track(
         let model_path = opened.model_path.display();
         let (file, _) =
             ModelFile::from_json(&opened.text).map_err(|e| format!("{model_path}: {e}"))?;
-        let loaded = simsandbox_file::load_any(&opened.text, registry, opened.model_path.parent())
-            .map_err(|e| format!("{model_path}: {e}"))?;
+        let loaded = simsandbox_core::reading::opening(opened.model_path.parent(), || {
+            simsandbox_file::load_any(&opened.text, registry, None)
+        })
+        .map_err(|e| format!("{model_path}: {e}"))?;
         let mut warnings = Vec::new();
         if !opened.run.fits(&loaded).map_err(|e| e.to_string())? {
             warnings.push(format!(
