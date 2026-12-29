@@ -6,8 +6,9 @@
 use super::Composed;
 use crate::run::{Keep, Output, Population, Results, Thin, DEFAULT_T_END};
 use crate::session::{set_key, InputEvent, Track};
-use simsandbox_core::block::{MethodLabels, Shape};
+use simsandbox_core::block::Shape;
 use simsandbox_core::graph::{BlockId, Model};
+use simsandbox_core::labels::ModelLabels;
 use simsandbox_core::parallel::Parallel;
 use simsandbox_core::registry::Registry;
 use simsandbox_core::sim::Simulator;
@@ -113,7 +114,7 @@ pub(super) fn run(
     let mut sim = Simulator::new(loaded.model, 0.0).map_err(|e| e.to_string())?;
     sim.set_parallel(parallel);
     for (d, part) in parts.iter_mut().enumerate() {
-        part.results.labels = labels(sim.model(), d);
+        part.results.labels = labels(sim.model(), &c, d);
     }
     for (d, note) in notes(&sim, &c) {
         parts[d].results.notes.push(note);
@@ -355,20 +356,12 @@ fn sample(
     }
 }
 
-/// Speed and accuracy labels of the blocks on clock `d`: one model's, as
-/// [`Simulator::labels`] gives the whole model's.
-fn labels(m: &Model, d: usize) -> Option<MethodLabels> {
+/// Speed and accuracy labels of the blocks on clock `d`, named as in
+/// that model's own file.
+fn labels(m: &Model, c: &Composition, d: usize) -> Option<ModelLabels> {
     let clock_of = m.clocks().1;
-    let single = m
-        .block_ids()
-        .filter(|&id| clock_of[id.0] == d && m.group_of(id).is_none())
-        .filter_map(|id| m.block(id).ok().map(|b| b.method().labels));
-    let groups = m
-        .groups()
-        .iter()
-        .filter(|g| g.members().first().is_some_and(|id| clock_of[id.0] == d))
-        .map(|g| g.method().labels);
-    MethodLabels::combine(single.chain(groups))
+    let l = m.labels_of(|id| clock_of[id.0] == d)?;
+    Some(l.named(|n| Some(c.domain_of(n)?.1.to_string())))
 }
 
 /// The loop and step notes ([`crate::session::loop_notes`],

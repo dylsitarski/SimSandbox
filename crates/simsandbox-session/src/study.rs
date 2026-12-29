@@ -554,14 +554,14 @@ impl StudyBlock {
             }
         }
         // As slow as running many runs, and as accurate as its model.
-        let inner = MethodLabels::combine(loaded.flat.blocks.iter().filter_map(|b| {
-            let id = loaded.ids.get(&b.name)?;
-            Some(loaded.model.block(*id).ok()?.method().labels)
-        }))
-        .unwrap_or(MethodLabels {
-            speed: SpeedClass::RealTime,
-            accuracy: AccuracyClass::Quantitative,
-        });
+        let inner = loaded
+            .model
+            .labels()
+            .map(|l| l.labels)
+            .unwrap_or(MethodLabels {
+                speed: SpeedClass::RealTime,
+                accuracy: AccuracyClass::Quantitative,
+            });
         // Activated, it keeps the level last read, whether it holds
         // results, and the inputs and parameters it last ran with.
         let states: Vec<String> = match activate {

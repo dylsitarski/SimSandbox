@@ -475,7 +475,7 @@ pub fn session_report(s: &Session) -> Value {
         "errors": [],
         "warnings": warnings,
         "conversions": s.conversions,
-        "labels": labels.map(self::labels),
+        "labels": labels.as_ref().map(crate::labels::json),
         // What it offers to models that use it (ADR 0066 step 4b).
         "declared_outputs": s.file.outputs.iter().map(|o| json!({"name": o.name, "from": o.from})).collect::<Vec<_>>(),
         "fused_groups": s.groups.iter().map(|g| json!({"blocks": g.blocks, "method": g.method.to_string()})).collect::<Vec<_>>(),

@@ -2860,3 +2860,28 @@ fn a_model_reading_outside_its_folder_asks_first() {
     assert!(app.saved_text().unwrap().contains("../other/wind.csv"));
     std::fs::remove_dir_all(&root).ok();
 }
+
+#[test]
+fn labels_show_where_results_are_read_and_held_wires_on_the_diagram() {
+    // ADR 0121: on every view and in the toolbar, with what sets them.
+    let mut app = SimApp::new(None, None, None);
+    let rough = r#"{"format": 1, "blocks": [
+        {"name": "rough", "type": "eq.equations", "method": {"name": "euler"},
+         "equations": ["dx/dt = -x", "state x = 1"]}],
+        "controls": {"views": [{"type": "plot.xy", "y": ["rough.x"]}]}}"#;
+    app.open_text("rough", rough);
+    assert!(app.error.is_none(), "{:?}", app.error);
+    let ids: Vec<u64> = app.views.tiles.iter().map(|t| t.id).collect();
+    let stage = painted(&mut app, |app, ui| {
+        app.view_tiles(ui, &ids, false, &mut Vec::new())
+    });
+    assert!(stage.contains("RealTime · Qualitative: rough"), "{stage}");
+    // Agents and an ODE exchange values once a step: marked and said.
+    let k = EXAMPLES.iter().position(|e| e.name.starts_with("Sheep"));
+    app.open_example(k.unwrap());
+    let said = painted(&mut app, |app, ui| app.overview_tab(ui));
+    assert!(said.contains("2 held wires"), "{said}");
+    painted(&mut app, |app, ui| app.diagram_tab(ui));
+    let held = &app.diagram.shown().unwrap().held;
+    assert!(held.iter().eq(["grass.grazing", "sheep.grass"]), "{held:?}");
+}

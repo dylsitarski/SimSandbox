@@ -59,7 +59,7 @@ Notes, warnings and labels go to standard error; data to standard output.
 {"error": {"kind": "model", "message": "m.json cannot run (see \"errors\")", "file": "m.json", "errors": [{"path": "blocks[0].method", "message": "..."}]}}
 {"warning": {"message": "...", "file": "m.json"}}
 {"note": {"message": "..."}}
-{"labels": {"speed": "RealTime", "accuracy": "Quantitative"}}
+{"labels": {"speed": "RealTime", "accuracy": "Quantitative", "set_by": {"speed": [], "accuracy": []}, "held_wires": []}}
 ```
 
 A failure has `kind` and `message`, and where they exist `file`, `errors` (as in the `check` report: `run`, `render` and `start-from` of a model that does not check give them too) and, for a usage error, `usage` (the command's synopsis). The other objects are `warning` (with `file` when known), `note` (with `model` in a model using models), `labels`, `converted` (from `upgrade`) and `wrote` (a probe's file). Without the option (`--errors text`, the default) the same lines are text: `error: ...`, `warning: ...`, `note: ...`.
@@ -75,7 +75,7 @@ A failure has `kind` and `message`, and where they exist `file`, `errors` (as in
 | `conversions` | Older forms of the format the file was written in, converted on reading; `simsandbox upgrade` writes the current form |
 | `params` | Every parameter: `key` (`block.param`; a model parameter's `name`, a used model's `use.name`; blocks inside uses `use/inner.param`), `value`, `formula` (set when a formula computes it), `unit`, `suggested` range, `initial_condition`, `description` |
 | `definitions`, `blocks` | Each model defined in the file, with its input blocks, declared outputs and uses ([ADR 0068](../decisions/0068-one-kind-of-nested-model.md)); every block after flattening, as signals and sliders name them |
-| `labels` | Speed and accuracy of the model's methods |
+| `labels` | How far to trust the results ([ADR 0121](../decisions/0121-labels-where-results-are-read.md)): `speed` and `accuracy` of the model's methods; `set_by.speed` and `set_by.accuracy`, the blocks that set each limit as `{block, method}` (empty at RealTime and Quantitative, where nothing limits it); `held_wires`, each `{from, to}` read from the start of the step between parts stepped apart, an error of the order of `run.dt` that `accuracy` does not show |
 | `recorded` | `signals` (scalars) and `fields` (grids, point sets, populations) that views and probes can take, recorded now or not |
 | `code` | How each block made from equations runs, by name: `interpreted` (small arrays, or `SIMSANDBOX_INTERPRET`), `compiled` (Cranelift), `native` (a library built from it), or `compiled (native code building)`, `compiled (native code not built: …)`, `compiled (native code differed)`; when its programs differ, each named (`rates: native, outputs: compiled`). Blocks written in Rust are not listed. A model that uses models gives each model's under `models[].code` ([speed of typed equations](#speed-of-typed-equations)) |
 | `fused_groups`, `swept`, `filters`, `views` | How blocks are solved together, the swept parameters, filter and view names |
@@ -122,7 +122,7 @@ Probes ([ADR 0062](../decisions/0062-probes-recording-and-replay.md)) record cho
 | `record` | Signals and fields by the names views bind (`car.v`, `gs.v`, a model filter's name); may be empty |
 | `every` | One of `{"steps": N}`, `{"seconds": dt}`, `{"times": [...]}`: at the first step at or after each; every step if absent |
 | `keep` | One of `{"samples": N}` (thinned past N samples), `{"mb": size}` (thinned past it), `{"last": N}`, `{"all": true}`; thinned past 100 000 samples if absent. Applies only to samples held in memory |
-| `to` | A file name ending in `.csv`: `t` and the signals, one row per sample; each grid or point field in `<stem>.<field>.npy` beside it (`(samples, ny, nx)` or `(samples, count, dim)`, read with `numpy.load`) |
+| `to` | A file name ending in `.csv`: `t` and the signals, one row per sample; each grid or point field in `<stem>.<field>.npy` beside it (`(samples, ny, nx)` or `(samples, count, dim)`, read with `numpy.load`), and the run's [labels](#check-report) in `<stem>.labels.json` |
 | `stream` | `true`: write `to` as it records (buffered, flushed about every 2 s and when the run stops); the file holds every sample, `keep` does not thin it, and rewind cuts it back. Needs `to`; the app writes it once the model is saved |
 | `canvas` | Where its node sits on the diagram's data layer, where `render --diagram` draws it |
 

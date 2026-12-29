@@ -1,6 +1,6 @@
 # 0002 — Layered Block contract
 
-- **Status:** Accepted; no direct feedthrough lifted by [0040](0040-feedthrough-and-algebraic-loops.md); agents' state in kernel tables by [0034](0034-agent-domain.md); acausal physics through FMI by [0084](0084-where-typed-equations-stop.md)
+- **Status:** Accepted; no direct feedthrough lifted by [0040](0040-feedthrough-and-algebraic-loops.md); agents' state in kernel tables by [0034](0034-agent-domain.md); acausal physics through FMI by [0084](0084-where-typed-equations-stop.md); connections with coupling error flagged by [0121](0121-labels-where-results-are-read.md)
 - **Date:** 2026-10-15
 
 ## Context

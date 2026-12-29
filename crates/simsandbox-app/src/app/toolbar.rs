@@ -239,12 +239,9 @@ impl SimApp {
             return;
         };
         ui.horizontal(|ui| {
-            if let Some(l) = m.labels {
-                ui.label(format!("Speed class: {:?}", l.speed))
-                    .on_hover_text("RealTime keeps a live loop; Responsive takes seconds; Batch runs as a job");
-                ui.label(format!("Accuracy: {:?}", l.accuracy)).on_hover_text(
-                    "Qualitative: right behaviour, untrusted numbers; Quantitative: numerically controlled; Verified: error estimated for this case",
-                );
+            if let Some(l) = &m.labels {
+                ui.label(simsandbox_session::labels::line(l))
+                    .on_hover_text(simsandbox_session::labels::help(l));
             }
             if st.limited {
                 ui.colored_label(

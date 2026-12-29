@@ -108,11 +108,12 @@ pub fn render(
         probes: &probes,
         derived: &derived,
     };
+    let labels = s.labels();
     // One view alone, or as the saved arrangement places them.
     let layout = s.file.controls.layout.as_ref().filter(|_| o.view.is_none());
     let image = paint(o, |ui| match layout {
-        Some(l) => arranged(ui, &mut views, &recorded, l),
-        None => tiles(ui, &mut views, &recorded),
+        Some(l) => arranged(ui, &mut views, (&recorded, labels.as_ref()), l),
+        None => tiles(ui, &mut views, (&recorded, labels.as_ref())),
     });
     Ok((image, warnings))
 }
@@ -206,6 +207,7 @@ pub fn render_diagram(
 ) -> Result<Image, String> {
     check(o)?;
     // The inside of a use, by its path (ADR 0068), or the model.
+    let top = file;
     let inner;
     let file = match &o.inside {
         None => file,
@@ -244,6 +246,16 @@ pub fn render_diagram(
     if !expanded.is_empty() {
         d.expand(file, registry, &expanded);
     }
+    let path: Vec<String> = match &o.inside {
+        None => Vec::new(),
+        Some(p) => p.split('/').map(str::to_string).collect(),
+    };
+    let held = crate::labels::held_inside(&held_wires(top, registry), &path);
+    let folder = file
+        .folder
+        .clone()
+        .or_else(simsandbox_core::reading::current_folder);
+    d.mark_held(file, folder.as_deref(), &held);
     // The nodes the file opens, or all.
     crate::diagram_paint::open_nodes(&mut d, |key| {
         o.values || file.controls.open.iter().any(|open| open == key)
@@ -264,6 +276,17 @@ pub fn render_diagram(
 /// and why (ADR 0093): what the window marks their nodes with. Checked
 /// against the model loaded, its studies not run; none if it does not
 /// load (its blocks show why) or has no scene.
+fn held_wires(
+    file: &simsandbox_file::ModelFile,
+    registry: &Registry,
+) -> Vec<simsandbox_core::labels::HeldWire> {
+    let loaded = crate::study::without_running_studies(|| {
+        Session::load_in("diagram", &file.to_json(), registry, file.folder.as_deref())
+    });
+    let labels = loaded.ok().and_then(|s| s.labels());
+    labels.map(|l| l.held).unwrap_or_default()
+}
+
 fn scene_problems(file: &simsandbox_file::ModelFile, registry: &Registry) -> Vec<(usize, String)> {
     let scene = simsandbox_views::scene::SCENE;
     if !file.controls.views.iter().any(|v| v.type_name == scene) {
@@ -350,12 +373,18 @@ pub fn paint(o: &RenderOptions, mut draw: impl FnMut(&mut egui::Ui)) -> Image {
     canvas.image()
 }
 
+/// What the tiles draw, and how far it is to be trusted.
+type Results<'a> = (
+    &'a Recorded<'a>,
+    Option<&'a simsandbox_core::labels::ModelLabels>,
+);
+
 /// The tiles in a grid, each with its type's name as a title, as in the
 /// app (without its controls).
-fn tiles(ui: &mut egui::Ui, views: &mut Views, history: &Recorded<'_>) {
+fn tiles(ui: &mut egui::Ui, views: &mut Views, results: Results<'_>) {
     let area = ui.available_rect_before_wrap();
     let all: Vec<usize> = (0..views.tiles.len()).collect();
-    grid_in(ui, views, history, &all, area);
+    grid_in(ui, views, results, &all, area);
     ui.allocate_rect(area, egui::Sense::hover());
 }
 
@@ -365,7 +394,7 @@ fn tiles(ui: &mut egui::Ui, views: &mut Views, history: &Recorded<'_>) {
 fn arranged(
     ui: &mut egui::Ui,
     views: &mut Views,
-    history: &Recorded<'_>,
+    results: Results<'_>,
     layout: &simsandbox_file::layout::Layout,
 ) {
     let area = ui.available_rect_before_wrap();
@@ -381,7 +410,7 @@ fn arranged(
             .into_iter()
             .filter_map(|k| place.get(k).copied().flatten())
             .collect();
-        grid_in(ui, views, history, &tiles, rect);
+        grid_in(ui, views, results, &tiles, rect);
     }
     ui.allocate_rect(area, egui::Sense::hover());
 }
@@ -452,13 +481,14 @@ pub fn view_areas(
 fn grid_in(
     ui: &mut egui::Ui,
     views: &mut Views,
-    history: &Recorded<'_>,
+    results: Results<'_>,
     shown: &[usize],
     area: egui::Rect,
 ) {
     if shown.is_empty() {
         return;
     }
+    let (history, labels) = results;
     let (cols, rows) = grid(shown.len());
     for (k, &i) in shown.iter().enumerate() {
         let tile = &mut views.tiles[i];
@@ -479,7 +509,13 @@ fn grid_in(
         ui.scope_builder(builder, |ui| {
             egui::Frame::group(ui.style()).show(ui, |ui| {
                 ui.set_min_size(ui.available_size());
-                ui.label(egui::RichText::new(t.label).strong());
+                ui.horizontal(|ui| {
+                    ui.label(egui::RichText::new(t.label).strong());
+                    // How far to trust it (ADR 0121).
+                    if let Some(l) = labels {
+                        crate::labels::show(ui, l);
+                    }
+                });
                 tile.state.show(ui, t, *history);
             });
         });

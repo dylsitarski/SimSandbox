@@ -193,6 +193,11 @@ impl SimApp {
                                     {
                                         swap = true;
                                     }
+                                    // How far to trust it (ADR 0121), in
+                                    // the room left.
+                                    if let Some(l) = &m.labels {
+                                        simsandbox_session::labels::show(ui, l);
+                                    }
                                 },
                             );
                         });

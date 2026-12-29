@@ -1638,8 +1638,9 @@ class Results:
       ``(n, dim)`` arrays (n varies).
     - ``over_rows``: every quantity over a table's rows, as :class:`Rows`
       (ids, values and versions at each row; ADR 0079).
-    - ``labels`` (speed and accuracy), ``notes`` (algebraic loops) and
-      ``warnings``.
+    - ``labels`` (``speed``, ``accuracy``, ``set_by``: the blocks that set
+      each limit, ``held_wires``: wires read from the start of the step),
+      ``notes`` (algebraic loops) and ``warnings``.
 
     ``results[name]`` looks in the index, then the outputs, the
     populations and the quantities over rows.

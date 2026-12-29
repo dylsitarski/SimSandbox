@@ -549,12 +549,7 @@ pub fn card_at(
         "description": level.description,
         "notes": level.notes,
         "agent": level.agent,
-        "trust": {
-            "speed": labels.map(|l| format!("{:?}", l.speed)),
-            "accuracy": labels.map(|l| format!("{:?}", l.accuracy)),
-            // Verified is earned per case (ADR 0061); no case earns it yet.
-            "verified": false,
-        },
+        "trust": trust(labels),
         "run": {"dt": s.dt, "t_end": s.file.run.t_end},
         "key_parameters": {"from": keys_from, "params": keys},
         "parts": parts,
@@ -593,16 +588,27 @@ fn reach_json(
     })
 }
 
-/// The least labels of the blocks under `prefix`.
-fn labels_under(s: &Session, prefix: &str) -> Option<simsandbox_core::block::MethodLabels> {
+/// The least labels of the blocks under `prefix`, named as inside it.
+fn labels_under(s: &Session, prefix: &str) -> Option<simsandbox_core::labels::ModelLabels> {
     let model = s.sim_model();
-    simsandbox_core::block::MethodLabels::combine(
-        s.ids
-            .iter()
-            .filter(|(n, _)| n.starts_with(prefix))
-            .filter_map(|(_, &id)| model.block(id).ok())
-            .map(|b| b.method().labels),
-    )
+    let inside = |id| {
+        let b = model.block(id);
+        b.is_ok_and(|b| b.spec().name.starts_with(prefix))
+    };
+    let l = model.labels_of(inside)?;
+    Some(l.named(|n| n.strip_prefix(prefix).map(str::to_string)))
+}
+
+/// A card's `trust`: the labels, what sets them, and `verified`, which is
+/// earned per case (ADR 0061); no case earns it yet.
+fn trust(labels: Option<simsandbox_core::labels::ModelLabels>) -> Value {
+    let mut v = labels.as_ref().map_or_else(
+        || json!({"speed": null, "accuracy": null}),
+        crate::labels::json,
+    );
+    v["line"] = json!(labels.as_ref().map(crate::labels::line));
+    v["verified"] = json!(false);
+    v
 }
 
 /// A model used here, as one part: what it is and its interface for
@@ -721,10 +727,7 @@ fn use_part(
         "notes": entry.notes,
         "agent": entry.agent || used.agent,
         "clock": clock,
-        "trust": {
-            "speed": labels.map(|l| format!("{:?}", l.speed)),
-            "accuracy": labels.map(|l| format!("{:?}", l.accuracy)),
-        },
+        "trust": trust(labels),
         // Its interface for this use (ADR 0074, ADR 0110).
         "params": {"property": params},
         "inputs": inputs,
@@ -802,9 +805,8 @@ pub fn markdown(card: &Value) -> String {
     notes_md(&card["notes"], &mut line);
     let t = &card["trust"];
     line(&format!(
-        "**Trust:** {} speed, {} accuracy (the least of its methods); no case verified yet.",
-        t["speed"].as_str().unwrap_or("unknown"),
-        t["accuracy"].as_str().unwrap_or("unknown"),
+        "**Trust:** {}; no case verified yet.",
+        t["line"].as_str().unwrap_or("unknown"),
     ));
     line("");
     let keys = &card["key_parameters"];
@@ -1177,9 +1179,8 @@ fn use_md(part: &Value, line: &mut impl FnMut(&str)) {
         _ => String::new(),
     };
     line(&format!(
-        "Trust: {} speed, {} accuracy (the least of its methods){clock}.",
-        t["speed"].as_str().unwrap_or("unknown"),
-        t["accuracy"].as_str().unwrap_or("unknown"),
+        "Trust: {}{clock}.",
+        t["line"].as_str().unwrap_or("unknown"),
     ));
     line("");
     let params: Vec<&Value> = part["params"]["property"]

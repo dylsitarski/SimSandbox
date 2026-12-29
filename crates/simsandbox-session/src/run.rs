@@ -7,7 +7,8 @@ use crate::probe::ProbeSpec;
 use crate::session::{set_key, InputEvent, SharedHistory, Track};
 use crate::Session;
 use serde_json::{json, Value};
-use simsandbox_core::block::{MethodLabels, Shape};
+use simsandbox_core::block::Shape;
+use simsandbox_core::labels::ModelLabels;
 use simsandbox_core::registry::Registry;
 use simsandbox_core::sim::Simulator;
 /// The SimSandbox that makes a run, as its output and run files record it.
@@ -177,7 +178,7 @@ pub struct Results {
     /// In file block order, then port order.
     pub outputs: Vec<Output>,
     pub populations: Vec<Population>,
-    pub labels: Option<MethodLabels>,
+    pub labels: Option<ModelLabels>,
     /// Algebraic loops and how they are solved (ADR 0040).
     pub notes: Vec<String>,
     pub warnings: Vec<String>,
@@ -291,7 +292,7 @@ impl Results {
             |w, v| numbers(w, v),
         )?;
         field(w, false, "labels")?;
-        val(w, &self.labels.map(crate::describe::labels))?;
+        val(w, &self.labels.as_ref().map(crate::labels::json))?;
         field(w, false, "made_with")?;
         val(w, &simsandbox_file::runs::MADE_WITH)?;
         field(w, false, "notes")?;
@@ -445,7 +446,7 @@ impl Results {
             "outputs": outputs,
             "populations": populations,
             "over_rows": over_rows,
-            "labels": self.labels.map(crate::describe::labels),
+            "labels": self.labels.as_ref().map(crate::labels::json),
             "notes": self.notes,
             "warnings": self.warnings,
         })
@@ -665,7 +666,7 @@ pub fn run_keeping(
                 rows: *rows,
             })
             .collect(),
-        labels: sim.labels(),
+        labels: sim.model().labels(),
         notes: crate::session::loop_notes(&sim),
         warnings: loaded.warnings.clone(),
     };
@@ -822,7 +823,7 @@ fn study_rows(loaded: simsandbox_file::Loaded) -> Result<Results, String> {
             })
             .collect(),
         populations: Vec::new(),
-        labels: sim.labels(),
+        labels: sim.model().labels(),
         notes,
         warnings,
     })
@@ -1092,10 +1093,7 @@ pub(crate) fn run_study(
         }
     }
     // As fast and accurate as the model's methods.
-    let labels = MethodLabels::combine(loaded.flat.blocks.iter().filter_map(|b| {
-        let id = loaded.ids.get(&b.name)?;
-        Some(loaded.model.block(*id).ok()?.method().labels)
-    }));
+    let labels = loaded.model.labels();
     Ok(Results {
         index,
         outputs,
@@ -1327,7 +1325,7 @@ pub struct ProbeRun {
     /// What the recordings held at the end against the memory budget
     /// (ADR 0062 step 5).
     pub memory: crate::session::MemoryUse,
-    pub labels: Option<MethodLabels>,
+    pub labels: Option<ModelLabels>,
     /// The model's warnings and notes on its algebraic loops.
     pub warnings: Vec<String>,
 }
@@ -1335,6 +1333,7 @@ pub struct ProbeRun {
 impl ProbeRun {
     /// Write the files of the probes that have one (`to`) into `dir`:
     /// the files written, and notes on what was left out.
+    /// Beside each, its labels ([`crate::labels::write_beside`]).
     pub fn write_files(&self, dir: &Path) -> io::Result<(Vec<PathBuf>, Vec<String>)> {
         let mut written = Vec::new();
         let mut notes = Vec::new();
@@ -1344,6 +1343,9 @@ impl ProbeRun {
                 let (w, n) = crate::probe::write_files(&h.read(), dir, to)?;
                 written.extend(w);
                 notes.extend(n.into_iter().map(|n| format!("probe {}: {n}", spec.name)));
+            }
+            if let (Some(to), Some(l)) = (&spec.to, &self.labels) {
+                written.push(crate::labels::write_beside(&dir.join(to), l)?);
             }
         }
         Ok((written, notes))

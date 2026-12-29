@@ -9,7 +9,7 @@
 //! as one JSON object per line (ADR 0099, [`Failure`]).
 
 use serde_json::{json, Map, Value};
-use simsandbox_core::block::MethodLabels;
+use simsandbox_core::labels::ModelLabels;
 use simsandbox_session::examples::{registry, view_registry};
 use simsandbox_session::render::{png, render_diagram, render_run, RenderOptions};
 use simsandbox_session::run::{run_keeping, run_probes, start_from, Keep};
@@ -341,11 +341,19 @@ fn note(model: Option<&str>, message: &str) {
     );
 }
 
-/// The speed and accuracy labels of a run's methods.
-fn labels(l: MethodLabels) {
+/// A run's speed and accuracy, and what sets them.
+fn labels(l: &ModelLabels) {
     say(
-        || format!("speed: {:?} | accuracy: {:?}", l.speed, l.accuracy),
-        || json!({ "labels": describe::labels(l) }),
+        || {
+            let [speed, accuracy, held] = simsandbox_session::labels::parts(l);
+            let held = if held.is_empty() {
+                held
+            } else {
+                format!(" | {held}")
+            };
+            format!("speed: {speed} | accuracy: {accuracy}{held}")
+        },
+        || json!({ "labels": simsandbox_session::labels::json(l) }),
     );
 }
 
@@ -562,7 +570,7 @@ fn run_file(args: &[String]) -> Result<()> {
     for w in &r.warnings {
         warning(Some(path), w);
     }
-    if let Some(l) = r.labels {
+    if let Some(l) = &r.labels {
         labels(l);
     }
     for n in &r.notes {
@@ -694,7 +702,7 @@ fn run_file_probes(
     for w in &r.warnings {
         warning(Some(path), w);
     }
-    if let Some(l) = r.labels {
+    if let Some(l) = &r.labels {
         labels(l);
     }
     if let Some(dir) = flags.get("--save-probes") {

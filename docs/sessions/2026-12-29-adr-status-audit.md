@@ -1,4 +1,4 @@
-# 2026-12-29 — ADRs compared with STATUS.md; the bodies table removed; the order of work; four checks; what a model may read; Definitions inside used models
+# 2026-12-29 — ADRs compared with STATUS.md; the bodies table removed; the order of work; four checks; what a model may read; Definitions inside used models; labels where results are read
 
 - **Who:** the owner and an agent (Claude Code)
 - **Goal:** check that the ADRs and STATUS.md agree, and that whatever an ADR leaves unbuilt is listed in STATUS.md; then remove the table of all bodies and place the work found
@@ -16,6 +16,7 @@
 - What a model may read (ADR 0092), in full: the load context `simsandbox_core::reading`, the project marker, `--allow-read`, `SIMSANDBOX_READ`, `allow_read`, the app's question and **Files…** menu, `reads` in `check`.
 - A used model's study of a model defined in its own file: the definition now goes with it when the used file is put in place. First noted as a matter of folders only; it failed in one folder too.
 - Definitions for blocks inside used models (ADR 0118, "Blocks inside used models"): blocks by their path, `app/place.rs`; the equation window removed; three bugs fixed on the way, listed there. A built-in example's files are now put in place whole: two tests opening one at once met a file half written.
+- Labels where results are read (ADR 0121): what sets each limit and the held wires, on views, exports and the diagram.
 
 ## Decided
 
@@ -29,7 +30,7 @@
 
 ## Left open
 
-- Next: labels where results are read, now first in STATUS's Next up.
+- Next: the plugin interface, now first in STATUS's Next up; it needs a choice among Q28's options, the owner's.
 - Definitions inside used models: tried by tests and screenshots only. ADR 0118 lists what is not included.
 - The question about reading outside the project has been tried by tests only, not in the window.
 - The panel under the sketch has not been tried by the owner in the window.

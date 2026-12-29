@@ -245,7 +245,10 @@ fn results<'py>(
     d.set_item("over_rows", over_rows)?;
     d.set_item(
         "labels",
-        json(&serde_json::json!(r.labels.map(catalogue::labels))),
+        json(&serde_json::json!(r
+            .labels
+            .as_ref()
+            .map(simsandbox_session::labels::json))),
     )?;
     d.set_item("notes", r.notes.clone())?;
     d.set_item("warnings", r.warnings.clone())?;
@@ -399,7 +402,10 @@ fn run_probes<'py>(
     )?;
     d.set_item(
         "labels",
-        json(&serde_json::json!(r.labels.map(catalogue::labels))),
+        json(&serde_json::json!(r
+            .labels
+            .as_ref()
+            .map(simsandbox_session::labels::json))),
     )?;
     d.set_item("warnings", warnings)?;
     Ok(d)

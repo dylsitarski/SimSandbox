@@ -1,6 +1,6 @@
 # Method classification
 
-_Last updated: 2026-10-15_
+_Last updated: 2026-12-29_
 
 Every method carries two labels, one for speed and one for accuracy. They are separate because they are independent: an analytic pendulum is both real-time and verified, while a coarse CFD run can be slow and only roughly right. Rationale: [ADR 0004](../decisions/0004-method-classification.md). Code: `SpeedClass`, `AccuracyClass`, `MethodLabels` in `crates/simsandbox-core/src/block.rs`.
 
@@ -31,8 +31,9 @@ Shorthand for common combinations: **Interactive** = real-time; **Exploratory** 
 
 ## Composition rules
 
-- A model runs only as fast as its slowest method and is capped by its least accurate method (`MethodLabels::combine`, used by `Simulator::labels`).
-- Both labels show on the model, on every plot and on every export, along with which Block sets each limit (UI planned).
+- A model runs only as fast as its slowest method and is capped by its least accurate method (`MethodLabels::combine`; `Model::labels` also names the blocks that set each limit).
+- Both labels show on the model, on every view and on every export, along with which Block sets each limit ([ADR 0121](../decisions/0121-labels-where-results-are-read.md)).
+- The accuracy label is about methods. Wires held over each step between parts stepped apart carry an error of the order of the step besides; they are counted beside the labels and marked on the diagram.
 - Verified applies to a specific case, not to a method in general: it is earned when that case's convergence check passes and is lost if the model changes. No method may declare itself Verified.
 
 ## How a case earns Verified (planned tooling)

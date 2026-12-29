@@ -155,9 +155,8 @@ impl SimApp {
             notes(ui, &card["notes"]);
             let t = &card["trust"];
             ui.label(format!(
-                "Trust: {} speed, {} accuracy (the least of its methods); no case verified yet.",
-                text(&t["speed"]),
-                text(&t["accuracy"]),
+                "Trust: {}; no case verified yet.",
+                text(&t["line"]),
             ))
             .on_hover_text("Each method's labels are below with its part (ADR 0004); verified is earned per case (ADR 0061)");
             ui.add_space(6.0);
@@ -642,11 +641,7 @@ fn use_part(
             }
             notes(ui, &part["notes"]);
             let t = &part["trust"];
-            ui.weak(format!(
-                "{} speed, {} accuracy (the least of its methods)",
-                text(&t["speed"]),
-                text(&t["accuracy"]),
-            ));
+            ui.weak(text(&t["line"]));
             let params: Vec<&Value> = part["params"]["property"]
                 .as_array()
                 .into_iter()

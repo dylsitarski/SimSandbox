@@ -255,6 +255,10 @@ impl DiagramTab {
                     let mut d = Diagram::new(&file, registry);
                     d.observe(&file, views);
                     d.inside = true;
+                    if let Some(l) = &model.labels {
+                        let held = simsandbox_session::labels::held_inside(&l.held, &self.inside);
+                        d.mark_held(&file, self.folder.as_deref(), &held);
+                    }
                     self.inside_cache = Some((self.inside.clone(), d));
                 }
                 Err(e) => {
@@ -408,6 +412,12 @@ impl DiagramTab {
             }
         }
         out
+    }
+
+    /// The model's own diagram, as last drawn.
+    #[cfg(test)]
+    pub(crate) fn shown(&self) -> Option<&Diagram> {
+        self.cache.as_ref()
     }
 
     /// Where edits of the model used at `path` go, once answered.
@@ -820,6 +830,10 @@ impl DiagramTab {
                     top.folder.clone_from(&folder);
                 }
                 d.expand(&top, registry, &expanded);
+            }
+            // Wires held over each step (ADR 0002), of the running model.
+            if let Some(l) = model.labels.as_ref().filter(|_| !draft) {
+                d.mark_held(source, folder.as_deref(), &l.held);
             }
             d
         });

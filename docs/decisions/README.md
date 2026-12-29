@@ -7,9 +7,9 @@ Architecture decision records (ADRs) capture one significant decision each: the 
 | ADR | Title | Status | Date |
 | --- | --- | --- | --- |
 | [0001](0001-rust-core.md) | Rust core | Accepted | 2026-10-15 |
-| [0002](0002-layered-block-contract.md) | Layered Block contract | Accepted; amended by 0034, 0040, 0084 | 2026-10-15 |
+| [0002](0002-layered-block-contract.md) | Layered Block contract | Accepted; amended by 0034, 0040, 0084, 0121 | 2026-10-15 |
 | [0003](0003-desktop-first.md) | Desktop-first | Accepted | 2026-10-15 |
-| [0004](0004-method-classification.md) | Method classification instead of "one model, three modes" | Accepted | 2026-10-15 |
+| [0004](0004-method-classification.md) | Method classification instead of "one model, three modes" | Accepted; amended by 0121 | 2026-10-15 |
 | [0005](0005-repository-as-source-of-truth.md) | Repository as single source of truth | Accepted | 2026-10-15 |
 | [0006](0006-apache-2-license.md) | Apache-2.0 license | Accepted | 2026-10-15 |
 | [0007](0007-json-model-files.md) | JSON model files with a block-type registry | Accepted; amended by 0011, 0045 | 2026-10-16 |
@@ -121,6 +121,7 @@ Architecture decision records (ADRs) capture one significant decision each: the 
 | [0118](0118-definitions-is-the-block-editor.md) | A double-click opens a node's definition; Definitions is where a block is edited (its intent, its type's editor, parameters, interface), equations edited in place; the model's own definition with nothing selected; pins on every value and a search field; Controls and Definitions tabs of the left dock; the Inspector retired once empty; the mechanism's compact display is 0119 | Accepted | 2026-12-11 |
 | [0119](0119-mechanism-editor-shows-the-selection.md) | Q70: the mechanism editor shows only the selection, a joint or a body selected apart; the file keeps one row per body and its joint; loop-closing joints will be rows of their own when loops are built | Accepted | 2026-12-11 |
 | [0120](0120-order-of-work-after-the-audit.md) | Where the accepted work the audit found goes: before the plugin interface only small broken promises and what plugins need (what a model may read, Definitions inside used models, labels on results); the rest where it is first used | Accepted | 2026-12-29 |
+| [0121](0121-labels-where-results-are-read.md) | Every view and export says speed and accuracy, the blocks that set each limit, and the wires held over each step (coupling error the label does not show); the diagram marks them; a probe's CSV has `<stem>.labels.json` beside it | Accepted | 2026-12-29 |
 | [0066](0066-models-nest-as-blocks.md) | Models nest: a model's blocks may be uses of model files, on their own clocks (default) or their parent's; links through probes at any depth; 128-bit exact ticks; rewind per clock with recorded link values | Accepted; amended by 0068, 0070, 0071, 0090, 0110 | 2026-11-02 |
 | [0065](0065-several-models-with-own-clocks.md) | Several models with their own clocks: compositions reference model files as named uses; links only through probes into input blocks; clocks ordered in exact ticks; editing a used model asks: edit the original, copy locally or save as new | Superseded by 0066 | 2026-11-02 |
 | [0064](0064-recorder-node.md) | Rewind is opt-in: a recorder node holds the replay state's settings; without one no snapshots are taken and the rewind bar is hidden | Accepted | 2026-10-29 |

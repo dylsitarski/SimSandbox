@@ -1,6 +1,7 @@
 """The Python API as an agent uses it (ADR 0039): discover, build, check,
 run, study and render, with results checked against known answers."""
 
+import json
 import math
 import os
 import pathlib
@@ -636,7 +637,11 @@ def test_probes_record_on_their_own_schedule_and_write_files(tmp_path):
     plain = m.run(t_end=5.0)
     assert np.array_equal(p["car.v"], plain["car.v"][::10])
     assert np.array_equal(p.t, plain.t[::10])
-    assert r.files == [str(tmp_path / "speed.csv")]
+    # Beside the file, how far to trust it (ADR 0121).
+    assert r.files == [str(tmp_path / "speed.csv"), str(tmp_path / "speed.labels.json")]
+    beside = json.loads((tmp_path / "speed.labels.json").read_text())
+    assert (beside["file"], beside["accuracy"]) == ("speed.csv", r.labels["accuracy"])
+    assert beside["set_by"] == r.labels["set_by"]
     lines = (tmp_path / "speed.csv").read_text().splitlines()
     assert lines[0] == "t,car.v" and len(lines) == 12
     # Saved with the model, and loaded back.

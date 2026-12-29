@@ -8,8 +8,9 @@
 //! - `rewind`: the recorder's snapshots, rewinding and recomputing;
 //! - `inputs`: the schedule, live input and its replay.
 
-use simsandbox_core::block::{MethodLabels, TimeSemantics};
+use simsandbox_core::block::TimeSemantics;
 use simsandbox_core::graph::{BlockId, Model};
+use simsandbox_core::labels::ModelLabels;
 use simsandbox_core::registry::Registry;
 use simsandbox_core::sim::Simulator;
 use simsandbox_core::units::Unit;
@@ -315,8 +316,9 @@ impl Session {
         self.sim.time()
     }
 
-    pub fn labels(&self) -> Option<MethodLabels> {
-        self.sim.labels()
+    /// The model's speed and accuracy, and what sets them (ADR 0121).
+    pub fn labels(&self) -> Option<ModelLabels> {
+        self.sim.model().labels()
     }
 
     /// Advance one communication step and record it. A step whose study
@@ -930,7 +932,7 @@ impl Session {
     /// is real-time.
     pub fn real_time(&self) -> bool {
         self.labels()
-            .is_some_and(|l| l.speed == simsandbox_core::block::SpeedClass::RealTime)
+            .is_some_and(|l| l.labels.speed == simsandbox_core::block::SpeedClass::RealTime)
     }
 
     /// A quarter of the memory budget, in bytes: the default share of

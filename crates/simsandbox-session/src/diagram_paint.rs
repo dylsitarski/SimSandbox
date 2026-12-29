@@ -211,7 +211,10 @@ impl View {
                     4.0 * self.zoom,
                 ));
             } else {
-                painter.add(egui::Shape::line(path, Stroke::new(width, colour)));
+                painter.add(egui::Shape::line(path.clone(), Stroke::new(width, colour)));
+                if d.is_held(w) {
+                    self.held_mark(painter, visuals, along(&path, 0.5));
+                }
             }
         }
         if let (Some((node, port, causality)), Some(p)) = (marks.wiring, marks.pointer) {
@@ -330,6 +333,9 @@ impl View {
             } else {
                 painter.add(egui::Shape::line(path.clone(), Stroke::new(width, colour)));
             }
+            if b.wires.iter().any(|&k| d.is_held(&d.wires[k])) {
+                self.held_mark(painter, visuals, along(&path, 0.25));
+            }
             // Its label, on a plate, at the path's middle.
             let at = path[path.len() / 2];
             let font = FontId::proportional(11.0 * self.zoom.max(0.6));
@@ -347,6 +353,18 @@ impl View {
                 galley,
                 visuals.text_color(),
             );
+        }
+    }
+
+    /// The mark of a wire held over each step (ADR 0002): two bars across
+    /// a disc, as a break in it.
+    fn held_mark(&self, painter: &egui::Painter, visuals: &egui::Visuals, at: Pos2) {
+        let r = 6.0 * self.zoom.max(0.6);
+        let colour = visuals.warn_fg_color;
+        painter.circle(at, r, visuals.extreme_bg_color, Stroke::new(1.5, colour));
+        for x in [-0.3 * r, 0.3 * r] {
+            let ends = [at + Vec2::new(x, -0.45 * r), at + Vec2::new(x, 0.45 * r)];
+            painter.line_segment(ends, Stroke::new(1.5, colour));
         }
     }
 
@@ -907,6 +925,19 @@ fn fit(s: &str, max: usize) -> String {
         t.push('…');
         t
     }
+}
+
+/// The point a `part` of the way along a path, by length.
+fn along(path: &[Pos2], part: f32) -> Pos2 {
+    let mut left = part * path.windows(2).map(|s| s[0].distance(s[1])).sum::<f32>();
+    for s in path.windows(2) {
+        let d = s[0].distance(s[1]);
+        if left <= d && d > 0.0 {
+            return s[0].lerp(s[1], left / d);
+        }
+        left -= d;
+    }
+    path.last().copied().unwrap_or_default()
 }
 
 /// The points of a wire from output `a` to input `b`: an S-curve when `b`

@@ -325,13 +325,35 @@ impl Canvas {
             }
         }
 
+        // A wire held over each step says what that costs (ADR 0002).
+        let over = pointer
+            .filter(|&p| self.node_under(d, origin, p).is_none())
+            .and_then(|p| self.wire_under(d, origin, p))
+            .and_then(|k| d.wires.iter().find(|w| w.key() == k));
+        if let Some(w) = over.filter(|w| d.is_held(w)) {
+            response.clone().on_hover_text_at_pointer(format!(
+                "{} to {}\n{}",
+                w.from_name,
+                w.to_name,
+                simsandbox_session::labels::HELD
+            ));
+        }
+
         // A bundle between components: its wires, on hover (ADR 0109
         // point 3, "it expands on demand").
         if let Some(b) = pointer.and_then(|p| self.bundle_under(d, origin, p)) {
             let wires: Vec<String> = b
                 .wires
                 .iter()
-                .map(|&k| format!("{} to {}", d.wires[k].from_name, d.wires[k].to_name))
+                .map(|&k| {
+                    let w = &d.wires[k];
+                    let held = if d.is_held(w) {
+                        " (held over each step)"
+                    } else {
+                        ""
+                    };
+                    format!("{} to {}{held}", w.from_name, w.to_name)
+                })
                 .collect();
             response.clone().on_hover_text_at_pointer(format!(
                 "{}: {}\n{}\nZoom in, or choose Ports, to change a wire",

@@ -27,6 +27,7 @@ pub mod error;
 pub mod events;
 pub mod fusion;
 pub mod graph;
+pub mod labels;
 pub mod loops;
 pub mod parallel;
 pub mod random;

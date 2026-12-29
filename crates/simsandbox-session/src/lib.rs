@@ -29,6 +29,7 @@ pub mod edit_use;
 pub mod examples;
 pub mod expand;
 pub mod filters;
+pub mod labels;
 pub mod observers;
 pub mod probe;
 pub mod raster;

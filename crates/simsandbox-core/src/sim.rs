@@ -1808,16 +1808,10 @@ impl Simulator {
         groups.chain(single).collect()
     }
 
-    /// Speed and accuracy labels of the whole model.
-    /// Fused groups count with their group's method instead of their own.
+    /// Speed and accuracy labels of the whole model
+    /// ([`Model::labels`] also says what sets them).
     pub fn labels(&self) -> Option<MethodLabels> {
-        let m = &self.model;
-        let single = m
-            .block_ids()
-            .filter(|&id| m.group_of(id).is_none())
-            .map(|id| m.blocks[id.0].method().labels);
-        let groups = m.groups.iter().map(|g| g.method().labels);
-        MethodLabels::combine(single.chain(groups))
+        self.model.labels().map(|l| l.labels)
     }
 
     pub fn snapshot(&self) -> Snapshot {

@@ -5,7 +5,7 @@
 
 use crate::pacing::Pacer;
 use eframe::egui;
-use simsandbox_core::block::MethodLabels;
+use simsandbox_core::labels::ModelLabels;
 use simsandbox_core::SimError;
 use simsandbox_file::{FilterEntry, FusedGroup, ModelFile};
 use simsandbox_session::run::{given_up, watch_studies, Progress};
@@ -38,7 +38,7 @@ pub struct Model {
     /// What each probe has recorded, shared for drawing, by name.
     pub probe_histories: Vec<(String, simsandbox_session::session::SharedHistory)>,
     pub dt: f64,
-    pub labels: Option<MethodLabels>,
+    pub labels: Option<ModelLabels>,
     /// Sliders apply while dragged (ADR 0037).
     pub real_time: bool,
     /// Its studies have not run yet (ADR 0071): the worker runs them first.

@@ -291,6 +291,9 @@ pub struct Diagram {
     pub wires: Vec<Wire>,
     /// Connections that name a block or port that does not exist.
     pub dangling: Vec<String>,
+    /// The inputs whose wires are held over each step, by name
+    /// ([`Diagram::mark_held`]).
+    pub held: std::collections::BTreeSet<String>,
     /// The models defined in the file (ADR 0068), which can be added like
     /// block types.
     pub subsystems: Vec<String>,
@@ -780,6 +783,7 @@ impl Diagram {
             nodes,
             wires,
             dangling,
+            held: Default::default(),
             subsystems: file.models.keys().cloned().collect(),
             offered: file
                 .outputs

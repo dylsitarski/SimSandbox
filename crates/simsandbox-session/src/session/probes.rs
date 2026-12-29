@@ -942,9 +942,19 @@ impl Session {
         dir: &Path,
     ) -> std::io::Result<(Vec<PathBuf>, Vec<String>)> {
         self.flush(true);
+        let labels = self.labels();
         let mut written = Vec::new();
         let mut notes = Vec::new();
         for p in &mut self.probes.list {
+            // Its labels beside it, also of one written as it records.
+            let to = match (&p.stream, &p.spec.to) {
+                (Some(w), _) => w.paths.first().cloned(),
+                (None, Some(to)) if !p.spec.stream => Some(dir.join(to)),
+                _ => None,
+            };
+            if let (Some(to), Some(l)) = (to, &labels) {
+                written.push(crate::labels::write_beside(&to, l)?);
+            }
             // Written as it records: already there, flushed above.
             if let Some(w) = &p.stream {
                 written.extend(w.paths.iter().cloned());

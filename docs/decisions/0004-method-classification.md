@@ -1,6 +1,6 @@
 # 0004 — Method classification instead of "one model, three modes"
 
-- **Status:** Accepted
+- **Status:** Accepted; shown on views and exports by [0121](0121-labels-where-results-are-read.md)
 - **Date:** 2026-10-15
 
 ## Context
