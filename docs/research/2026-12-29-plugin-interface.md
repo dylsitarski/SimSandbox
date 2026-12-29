@@ -1,6 +1,6 @@
 # How users add blocks and views: the plugin interface compared (2026-12-29)
 
-_Written at the owner's request for [Q28 and Q37](../open-questions.md). Nothing here is decided; the [choices for the owner](#5-choices-for-the-owner) are at the end._
+_Written at the owner's request for [Q28 and Q37](../open-questions.md). The owner accepted it the same day: [ADR 0122](../decisions/0122-plugins-packages-webassembly-processes.md), which also says what the spike showed._
 
 ## 1. Recommendation
 

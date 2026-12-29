@@ -17,7 +17,8 @@
 - A used model's study of a model defined in its own file: the definition now goes with it when the used file is put in place. First noted as a matter of folders only; it failed in one folder too.
 - Definitions for blocks inside used models (ADR 0118, "Blocks inside used models"): blocks by their path, `app/place.rs`; the equation window removed; three bugs fixed on the way, listed there. A built-in example's files are now put in place whole: two tests opening one at once met a file half written.
 - Labels where results are read (ADR 0121): what sets each limit and the held wires, on views, exports and the diagram.
-- The plugin interface compared, with measurements (`spikes/plugin-routes`): [report](../research/2026-12-29-plugin-interface.md). Not ADR 0057's spike, which is still to be made.
+- The plugin interface compared, with measurements (`spikes/plugin-routes`): [report](../research/2026-12-29-plugin-interface.md).
+- Its spike (`spikes/wasm-plugin`), after the owner accepted the recommendations: [ADR 0122](../decisions/0122-plugins-packages-webassembly-processes.md).
 
 ## Decided
 
@@ -31,7 +32,7 @@
 
 ## Left open
 
-- Next: the plugin interface, now first in STATUS's Next up; it waits for the owner's choices at the end of the [report](../research/2026-12-29-plugin-interface.md).
+- Next: the plugin interface, now first in STATUS's Next up; [ADR 0122](../decisions/0122-plugins-packages-webassembly-processes.md) lists what its next ADR must settle.
 - Definitions inside used models: tried by tests and screenshots only. ADR 0118 lists what is not included.
 - The question about reading outside the project has been tried by tests only, not in the window.
 - The panel under the sketch has not been tried by the owner in the window.

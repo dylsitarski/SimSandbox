@@ -45,6 +45,7 @@ This page is the map of every document in the repository and the rules for keepi
 | [python/README.md](../python/README.md) | Guide | The Python package's layout and checks |
 | [spikes/compiled-routes/README.md](../spikes/compiled-routes/README.md) | Guide | The compiled-route comparison of ADR 0084: how to build and run it |
 | [spikes/plugin-routes/README.md](../spikes/plugin-routes/README.md) | Guide | Times a block by each way a plugin could run (Q28): how to build and run it |
+| [spikes/wasm-plugin/README.md](../spikes/wasm-plugin/README.md) | Guide | The plugin spike of ADR 0057: a block and a view in WebAssembly, how to run and rebuild them |
 | [spikes/rigid-body/README.md](../spikes/rigid-body/README.md) | Guide | The rigid-body spike of ADR 0057 (Rapier against MuJoCo): how to get MuJoCo, build and run it |
 
 ### Project
@@ -180,6 +181,7 @@ This page is the map of every document in the repository and the rules for keepi
 | [decisions/0119-mechanism-editor-shows-the-selection.md](decisions/0119-mechanism-editor-shows-the-selection.md) | ADR | The mechanism editor shows the selection; bodies and joints selected apart; the file form kept |
 | [decisions/0120-order-of-work-after-the-audit.md](decisions/0120-order-of-work-after-the-audit.md) | ADR | Where the accepted work the 2026-12-29 audit found goes in the order |
 | [decisions/0121-labels-where-results-are-read.md](decisions/0121-labels-where-results-are-read.md) | ADR | Labels on views and exports, what sets them, and held wires |
+| [decisions/0122-plugins-packages-webassembly-processes.md](decisions/0122-plugins-packages-webassembly-processes.md) | ADR | How plugins run: packages, WebAssembly, separate processes; what the spike showed |
 | [decisions/0088-activation.md](decisions/0088-activation.md) | Decision record | Activation of used models and studies: `activate` modes and `restart` |
 | [decisions/0089-native-code-for-typed-equations.md](decisions/0089-native-code-for-typed-equations.md) | Decision record | Native code for typed equations: generated Rust compiled where a toolchain exists |
 | [decisions/0090-one-engine-for-nested-models.md](decisions/0090-one-engine-for-nested-models.md) | Decision record | One engine for nested models: the merged simulator |
@@ -225,7 +227,7 @@ This page is the map of every document in the repository and the rules for keepi
 | [research/2026-12-29-plugin-interface.md](research/2026-12-29-plugin-interface.md) | Research | How users add blocks and views (Q28, Q37): WebAssembly, a separate process, Python in the app, native libraries; measured, with a recommendation and the choices for the owner |
 | [sessions/README.md](sessions/README.md) | Session note | Index of session notes and how to write one |
 | [sessions/_template.md](sessions/_template.md) | Session note | Template |
-| [sessions/2026-12-29-adr-status-audit.md](sessions/2026-12-29-adr-status-audit.md) | Session note | ADRs compared with STATUS.md and the code; the bodies table removed; the work found placed (ADR 0120); four checks built; what a model may read (ADR 0092); Definitions inside used models (ADR 0118); labels where results are read (ADR 0121) |
+| [sessions/2026-12-29-adr-status-audit.md](sessions/2026-12-29-adr-status-audit.md) | Session note | ADRs compared with STATUS.md and the code; the bodies table removed; the work found placed (ADR 0120); four checks built; what a model may read (ADR 0092); Definitions inside used models (ADR 0118); labels where results are read (ADR 0121); plugins decided and tried (ADR 0122) |
 | [sessions/2026-11-20-mechanism-block.md](sessions/2026-11-20-mechanism-block.md) | Session note | The mechanism block built (ADR 0103, ADR 0105): `simsandbox-mech`, the `bodies` field, the cart-pole example |
 | [sessions/2026-11-25-encapsulation.md](sessions/2026-11-25-encapsulation.md) | Session note | The interface direction revisited; ADRs 0110 (encapsulated models) and 0111 (a declarative modelling language) accepted |
 | [sessions/2026-12-08-exposure-at-the-top-level.md](sessions/2026-12-08-exposure-at-the-top-level.md) | Session note | Ports exposed to models using this one by a click at the top level too (ADR 0074 amended) |

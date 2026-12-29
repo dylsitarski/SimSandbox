@@ -12,7 +12,7 @@ Don't write solvers you can wrap. The platform's value is in connecting and expo
 | CFD / continuum | Fluids, heat, structures | OpenFOAM, SU2, FEniCSx, deal.II | Lattice-Boltzmann or stable-fluids on GPU | Batch job with mesh-convergence study | Planned (Phases 2–3) |
 | Agents / discrete event | Populations, ecology, traffic, queues | Native ECS; Mesa or SimPy via Python | ECS on GPU | Seeded ensembles with statistics | Started: `crates/simsandbox-agents` (kernel-owned tables, counter-based randomness, update order per block, [ADR 0034](../decisions/0034-agent-domain.md)); `agents.grazers` |
 | ML models | Surrogates, controllers, learned dynamics, perception | ONNX Runtime, PyTorch, JAX | ONNX Runtime on GPU | Full framework with training and uncertainty | Planned (Phase 2) |
-| External / legacy | Anything else | FMI 3.0 import, gRPC bridge, Python subprocess | Depends on the tool | Depends on the tool | Planned (Phase 2) |
+| External / legacy | Anything else | FMI 3.0 import, plugins in WebAssembly or a separate process | Depends on the tool | Depends on the tool | Planned (Phase 2) |
 
 ## Arbitrary math as a first-class citizen
 
@@ -28,4 +28,4 @@ Don't write solvers you can wrap. The platform's value is in connecting and expo
 
 ## Running external solvers
 
-Linux-only tools (e.g. OpenFOAM) run out of process — in a container, or in WSL on Windows — behind the same Block traits via a gRPC adapter, so the desktop app stays native on every OS.
+Linux-only tools (e.g. OpenFOAM) run out of process — in a container, or in WSL on Windows — behind the same Block traits, as plugins in a separate process ([ADR 0122](../decisions/0122-plugins-packages-webassembly-processes.md)), so the desktop app stays native on every OS.
