@@ -137,7 +137,7 @@ impl Composition {
 }
 
 /// A name not yet in `taken`: `base`, else `base_1`, `base_2`, ….
-fn unique(base: &str, taken: &BTreeMap<String, Subsystem>) -> String {
+fn unique<T>(base: &str, taken: &BTreeMap<String, T>) -> String {
     let mut name = base.to_string();
     let mut n = 1;
     while taken.contains_key(&name) {
@@ -1224,11 +1224,23 @@ pub(crate) fn resolve_models(
         definition(name, v)?;
     }
     let folder = file.folder.clone();
-    for (k, b) in file.blocks.iter_mut().enumerate() {
+    let blocks = file
+        .blocks
+        .iter_mut()
+        .enumerate()
+        .map(|(k, b)| (format!("blocks[{k}].model"), b));
+    // Studies in the subsystems the loader makes of used models.
+    let inner = file.subsystems.iter_mut().flat_map(|(n, s)| {
+        s.blocks
+            .iter_mut()
+            .enumerate()
+            .filter(|(_, b)| b.type_name == crate::STUDY)
+            .map(move |(k, b)| (format!("subsystems.{n}.blocks[{k}].model"), b))
+    });
+    for (at, b) in blocks.chain(inner) {
         let Some(name) = b.model.clone() else {
             continue;
         };
-        let at = format!("blocks[{k}].model");
         let v = scope.get(&name).ok_or_else(|| {
             invalid(
                 &at,
@@ -2361,6 +2373,21 @@ impl Loader<'_> {
                     self.absolute_files(&mut d.blocks, child_folder.as_deref());
                 }
             }
+            // The models its studies run, defined in it, are defined in
+            // file under names of their own.
+            let inner = child.subsystems.values_mut().flat_map(|d| &mut d.blocks);
+            for b in child.blocks.iter_mut().chain(inner) {
+                let (Some(name), Some(text)) = (&mut b.model, &b.study_model) else {
+                    continue;
+                };
+                let mut v = serde_json::from_str::<serde_json::Value>(text)
+                    .map_err(|e| fail(invalid("models", e)))?;
+                if let Some(o) = v.as_object_mut() {
+                    o.remove("format");
+                }
+                *name = unique(&format!("{}_{name}", u.name), &file.models);
+                file.models.insert(name.clone(), v);
+            }
             // Its subsystems join file's, under names of their own.
             let renamed: BTreeMap<String, String> = child
                 .subsystems
@@ -2516,8 +2543,8 @@ impl Loader<'_> {
     }
 
     /// Make the files blocks name full paths, from `folder`: in their
-    /// settings, in lines that start tables or give arrays from files, and
-    /// a study's model and points.
+    /// settings, in lines that start tables or give arrays from files, the
+    /// models they use, and a study's model and points.
     fn absolute_files(&self, blocks: &mut [BlockEntry], folder: Option<&Path>) {
         let Some(folder) = folder else { return };
         let full = |v: &str| folder.join(v).to_string_lossy().into_owned();
@@ -2527,7 +2554,21 @@ impl Loader<'_> {
                     *line = line.replacen(&format!("\"{f}\""), &format!("\"{}\"", full(&f)), 1);
                 }
             }
+            for f in b.files.values_mut() {
+                *f = full(f);
+            }
+            if b.is_use() {
+                if let Some(f) = &mut b.file {
+                    *f = full(f);
+                }
+            }
             if b.type_name == crate::STUDY {
+                if let Some(text) = &mut b.study_model {
+                    if let Ok((mut m, _)) = ModelFile::from_json(text) {
+                        self.absolute_model(&mut m, folder);
+                        *text = m.to_json();
+                    }
+                }
                 // A study of a file reads its points from that file's
                 // folder; of a model defined here, from this one.
                 if let Some(f) = &mut b.file {
@@ -2543,6 +2584,18 @@ impl Loader<'_> {
                 if let Some(v) = b.settings.get_mut(key) {
                     *v = full(v);
                 }
+            }
+        }
+    }
+
+    /// [`Self::absolute_files`] for a model's blocks and those of every
+    /// model defined in it.
+    fn absolute_model(&self, model: &mut ModelFile, folder: &Path) {
+        self.absolute_files(&mut model.blocks, Some(folder));
+        for (name, v) in &mut model.models {
+            if let Ok(mut d) = read_definition(name, v) {
+                self.absolute_model(&mut d, folder);
+                *v = as_definition(&d);
             }
         }
     }

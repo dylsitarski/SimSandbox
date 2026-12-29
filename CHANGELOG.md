@@ -338,6 +338,7 @@ All notable user-visible changes are recorded here. The format follows [Keep a C
 
 ### Fixed
 
+- A model used on its user's clock may hold a study of a model defined in its own file; it did not load, saying the study names no model.
 - A model used on its user's clock from another folder finds the files beside itself that its equations (`start … = file`, `param … = file`) and studies name; they were looked for in the user's folder.
 - The empty Controls pane says to pin a value in Definitions or the Overview, not in the removed Inspector.
 - A saved arrangement's Overview and Definitions tabs are kept where they were saved; they were dropped when the file loaded and put back in default places.

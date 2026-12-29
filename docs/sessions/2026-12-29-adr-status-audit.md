@@ -14,6 +14,7 @@
 
 - The four small checks that were first in Next up: `check --agent` on separate files (ADR 0110), template inputs' units (ADR 0113), the step-size warning (ADR 0060), `--native` and `native=True` (ADR 0089). Each ADR says how it was built.
 - What a model may read (ADR 0092), in full: the load context `simsandbox_core::reading`, the project marker, `--allow-read`, `SIMSANDBOX_READ`, `allow_read`, the app's question and **Files…** menu, `reads` in `check`.
+- A used model's study of a model defined in its own file: the definition now goes with it when the used file is put in place. First noted as a matter of folders only; it failed in one folder too.
 
 ## Decided
 

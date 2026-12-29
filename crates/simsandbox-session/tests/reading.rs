@@ -285,3 +285,88 @@ fn a_model_used_from_a_sibling_folder_reads_beside_itself() {
     };
     assert_eq!(hash("sibling"), hash("sibling-elsewhere"));
 }
+
+/// A study of a model defined in a used file runs as in the file alone,
+/// wherever the file is: the definition goes with it, with the files it,
+/// the definitions it uses and the study's points name.
+#[test]
+fn a_used_models_study_of_its_own_definition_runs() {
+    let r = registry();
+    let root = folders("study");
+    std::fs::write(root.join(MARKER), r#"{"format": 1}"#).unwrap();
+    // `y` is k times the rows' sum, 3, plus the last wind, 3; `rows` is
+    // used by `gain` from the definitions beside it.
+    let used = json!({"format": 1, "run": {"dt": 1, "t_end": 1},
+        "models": {
+            "rows": {
+                "blocks": [{"name": "m", "type": "eq.equations", "equations": [
+                    "table pts", "start pts = file \"rows.csv\"", "state x[pts]",
+                    "x[n+1] = x", "s = sum(x)"]}],
+                "outputs": [{"name": "s", "from": "m.s"}]},
+            "gain": {
+                "run": {"dt": 1, "t_end": 1},
+                "blocks": [
+                    {"name": "r", "model": "rows"},
+                    {"name": "w", "type": "input.file", "settings": {"file": "wind.csv"}},
+                    {"name": "g", "type": "eq.equations", "equations": [
+                        "param k = 2", "input s", "input w", "y = k*s + w"]}],
+                "connections": [{"from": "r/s", "to": "g.s"}, {"from": "w.v", "to": "g.w"}]}},
+        "blocks": [
+            {"name": "study", "type": "study", "model": "gain",
+             "sample": {"design": "file", "file": "points.csv",
+                        "reduce": {"y": "final(g.y)"}}},
+            {"name": "all", "type": "eq.equations",
+             "equations": ["grid run = 2", "input y[run]", "total = sum(y)"]}],
+        "connections": [{"from": "study.y", "to": "all.y"}],
+        "outputs": [{"name": "total", "from": "all.total"}]});
+    // Used through another model too, and twice, so names meet.
+    let mut inner = used.clone();
+    inner.as_object_mut().unwrap().remove("run");
+    std::fs::write(root.join("data/used.ssbx.json"), inner.to_string()).unwrap();
+    std::fs::create_dir_all(root.join("middle")).unwrap();
+    let middle = json!({"format": 1,
+        "blocks": [{"name": "in", "file": "../data/used.ssbx.json", "clock": "shared"}],
+        "outputs": [{"name": "total", "from": "in/total"}]});
+    std::fs::write(root.join("middle/m.ssbx.json"), middle.to_string()).unwrap();
+
+    let last = |text: &str, folder: &str, name: &str| {
+        reading::in_folder(Some(&root.join(folder)), || {
+            let report = check(text, &r);
+            assert_eq!(report["ok"], true, "{folder}: {report}");
+            assert!(
+                report["reads"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .all(|r| r["in"] == "project"),
+                "{report}"
+            );
+            let s = simsandbox_session::Session::load("m", text, &r).unwrap();
+            let h = s.signals();
+            *h.values(h.resolve(name).unwrap()).last().unwrap()
+        })
+    };
+    let alone = last(&used.to_string(), "data", "all.total");
+    assert_eq!(alone, (3.0 + 3.0) + (6.0 + 3.0));
+    for (folder, file) in [
+        ("data", "used.ssbx.json"),
+        ("models", "../data/used.ssbx.json"),
+        ("models", "../middle/m.ssbx.json"),
+    ] {
+        let top = json!({"format": 1, "run": {"dt": 1, "t_end": 1},
+            // A definition of the same name is another model.
+            "models": {"u_gain": {"blocks": [
+                {"name": "g", "type": "eq.equations", "equations": ["param k = 1", "y = k"]}]}},
+            "blocks": [
+                {"name": "u", "file": file}, {"name": "v", "file": file},
+                {"name": "sum", "type": "eq.equations",
+                 "equations": ["input a", "input b", "y = a + b"]}],
+            "connections": [{"from": "u/total", "to": "sum.a"}, {"from": "v/total", "to": "sum.b"}]});
+        assert_eq!(
+            last(&top.to_string(), folder, "sum.y"),
+            2.0 * alone,
+            "{folder}: {file}"
+        );
+    }
+    std::fs::remove_dir_all(root).unwrap();
+}
