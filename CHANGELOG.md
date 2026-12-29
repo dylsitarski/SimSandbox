@@ -6,6 +6,7 @@ All notable user-visible changes are recorded here. The format follows [Keep a C
 
 ### Changed
 
+- A mechanism's **All bodies** table is removed ([ADR 0119](docs/decisions/0119-mechanism-editor-shows-the-selection.md)). Select bodies and joints in the sketch; under it, a joint's body, a body's joint and the body a joint hangs from are links that select them, for parts others cover. Bodies are added by drawing. A change that is refused says why there.
 - **The Inspector is removed** ([ADR 0118](docs/decisions/0118-definitions-is-the-block-editor.md), step 6). Everything it showed is in Definitions: select a block, a view, a filter, a probe or the recorder, several blocks or a block inside a used model, or nothing for the model itself. **Find** in the top bar replaces its search. The left dock holds Controls and Definitions; a saved arrangement's Inspector tab opens as Definitions.
 - A filter's, a probe's and the recorder's settings are edited in Definitions (double-click their node), not in windows. **Data…** is a menu: add a signal or a cut filter, or open one of the model's filters.
 - The app's `--window signals` option is removed with the Data window.

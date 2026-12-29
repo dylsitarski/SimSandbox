@@ -1,25 +1,29 @@
-# 2026-12-29 — ADRs compared with STATUS.md
+# 2026-12-29 — ADRs compared with STATUS.md; the bodies table removed; the order of work
 
 - **Who:** the owner and an agent (Claude Code)
-- **Goal:** check that the ADRs and STATUS.md agree, and that whatever an ADR leaves unbuilt is listed in STATUS.md
+- **Goal:** check that the ADRs and STATUS.md agree, and that whatever an ADR leaves unbuilt is listed in STATUS.md; then remove the table of all bodies and place the work found
 
 ## Done
 
-- All 119 ADRs read against STATUS.md, the roadmap, the open questions and the code. Documentation only: no code changed.
-- STATUS.md: a new section, **Accepted, not fully built**; ADR 0092 made an item of Next up; the plugin interface's item cut to what is left; stale statements corrected (study vectors over two parameters, remembered study points, parameters over rows, who sends the pointer, units as written, nodes without values, counts of tests and examples); scenes, mechanisms, tables and meshes added to What works.
+- All 119 ADRs read against STATUS.md, the roadmap, the open questions and the code.
+- STATUS.md: what accepted ADRs leave unbuilt, in **Next up** or **Accepted, waiting**; the plugin interface's item cut to what is left; stale statements corrected (study vectors over two parameters, remembered study points, parameters over rows, who sends the pointer, units as written, nodes without values, counts of tests and examples); scenes, mechanisms, tables and meshes added to What works.
 - ADR status lines and the index name the later ADRs that amend them. The text of decisions is unchanged.
 - Roadmap: probes ticked; acausal connections replaced by FMI import (ADR 0084). Open questions Q58 and Q60, the glossary and the block contract corrected.
 
+- The table of all bodies removed from Definitions (ADR 0119's last part): links between a joint, its body and the body it hangs from; a refused change's reason under the sketch.
+
 ## Decided
 
-- Nothing.
+- [ADR 0120](../decisions/0120-order-of-work-after-the-audit.md): where each piece of work found goes. The owner asked the agent to decide.
 
 ## Left open
 
-- When the first group of **Accepted, not fully built** is to be built, and where ADR 0092 goes in the order: the owner's to choose.
+- Next: item 1 of STATUS's Next up, the four small checks.
+- The panel under the sketch has not been tried by the owner in the window.
 
 ## Notes for the next session
 
 - Bodies of older ADRs still describe the Inspector, the parts runner and other removed things as they were when written; the status line says what replaced them.
 - Absence in the code was found by searching for names, so a feature built under another name could be listed as missing. Smaller items rest on the ADR's own "not yet" note.
-- Test counts come from CI's log of 2026-12-24; nothing was run locally but the docs check.
+- The audit first said that only the table could put a body back on the ground, from ADR 0116's note. The joint's settings could already (**joins it to**). Check an old "not yet" against the code before planning on it.
+- The test counts in STATUS come from CI's log of 2026-12-24.

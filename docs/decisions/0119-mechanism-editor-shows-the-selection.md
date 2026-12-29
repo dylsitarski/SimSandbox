@@ -1,6 +1,6 @@
 # 0119 — The mechanism editor shows the selection; bodies and joints are selected apart; the file form is kept
 
-- **Status:** Accepted (owner, 2026-12-11); built 2026-12-23 as [ADR 0118](0118-definitions-is-the-block-editor.md) step 4 (its Built section), except that the table of all bodies is still in the app
+- **Status:** Accepted (owner, 2026-12-11); built 2026-12-23 as [ADR 0118](0118-definitions-is-the-block-editor.md) step 4 (its Built section); the table of all bodies removed 2026-12-29
 - **Date:** 2026-12-11
 
 ## Context
@@ -55,3 +55,9 @@ What it cannot hold is a joint that closes a loop: one joining two bodies that e
 1. Selecting a joint apart from its body in the sketch, with its handles.
 2. The joint's and the body's settings and ports beside the sketch; nothing selected shows the mechanism's.
 3. The tree graph and ports list removed from Definitions.
+
+**Built, the last of point 1 (2026-12-29):** the table of all bodies is gone from the app.
+
+- What only it did has a home under the sketch: the names beside **carries** and **on**, and **select** beside **joins it to**, are links to that body or joint, for parts others cover in the sketch; the reason a change is refused is shown there (**Not applied: …**), whatever is selected.
+- Its **+ body** went with it: bodies are drawn. A joint is put back on the ground with **joins it to**, which the joint's settings have had since ADR 0118 step 4 (ADR 0116 step 4 said only the table did it).
+- Several blocks selected show a mechanism's parameters, without its bodies.

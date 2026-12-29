@@ -10,7 +10,7 @@ Add a block of type `mech.planar` on the diagram and double-click it: its sketch
 simsandbox-app FILE --view definitions --select BLOCK
 ```
 
-The sketch is the mechanism at its start pose, true to size, y up, on a grid with a scale bar. A mechanism with no bodies shows the ground, ready for the first body. Below the sketch is what is selected in it: a body's settings and loads, or a joint's settings and ports, or with nothing selected the mechanism's own parameters ([ADR 0119](../decisions/0119-mechanism-editor-shows-the-selection.md)). Press a body's shape to select the body, a joint's pin (a slider's block, a weld's square) to select the joint. **All bodies**, folded, is the table of every body.
+The sketch is the mechanism at its start pose, true to size, y up, on a grid with a scale bar. A mechanism with no bodies shows the ground, ready for the first body. Below the sketch is what is selected in it: a body's settings and loads, or a joint's settings and ports, or with nothing selected the mechanism's own parameters ([ADR 0119](../decisions/0119-mechanism-editor-shows-the-selection.md)). Press a body's shape to select the body, a joint's pin (a slider's block, a weld's square) to select the joint. A part covered by others is reached from its neighbour: the names under the sketch are links.
 
 ## Example: a cart and a pole
 
