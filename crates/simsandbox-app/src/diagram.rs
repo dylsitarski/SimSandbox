@@ -215,7 +215,7 @@ impl DiagramTab {
                     .blocks
                     .iter()
                     .find(|b| &b.name == name)
-                    .and_then(|b| b.model.clone()),
+                    .and_then(|b| b.definition_name().map(str::to_string)),
                 _ => None,
             };
             if let Some(def) = defined {
@@ -583,7 +583,7 @@ impl DiagramTab {
                     .blocks
                     .iter()
                     .find(|b| b.name == name)
-                    .and_then(|b| b.model.clone())
+                    .and_then(|b| b.definition_name().map(str::to_string))
                     .unwrap_or_default();
                 edit_use::definition_to_file(
                     &mut top,
@@ -844,6 +844,7 @@ impl DiagramTab {
         }
         // What the toolbar needs, so it can borrow the tab.
         let (subsystems, bounds) = (built.subsystems.clone(), built.bounds());
+        let plugin_models = built.plugin_models.clone();
         let mut step = None;
         let mut arrange = false;
         ui.horizontal(|ui| {
@@ -862,7 +863,7 @@ impl DiagramTab {
                 step = Some(false);
             }
             ui.menu_button("Add block", |ui| {
-                if let Some(type_name) = type_menu(ui, registry, &subsystems) {
+                if let Some(type_name) = type_menu(ui, registry, &subsystems, &plugin_models) {
                     // To the right of what is there.
                     let at = bounds.map_or([0.0, 0.0], |b| [b[2] + 60.0, b[1]]);
                     edits.push(Edit::Add { type_name, at });
@@ -1001,7 +1002,7 @@ impl DiagramTab {
                         .blocks
                         .iter()
                         .find(|b| b.name == name)
-                        .and_then(|b| b.model.clone())
+                        .and_then(|b| b.definition_name().map(str::to_string))
                         .unwrap_or_default();
                     let mut dialog = rfd::FileDialog::new()
                         .set_title("Move the model to its own file")
@@ -1032,6 +1033,18 @@ impl DiagramTab {
                 }
                 Request::PutInFile(name) => {
                     moves.push((name, None));
+                    continue;
+                }
+                Request::AddPlugin => {
+                    let mut dialog = rfd::FileDialog::new().set_title("A plugin's folder");
+                    if let Some(dir) = &self.folder {
+                        dialog = dialog.set_directory(dir);
+                    }
+                    if let Some(folder) = dialog.pick_folder() {
+                        edits.push(Edit::AddPlugin {
+                            folder: folder.to_string_lossy().into_owned(),
+                        });
+                    }
                     continue;
                 }
                 Request::AddModel(at) => {

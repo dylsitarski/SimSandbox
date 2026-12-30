@@ -44,6 +44,7 @@ __all__ = [
     "Run",
     "ModelError",
     "describe",
+    "test_plugin",
     "schema",
     "check",
     "explain",
@@ -61,8 +62,20 @@ def describe(type_name: str | None = None) -> dict[str, Any]:
     """Every block, view and filter type SimSandbox has (with ports, units,
     parameters, methods and their speed and accuracy labels), or one type
     by name (e.g. ``"eq.equations"``, ``"plot.heatmap"``); ``"units"``
-    gives every unit symbol and prefix files accept."""
+    gives every unit symbol and prefix files accept; a plugin's folder
+    (it holds ``plugin.json``, ADR 0123) gives what the plugin offers."""
     return cast("dict[str, Any]", json.loads(_native.describe(type_name)))
+
+
+def test_plugin(folder: "str | os.PathLike[str]") -> dict[str, Any]:
+    """Test the plugin in ``folder`` (ADR 0123): every model it offers is
+    checked, and every test its manifest lists is run and compared with
+    the values it expects. Read ``ok``, ``models`` and ``tests``."""
+    return cast("dict[str, Any]", json.loads(_native.test_plugin(os.fspath(folder))))
+
+
+# Not a test itself, though pytest would take it for one by its name.
+test_plugin.__test__ = False  # type: ignore[attr-defined]
 
 
 def schema() -> dict[str, Any]:
@@ -496,7 +509,9 @@ class Model:
     def _model_of(self, use: str) -> str | None:
         for b in self.data.get("blocks", []):
             if b.get("name") == use and _is_use(b):
-                return cast("str | None", b.get("model"))
+                # One defined here, not a plugin's (``sat.tracking``).
+                model = cast("str | None", b.get("model"))
+                return None if model and "." in model else model
         return None
 
     def _not_inside(self, signal: str) -> None:
@@ -574,6 +589,25 @@ class Model:
         self.data = json.loads(text)
         self._marked()
         return self
+
+    def add_plugin(self, folder: "str | os.PathLike[str]", name: str | None = None) -> str:
+        """List the plugin in ``folder`` in this model (ADR 0123), under
+        ``name`` or a short name made from the plugin's own, and return
+        that name. A model it offers is then used with
+        ``add_model(…, model="NAME.MODEL")``; ``describe(folder)`` lists
+        them. ``folder`` is found from this model's folder and must lie in
+        its project folder, so save the model first."""
+        before = set(self.data.get("plugins", {}))
+        with _reading(self):
+            text, _ = _native.add_plugin(self.to_json(), os.fspath(folder))
+        data = json.loads(text)
+        (made,) = set(data["plugins"]) - before
+        listed = self.data.setdefault("plugins", {})
+        if name is not None and name in listed:
+            raise ModelError(f"a plugin is listed as {name!r} already")
+        listed[name or made] = data["plugins"][made]
+        self._marked()
+        return name or made
 
     def block(self, name: str) -> dict[str, Any]:
         for b in self.data.get("blocks", []):
@@ -797,7 +831,8 @@ class Model:
         (``{"plant": "car-2.ssbx.json"}``), found from this model's folder;
         only this use sees them, and the used file is left alone.
         ``model`` names a model defined in this file (:meth:`define`) in
-        place of ``file``; without ``dt`` or ``shared`` it runs on its own
+        place of ``file``, or one a plugin offers (``"sat.tracking"``,
+        :meth:`add_plugin`); without ``dt`` or ``shared`` it runs on its own
         clock if it writes ``run.dt``, else on this model's when wired
         (ADR 0068)."""
         if shared and dt is not None:
@@ -812,7 +847,8 @@ class Model:
         if params:
             for k in params:
                 if "." in k or "/" in k:
-                    raise ModelError(_reaching(name, k, model))
+                    here = None if model and "." in model else model
+                    raise ModelError(_reaching(name, k, here))
             use["params"] = {k: v if isinstance(v, str) else float(v) for k, v in params.items()}
         if files:
             use["files"] = {k: os.fspath(v) for k, v in files.items()}

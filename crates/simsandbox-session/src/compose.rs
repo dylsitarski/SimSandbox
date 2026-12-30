@@ -187,35 +187,51 @@ pub fn definitions(file: &simsandbox_file::ModelFile) -> Value {
         let Ok(d) = simsandbox_file::compose::read_definition(name, v) else {
             continue;
         };
-        // Its exposed inputs (ADR 0074), then its input blocks.
-        let inputs: Vec<&str> = d
-            .inputs
-            .iter()
-            .map(|i| i.name.as_str())
-            .chain(
-                d.blocks
-                    .iter()
-                    .filter(|b| b.type_name == simsandbox_eq::input::VALUE)
-                    .map(|b| b.name.as_str()),
-            )
-            .collect();
         let uses: Vec<&str> = file
             .blocks
             .iter()
             .filter(|b| b.model.as_deref() == Some(name.as_str()))
             .map(|b| b.name.as_str())
             .collect();
-        out.insert(
-            name.clone(),
-            json!({
-                "inputs": inputs,
-                "outputs": d.outputs.iter().map(|o| json!({"name": o.name, "from": o.from})).collect::<Vec<_>>(),
-                "uses": uses,
-                "dt": d.run.dt_written.then_some(d.run.dt),
-            }),
-        );
+        let mut v = interface(&d);
+        v["uses"] = json!(uses);
+        out.insert(name.clone(), v);
     }
     Value::Object(out)
+}
+
+/// What a model offers one using it: its inputs (exposed, ADR 0074, then
+/// its input blocks), its outputs, and its step if it writes one.
+pub fn interface(d: &simsandbox_file::ModelFile) -> Value {
+    let inputs: Vec<&str> = d
+        .inputs
+        .iter()
+        .map(|i| i.name.as_str())
+        .chain(
+            d.blocks
+                .iter()
+                .filter(|b| b.type_name == simsandbox_eq::input::VALUE)
+                .map(|b| b.name.as_str()),
+        )
+        .collect();
+    json!({
+        "inputs": inputs,
+        "outputs": d.outputs.iter().map(|o| json!({"name": o.name, "from": o.from})).collect::<Vec<_>>(),
+        "dt": d.run.dt_written.then_some(d.run.dt),
+    })
+}
+
+/// The plugins `file` lists (ADR 0123), each with what it offers.
+pub fn plugins(file: &simsandbox_file::ModelFile) -> Value {
+    file.plugins
+        .iter()
+        .map(|(alias, package)| {
+            let v = crate::plugins::describe(package, file.folder.as_deref())
+                .unwrap_or_else(|e| json!({"folder": package, "error": e}));
+            (alias.clone(), v)
+        })
+        .collect::<serde_json::Map<_, _>>()
+        .into()
 }
 
 /// Run a model that uses model files to `t_end` (the file's, if not

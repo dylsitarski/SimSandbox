@@ -1196,3 +1196,31 @@ fn folders_outside_the_project_are_granted_on_the_command_line() {
     assert_eq!(missing.status.code(), Some(2));
     std::fs::remove_dir_all(root).unwrap();
 }
+
+/// A plugin (ADR 0123) described, tested and used.
+#[test]
+fn a_plugin_is_described_tested_and_used() {
+    let folder = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../simsandbox-session/tests/plugins"
+    );
+    let springs = format!("{folder}/springs");
+    let d = json(&simsandbox(&["describe", &springs]));
+    assert_eq!(d["package"], "springs");
+    assert!(d["models"]["damped"]["params"].is_array());
+    let t = json(&simsandbox(&["plugin", "test", &springs]));
+    assert_eq!(t["ok"], true, "{t}");
+    let run = simsandbox(&["run", &format!("{folder}/two-springs.ssbx.json")]);
+    assert!(run.status.success());
+    let schema = json(&simsandbox(&["schema", "plugin"]));
+    assert_eq!(schema["properties"]["format"]["const"], 1);
+    // Not a plugin, and not an action.
+    assert_eq!(
+        simsandbox(&["plugin", "test", folder]).status.code(),
+        Some(3)
+    );
+    assert_eq!(
+        simsandbox(&["plugin", "make", &springs]).status.code(),
+        Some(2)
+    );
+}

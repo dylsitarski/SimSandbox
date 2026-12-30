@@ -159,6 +159,28 @@ fn is_use(b: &Value) -> bool {
     b.get("type").is_none() && (b.get("model").is_some() || b.get("file").is_some())
 }
 
+/// What a use names outside the file: a model file, or a plugin's model
+/// (`sat.tracking`, ADR 0123).
+fn outside(b: &Value) -> Option<&str> {
+    field(b, "file").or_else(|| field(b, "model").filter(|m| crate::packages::split(m).is_some()))
+}
+
+/// The plugins the level at `path` may name: its own and those of the
+/// models holding it.
+fn plugins_at(root: &Value, path: &[String]) -> BTreeMap<String, String> {
+    let mut out = BTreeMap::new();
+    // A definition is two keys down: `models`, its name.
+    for n in (0..=path.len()).step_by(2) {
+        let listed = at(root, &path[..n]).and_then(|l| l.get("plugins"));
+        for (k, v) in listed.and_then(Value::as_object).into_iter().flatten() {
+            if let Some(v) = v.as_str() {
+                out.insert(k.clone(), v.to_string());
+            }
+        }
+    }
+    out
+}
+
 /// Every level of the file, with the definitions its uses may name: its
 /// own and its enclosing levels' (as `resolve_models` finds them).
 fn levels(root: &Value) -> Vec<(LevelPath, BTreeMap<String, LevelPath>)> {
@@ -533,9 +555,13 @@ impl Converter<'_> {
         entry: &Value,
         rest: &str,
     ) -> Result<Given, String> {
-        let Some(name) = field(entry, "model") else {
+        let named = field(entry, "model");
+        if let Some(file) = outside(entry) {
             // A use of a model file: what that file gives it.
-            let file = field(entry, "file").ok_or("its model is not found")?;
+            let file = &match named {
+                Some(m) => crate::packages::file_named(m, &plugins_at(root, model), self.folder)?,
+                None => file.to_string(),
+            };
             let found = simsandbox_core::reading::find(file, self.folder)?;
             let read =
                 std::fs::read_to_string(&found).map_err(|e| format!("{}: {e}", found.display()))?;
@@ -550,7 +576,8 @@ impl Converter<'_> {
                 None => rest.split_once('.').expect("checked above"),
             };
             return self.given(&file_root, &[], inner, deeper);
-        };
+        }
+        let name = named.ok_or("its model is not found")?;
         // The definition named, from the scope of `model`.
         let scope = levels(root)
             .into_iter()
@@ -681,11 +708,11 @@ pub fn into_files(root: &Value) -> Vec<IntoFile> {
             blocks
                 .iter()
                 .find(|b| field(b, "name") == Some(name) && is_use(b))
-                .and_then(|b| field(b, "file"))
+                .and_then(outside)
         };
         let w = written(&path);
         for (k, b) in blocks.iter().enumerate() {
-            let Some(file) = is_use(b).then(|| field(b, "file")).flatten() else {
+            let Some(file) = is_use(b).then(|| outside(b)).flatten() else {
                 continue;
             };
             let params = b.get("params").and_then(Value::as_object);
@@ -878,12 +905,12 @@ pub fn set_inside(text: &str, model: &str, key: &str, value: f64) -> Result<Stri
             .iter()
             .find(|b| field(b, "name") == Some(u) && is_use(b))
             .ok_or_else(|| format!("the model uses no model named '{u}'"))?;
-        let Some(name) = field(entry, "model") else {
+        if let Some(file) = outside(entry) {
             return Err(format!(
-                "'{u}' uses the model file {}: open it to change {more}",
-                field(entry, "file").unwrap_or_default()
+                "'{u}' uses the model file {file}: open it to change {more}"
             ));
-        };
+        }
+        let name = field(entry, "model").ok_or("its model is not found")?;
         let scope = levels(&root)
             .into_iter()
             .find(|(p, _)| *p == path)

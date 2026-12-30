@@ -31,6 +31,7 @@ pub mod expand;
 pub mod filters;
 pub mod labels;
 pub mod observers;
+pub mod plugins;
 pub mod probe;
 pub mod raster;
 pub mod reduce;

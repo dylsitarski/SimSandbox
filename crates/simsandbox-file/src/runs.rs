@@ -203,6 +203,8 @@ pub fn model_hash_with(model: &ModelFile, data: &BTreeMap<String, String>) -> St
     m.controls.probes = probes;
     // Templates are pictures (ADR 0113): they change no result.
     m.templates.clear();
+    // What it uses of its plugins is in `data`, wherever they are.
+    m.plugins.clear();
     m.run.seed = None;
     m.run.dt = crate::RunSettings::default().dt;
     m.run.t_end = None;

@@ -1,6 +1,6 @@
 # 0123 — The plugin package: its manifest, its contract and how a model names it
 
-- **Status:** Proposed
+- **Status:** Accepted (owner, 2026-12-30, with the four recommendations at the end). Step 1, packages of models, is [built](#built)
 - **Date:** 2026-12-29
 - **When accepted:** views may be made from data ([ADR 0015](0015-pluggable-views.md)); point 6 replaces a suggestion of [ADR 0122](0122-plugins-packages-webassembly-processes.md)
 
@@ -50,9 +50,9 @@ It holds `plugin.json`, the manifest, and whatever that names: a module, models,
 }
 ```
 
-- The short name is the model's own. What the package offers is `NAME.THING`: a block, a view or a model.
+- The short name is the model's own. What the package offers is `NAME.THING`: a block or a view by `type`, a model by `model` (`"model": "sat.tracking"`), as every other use of a model is written, so a study can run one too.
 - A name that built-in types use (`eq`, `input`, `mech`, `plot` and so on) is refused.
-- **Each model file has its own list.** A model used inside another brings its plugins with it, and two files may use the same short name for different packages.
+- **Each model file has its own list;** the models defined in it see it. A model used inside another brings its plugins with it, and two files may use the same short name for different packages.
 
 ### 3. The manifest says everything but the code
 
@@ -81,7 +81,13 @@ It holds `plugin.json`, the manifest, and whatever that names: a module, models,
     }
   },
   "models": {"tracking": "tracking.ssbx.json"},
-  "tests": ["tests/verification.ssbx.json"]
+  "tests": [
+    {
+      "model": "tests/vanguard.ssbx.json",
+      "source": "Vallado et al., AIAA 2006-6753, test case 00005",
+      "expect": [{"signal": "vanguard.r[0]", "t": 0, "value": 7022.46529266, "tolerance": 1e-6}]
+    }
+  ]
 }
 ```
 
@@ -116,9 +122,9 @@ void spring_outputs(const call *c) { c->y[0] = c->x[0]; }
 - By default a block keeps nothing between calls. `check` repeats steps in a fresh copy and fails, naming the first step that differs.
 - Code that cannot hand over its state declares `"memory": "saved"`. The kernel then saves the module's memory with each of its snapshots and puts it back on rewind. This replaces the unused `Rollback` capability. Such a block cannot give equations, and its memory (at least 64 KB, usually more) counts in the recording's budget.
 
-### 6. Every file of a package is in the model's hash
+### 6. What a model uses of a package is in its hash
 
-The loader adds the manifest and the module it names to what a run file already records of the model's data files. A changed module then shows as a changed model. ADR 0122 suggested writing the module's hash in the manifest; hashing the file itself needs nothing from authors and cannot be forgotten.
+The loader adds the module and the manifest's entry of each plugin block used to what a run file already records of the model's data files; a package's model counts as any used model file does. A changed module then shows as a changed model, while a reworded summary or a plugin listed and not used changes nothing. ADR 0122 suggested writing the module's hash in the manifest; hashing the file itself needs nothing from authors and cannot be forgotten.
 
 ### 7. Types belong to the model that names them
 
@@ -145,7 +151,7 @@ A view gets the area's size, light or dark with its text colour, its slots' reco
 
 - A package's `speed` and `accuracy` are its author's words, and the labels' hover text says so.
 - **`quantitative` needs a test** that compares with a known solution and names its source; without one, `check` says so and the block counts as `qualitative`. `verified` cannot be declared ([ADR 0061](0061-verified-is-earned-per-case.md)).
-- A test is a model with expected values and a tolerance for each. `simsandbox plugin test FOLDER` runs them, the repeated steps of point 5, and `check` on every model in the package.
+- A test is a model run, with expected values, a tolerance for each and their source, all in the manifest: a model file has no place for them, and the package's claims are then read in one file. `simsandbox plugin test FOLDER` runs them, the repeated steps of point 5, and `check` on every model in the package.
 
 ### 12. Processes: only their place is fixed here
 
@@ -175,7 +181,17 @@ The spike's plugins become examples and tests, and `spikes/wasm-plugin` with its
 
 ## Choices for the owner
 
+All four were accepted as recommended on 2026-12-30.
+
 1. **Each project holds its own copy of a plugin** (point 2). Recommended: it makes a shared model complete, at the price of copies to update.
 2. **`quantitative` only with a cited test** (point 11). Recommended. The softer form shows the author's word with no test required.
 3. **Contract 1 without tables and variable sizes** (point 13). Recommended: a smaller contract to get right first. If the codes you want to bring are agent models or grids, they should be in it from the start.
 4. **Up to 13 MB more, and Rust 1.98, for everyone, the Python package included** (Consequences). Recommended: a model that opens in the app should open everywhere.
+
+## Built
+
+**Step 1, packages without code** (2026-12-30): `crates/simsandbox-file/src/packages.rs` (the manifest and how names resolve), `crates/simsandbox-session/src/plugins.rs` (describe and test), used as the [guide](../guides/plugins.md) says.
+
+- A plugin's model resolves to its file when it is needed, so wires, studies, parameters, clocks and editing treat it as any used file. The tests compare the two bit for bit (`crates/simsandbox-session/tests/plugins.rs`).
+- A manifest with `code`, `blocks` or `views` is refused, saying they are not built yet.
+- A model defined in a file and moved to its own takes the plugins it names with it.

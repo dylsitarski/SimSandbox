@@ -1,0 +1,15 @@
+{
+  "format": 1,
+  "description": "The spring let go from 1 m, with no force.",
+  "run": {
+    "dt": 0.01,
+    "t_end": 5.0
+  },
+  "blocks": [
+    {
+      "name": "spring",
+      "file": "../damped.ssbx.json",
+      "clock": "shared"
+    }
+  ]
+}

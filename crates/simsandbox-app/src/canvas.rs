@@ -78,6 +78,8 @@ pub enum Request {
     },
     /// Choose a model file to use here, at this place (ADR 0066 step 4c).
     AddModel([f64; 2]),
+    /// Choose a plugin's folder to list in the model (ADR 0123).
+    AddPlugin,
     /// Write the model defined in the file that this use names to a file
     /// of its own (ADR 0068).
     MoveToFile(String),
@@ -1167,7 +1169,7 @@ impl Canvas {
                     }
                 }
                 ui.label("Add block");
-                if let Some(type_name) = type_menu(ui, registry, &d.subsystems) {
+                if let Some(type_name) = type_menu(ui, registry, &d.subsystems, &d.plugin_models) {
                     edits.push(Edit::Add { type_name, at });
                     ui.close();
                 }
@@ -1177,6 +1179,17 @@ impl Canvas {
                     .clicked()
                 {
                     requests.push(Request::AddModel(at));
+                    ui.close();
+                }
+                if ui
+                    .button("Add plugin…")
+                    .on_hover_text(
+                        "List a plugin's folder (it holds plugin.json) in this model: what it \
+                         offers is then under Add block (ADR 0123)",
+                    )
+                    .clicked()
+                {
+                    requests.push(Request::AddPlugin);
                     ui.close();
                 }
                 // Run the whole model at many points (ADR 0071).
@@ -1243,8 +1256,14 @@ impl Canvas {
 }
 
 /// A menu of block types by domain, with their summaries on hover, and
-/// the file's subsystems. Returns the chosen type.
-pub fn type_menu(ui: &mut egui::Ui, registry: &Registry, subsystems: &[String]) -> Option<String> {
+/// the file's subsystems and the models its plugins offer. Returns the
+/// chosen type.
+pub fn type_menu(
+    ui: &mut egui::Ui,
+    registry: &Registry,
+    subsystems: &[String],
+    plugin_models: &[String],
+) -> Option<String> {
     let mut domains: std::collections::BTreeMap<&str, Vec<&str>> = Default::default();
     for t in registry.type_names() {
         let domain = t.split_once('.').map_or("other", |(d, _)| d);
@@ -1266,9 +1285,12 @@ pub fn type_menu(ui: &mut egui::Ui, registry: &Registry, subsystems: &[String]) 
             }
         });
     }
-    if !subsystems.is_empty() {
-        ui.menu_button("Subsystems", |ui| {
-            for s in subsystems {
+    for (label, names) in [("Subsystems", subsystems), ("Plugins", plugin_models)] {
+        if names.is_empty() {
+            continue;
+        }
+        ui.menu_button(label, |ui| {
+            for s in names {
                 if ui.button(s).clicked() {
                     chosen = Some(s.clone());
                 }

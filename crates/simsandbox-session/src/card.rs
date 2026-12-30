@@ -501,7 +501,7 @@ pub fn card_at(
                 "sets": true,
                 "model": entry.and_then(|e| e.model.clone()),
                 "file": entry.and_then(|e| e.file.clone()),
-                "can_expose": entry.is_some_and(|e| e.model.is_some()),
+                "can_expose": entry.is_some_and(|e| e.definition_name().is_some()),
             }));
         };
         for (k, c) in s.file.run.inputs.iter().enumerate() {
@@ -584,7 +584,7 @@ fn reach_json(
         "inside": rest,
         "model": entry.and_then(|e| e.model.clone()),
         "file": entry.and_then(|e| e.file.clone()),
-        "can_offer": entry.is_some_and(|e| e.model.is_some()),
+        "can_offer": entry.is_some_and(|e| e.definition_name().is_some()),
     })
 }
 

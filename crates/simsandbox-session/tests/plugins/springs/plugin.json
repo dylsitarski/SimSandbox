@@ -1,0 +1,29 @@
+{
+  "format": 1,
+  "name": "springs",
+  "version": "1.0.0",
+  "summary": "Springs with dampers.",
+  "license": "MIT",
+  "models": {
+    "damped": "damped.ssbx.json"
+  },
+  "tests": [
+    {
+      "model": "tests/free.ssbx.json",
+      "source": "The exact solution of the damped oscillator: x = exp(-z w t) (cos(d t) + z w/d sin(d t)), w = 2, z = 0.1, d = w sqrt(1 - z^2)",
+      "expect": [
+        {
+          "signal": "spring/mass.x",
+          "t": 1.0,
+          "value": -0.2580702634395464,
+          "tolerance": 1e-08
+        },
+        {
+          "signal": "spring/mass.x",
+          "value": -0.33685168059041337,
+          "tolerance": 1e-08
+        }
+      ]
+    }
+  ]
+}

@@ -171,6 +171,9 @@ pub fn rebase(model: &mut ModelFile, from: Option<&Path>, to: Option<&Path>) {
         if let Some(f) = &b.file {
             b.file = Some(moved(f));
         }
+        if let Some(p) = &b.package {
+            b.package = Some(moved(p));
+        }
         for f in b.files.values_mut() {
             *f = moved(f);
         }
@@ -182,6 +185,9 @@ pub fn rebase(model: &mut ModelFile, from: Option<&Path>, to: Option<&Path>) {
         if let Some(d) = &mut b.resolved {
             rebase(d, from, to);
         }
+    }
+    for p in model.plugins.values_mut() {
+        *p = moved(p);
     }
     for (name, v) in model.models.iter_mut() {
         if let Ok(mut d) = read_definition(name, v) {
@@ -250,6 +256,7 @@ pub fn prepare(
                 // Its replacements are in the copy now.
                 first.file = Some(named);
                 first.model = None;
+                first.package = None;
                 first.files.clear();
             } else {
                 first.files.insert(path[1..].join("/"), named);
@@ -320,6 +327,7 @@ fn use_definition(entry: &mut simsandbox_file::BlockEntry, key: &str) {
     entry.file = None;
     entry.files.clear();
     entry.model = Some(key.to_string());
+    entry.package = None;
     entry.resolved = None;
 }
 
@@ -500,7 +508,8 @@ pub fn definition_to_file(
     top.resolve_models().map_err(|e| e.to_string())
 }
 
-/// "Put in this file" (ADR 0068): the model file the use `name` reads
+/// "Put in this file" (ADR 0068): the model file (or plugin's model) the
+/// use `name` reads
 /// becomes a definition of `top`, named after the file, and every use of
 /// that file at this level uses it. Returns the definition's name.
 pub fn file_to_definition(
@@ -511,13 +520,15 @@ pub fn file_to_definition(
     let entry = top
         .blocks
         .iter()
-        .find(|b| b.name == name && b.file.is_some())
+        .find(|b| b.name == name && (b.file.is_some() || b.package.is_some()))
         .ok_or_else(|| format!("'{name}' does not use a model file"))?;
-    let file = entry.file.clone().expect("found");
+    let (file, plugin) = (entry.file.clone(), entry.model.clone());
     // The file as written, without this use's replacements.
     let bare = simsandbox_file::BlockEntry {
         name: name.to_string(),
-        file: Some(file.clone()),
+        file: file.clone(),
+        model: plugin.clone(),
+        package: entry.package.clone(),
         ..Default::default()
     };
     let (mut model, at, inner) = used_model(&bare, folder)?;
@@ -549,8 +560,9 @@ pub fn file_to_definition(
     let key = free_key(&top.models, &stem);
     top.models.insert(key.clone(), as_definition(&model));
     for b in &mut top.blocks {
-        if b.file.as_deref() == Some(file.as_str()) {
+        if b.names_model() && b.file == file && b.model == plugin {
             b.file = None;
+            b.package = None;
             b.model = Some(key.clone());
         }
     }

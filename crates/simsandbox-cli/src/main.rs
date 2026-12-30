@@ -28,8 +28,10 @@ Commands:
   run FILE          run a model, or replay a run file, and print its outputs (CSV or JSON)
   check FILE        check a model or run file and print a JSON report
   describe [TYPE]   every block, view and filter type and the units as JSON, or one type
+                    or plugin
   explain FILE      the model's card: its parts, equations, methods, parameters and views
   schema [run]      the model file's, or a run file's, JSON Schema
+  plugin test DIR   check a plugin's models and run its tests
   render FILE       draw the model's views, or its block diagram, to a PNG
   start-from FILE   the model file that starts from the state reached at a time
   sources FILE TO   what can feed an input or drive a parameter, or go from a block to one
@@ -95,10 +97,12 @@ parameters, labels and what views can take. Exit status 1 if the model cannot ru
     ),
     (
         "describe",
-        "usage: simsandbox describe [TYPE | units]
+        "usage: simsandbox describe [TYPE | units | PLUGIN]
 
 Print, as JSON, every block, view and filter type and the units; or one block or view
-type (its ports, parameters, methods and labels); or with `units` every unit symbol.",
+type (its ports, parameters, methods and labels); or with `units` every unit symbol; or,
+given a plugin's folder (it holds plugin.json, ADR 0123), what the plugin offers: each
+model's parameters, inputs and outputs.",
     ),
     (
         "explain",
@@ -128,9 +132,18 @@ Exit status 1 if the model cannot load or has no such part.",
     ),
     (
         "schema",
-        "usage: simsandbox schema [run]
+        "usage: simsandbox schema [run | plugin]
 
-Print the model file's JSON Schema, or with `run` the run file's.",
+Print the model file's JSON Schema, or with `run` the run file's, or with `plugin` that
+of a plugin's manifest, plugin.json (ADR 0123).",
+    ),
+    (
+        "plugin",
+        "usage: simsandbox plugin test FOLDER
+
+Test the plugin in FOLDER (ADR 0123) and print a JSON report: every model it offers is
+checked, and every test its manifest lists is run and compared with the values it
+expects. Exit status 1 if any fails.",
     ),
     (
         "render",
@@ -858,6 +871,10 @@ fn describe_types(args: &[String]) -> Result<()> {
         [name] => {
             if name == "units" {
                 print_json(&describe::units())
+            } else if let Some(folder) = simsandbox_session::plugins::package_at(name) {
+                let v = simsandbox_session::plugins::describe_folder(&folder)
+                    .map_err(|e| Failure::model(e, name))?;
+                print_json(&v)
             } else if r.info(name).is_some() {
                 print_json(&describe::block_type(&r, name))
             } else if let Some(t) = views.get(name) {
@@ -877,11 +894,38 @@ fn describe_types(args: &[String]) -> Result<()> {
     }
 }
 
+/// Test a plugin (ADR 0123): its models checked, its tests run.
+fn plugin(args: &[String]) -> Result<()> {
+    let [action, folder] = args else {
+        return Err(Failure::usage("plugin takes `test` and a plugin's FOLDER"));
+    };
+    if action != "test" {
+        return Err(Failure::usage(format!(
+            "plugin takes `test` and a plugin's FOLDER, not '{action}'"
+        )));
+    }
+    let package = simsandbox_session::plugins::package_at(folder).ok_or_else(|| {
+        Failure::new(
+            Kind::Io,
+            format!("{folder} is not a plugin: it holds no plugin.json"),
+        )
+        .with("file", folder.as_str())
+    })?;
+    let report = simsandbox_session::plugins::test(&package, &registry());
+    print_json(&report)?;
+    if report["ok"] == true {
+        Ok(())
+    } else {
+        Err(Failure::model(format!("{folder} fails its tests"), folder))
+    }
+}
+
 fn schema(args: &[String]) -> Result<()> {
     match args {
         [] => print!("{}", simsandbox_file::SCHEMA),
         [kind] if kind == "run" => print!("{}", simsandbox_file::runs::RUN_SCHEMA),
-        _ => return Err(Failure::usage("schema takes nothing, or `run`")),
+        [kind] if kind == "plugin" => print!("{}", simsandbox_file::packages::PLUGIN_SCHEMA),
+        _ => return Err(Failure::usage("schema takes nothing, `run` or `plugin`")),
     }
     Ok(())
 }
@@ -1338,6 +1382,7 @@ fn command(args: &[String], rest: &[String]) -> Result<()> {
         "describe" => describe_types(rest),
         "explain" => explain(rest),
         "schema" => schema(rest),
+        "plugin" => plugin(rest),
         "render" => render_file(rest),
         "start-from" => start_from_file(rest),
         "upgrade" => upgrade_file(rest),

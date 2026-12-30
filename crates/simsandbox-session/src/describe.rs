@@ -501,6 +501,8 @@ pub fn session_report(s: &Session) -> Value {
         // Parameters driven by wires (ADR 0075).
         "driven": crate::session::drives(s.sim_model()).into_iter().map(|(to, from)| json!({"param": to, "from": from})).collect::<Vec<_>>(),
         "definitions": crate::compose::definitions(&s.file),
+        // Its plugins and what each offers (ADR 0123).
+        "plugins": crate::compose::plugins(&s.file),
         "blocks": s.flat.blocks.iter().map(|b| &b.name).collect::<Vec<_>>(),
         // The ports each block's node shows (ADR 0115 point 5).
         "shown": s.flat.blocks.iter().map(|b| (b.name.clone(), json!(s.shown_ports(&b.name)))).collect::<serde_json::Map<_, _>>(),

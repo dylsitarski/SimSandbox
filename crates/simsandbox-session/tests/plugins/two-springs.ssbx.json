@@ -1,0 +1,46 @@
+{
+  "format": 1,
+  "description": "Two springs of the springs plugin, the second pushed by the first.",
+  "plugins": {
+    "sp": "springs"
+  },
+  "run": {
+    "dt": 0.01,
+    "t_end": 2.0
+  },
+  "blocks": [
+    {
+      "name": "stiff",
+      "model": "sp.damped",
+      "clock": "shared",
+      "params": {
+        "k": 9.0
+      }
+    },
+    {
+      "name": "pull",
+      "type": "eq.equations",
+      "equations": [
+        "# The first spring's place as a force",
+        "input x [m]",
+        "param g [N/m] = 1",
+        "F = g*x"
+      ]
+    },
+    {
+      "name": "soft",
+      "model": "sp.damped",
+      "clock": "shared"
+    }
+  ],
+  "connections": [
+    {
+      "from": "stiff/x",
+      "to": "pull.x"
+    },
+    {
+      "from": "pull.F",
+      "to": "soft/push"
+    }
+  ]
+}

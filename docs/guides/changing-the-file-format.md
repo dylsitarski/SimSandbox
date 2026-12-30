@@ -26,6 +26,10 @@ Only when a change cannot be made by adding (a field removed or redefined):
 2. Raise `FORMAT_VERSION`, and convert the previous version's JSON into the new one before parsing, as one step in a chain, so every older version still opens.
 3. Keep the old fixtures; add the new version's examples as `.current.json`.
 
+## The plugin manifest
+
+`plugin.json` ([ADR 0123](../decisions/0123-plugin-manifest-and-contract.md)) has a format of its own too, `Manifest` in `crates/simsandbox-file/src/packages.rs` with [its schema](../../crates/simsandbox-file/plugin.schema.json); the same rules hold.
+
 ## The project marker
 
 `simsandbox.project.json` has a format of its own, `{"format": 1}` (`check_marker` in `crates/simsandbox-file/src/lib.rs`): another number or an unknown field is refused, so a later version can give it meaning. Where a model's files lie is not part of the model's form: `simsandbox upgrade` leaves outward paths as they are and says so.

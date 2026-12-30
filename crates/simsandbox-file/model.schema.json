@@ -54,6 +54,14 @@
       },
       "description": "Parameters of the model itself, which block parameters can use in formulas, e.g. a field size shared by two blocks (ADR 0043). Sliders may name them."
     },
+    "plugins": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string",
+        "description": "The plugin's folder, holding plugin.json, found from this file's folder and inside its project folder."
+      },
+      "description": "Plugins this model uses, by a short name of its own (letters, digits and '_'; not one built-in types start with): what a plugin offers is then 'NAME.THING', e.g. \"model\": \"sat.tracking\" in a block (ADR 0123). Models defined in this file see them too; a model file used here lists its own."
+    },
     "models": {
       "type": "object",
       "additionalProperties": {
@@ -684,7 +692,7 @@
         },
         "model": {
           "type": "string",
-          "description": "A use of a model defined in this file ('models') or in a model holding this one, by name (ADR 0068), in place of 'type' or 'file'. A study block (type 'study') names the model it studies the same way (ADR 0070)."
+          "description": "A use of a model defined in this file ('models') or in a model holding this one, by name (ADR 0068), in place of 'type' or 'file'; or of a model a listed plugin offers, as 'PLUGIN.MODEL' (ADR 0123). A study block (type 'study') names the model it studies the same way (ADR 0070)."
         },
         "files": {
           "type": "object",

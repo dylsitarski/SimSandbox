@@ -297,6 +297,9 @@ pub struct Diagram {
     /// The models defined in the file (ADR 0068), which can be added like
     /// block types.
     pub subsystems: Vec<String>,
+    /// The models its plugins offer (`sat.tracking`, ADR 0123), added the
+    /// same way.
+    pub plugin_models: Vec<String>,
     /// The outputs the model offers to models using it: name and
     /// `block.port` (ADR 0066 step 4b).
     pub offered: Vec<(String, String)>,
@@ -785,6 +788,7 @@ impl Diagram {
             dangling,
             held: Default::default(),
             subsystems: file.models.keys().cloned().collect(),
+            plugin_models: plugin_models(file),
             offered: file
                 .outputs
                 .iter()
@@ -991,6 +995,8 @@ fn use_node(
     use simsandbox_file::UseClock;
     let file_name = match (&b.file, &b.model) {
         (Some(f), _) => f.clone(),
+        // A plugin's model by its name alone (`sat.tracking`).
+        (None, Some(m)) if b.definition_name().is_none() => m.clone(),
         (None, Some(m)) => format!("model {m}"),
         (None, None) => String::new(),
     };
@@ -1578,6 +1584,9 @@ pub enum Edit {
     /// A use of a model file (ADR 0066), named after it, on its own clock;
     /// the path is kept relative to the model's folder when inside it.
     AddUse { file: String, at: [f64; 2] },
+    /// List the plugin package in this folder (a full path, or found from
+    /// the model's) under a short name made from its own (ADR 0123).
+    AddPlugin { folder: String },
     /// A block, or a port node (removing the port).
     Delete { block: String },
     /// Copies of these blocks or uses, with their values and the wires
@@ -1869,6 +1878,9 @@ fn apply_in_level(
     registry: &Registry,
     edit: &Edit,
 ) -> Result<String, String> {
+    if let Edit::AddPlugin { folder } = edit {
+        return add_plugin(file, folder);
+    }
     if let Edit::AddUse { file: path, at } = edit {
         return add_use(file, scope, path, *at);
     }
@@ -2540,6 +2552,7 @@ fn edit_level(
                 // The same model, named as the use names it.
                 model: u.model.clone(),
                 file: u.file.clone(),
+                package: u.package.clone(),
                 sample: Some(sample),
                 // The use's values of its model's parameters (ADR 0074).
                 params: u.params.clone(),
@@ -2611,13 +2624,20 @@ fn edit_level(
         }
         Edit::Add { type_name, at } => {
             // A model defined in the file is added as a use of it
-            // (ADR 0068).
-            let entry = if file.models.contains_key(type_name) {
-                let base = type_name.to_lowercase();
+            // (ADR 0068), and so is a plugin's (ADR 0123).
+            let package = simsandbox_file::packages::split(type_name)
+                .and_then(|(alias, _)| file.plugins.get(alias));
+            let entry = if package.is_some() || file.models.contains_key(type_name) {
+                let base = type_name
+                    .rsplit('.')
+                    .next()
+                    .unwrap_or(type_name)
+                    .to_lowercase();
                 let name = free_name(&base, |n| has(l, n));
                 BlockEntry {
                     name,
                     model: Some(type_name.clone()),
+                    package: package.cloned(),
                     canvas: Some(at.map(tidy)),
                     ..Default::default()
                 }
@@ -2818,8 +2838,73 @@ fn edit_level(
         | Edit::SetRecorder { .. }
         | Edit::Promote { .. }
         | Edit::PromoteConnect { .. }
+        | Edit::AddPlugin { .. }
         | Edit::AddUse { .. } => unreachable!("handled before"),
     }
+}
+
+/// [`Edit::AddPlugin`].
+fn add_plugin(file: &mut ModelFile, package: &str) -> Result<String, String> {
+    use simsandbox_file::packages::{Manifest, BUILT_IN};
+    let m = Manifest::of(package, file.folder.as_deref())?;
+    let full = std::path::PathBuf::from(package);
+    let written = match &file.folder {
+        Some(f) => full.strip_prefix(f).unwrap_or(&full).to_path_buf(),
+        None => full,
+    };
+    // `/` on every system, so the model opens on any.
+    let written = written.to_string_lossy().replace('\\', "/");
+    if let Some((alias, _)) = file.plugins.iter().find(|(_, p)| **p == written) {
+        return Err(format!("{} is listed already, as {alias}", m.name));
+    }
+    let alias = unique_name(&plain_name(&m.name, "plugin"), |n| {
+        file.plugins.contains_key(n) || BUILT_IN.contains(&n)
+    });
+    file.plugins.insert(alias.clone(), written);
+    let offers: Vec<String> = m.models.keys().map(|k| format!("{alias}.{k}")).collect();
+    Ok(format!(
+        "Listed the plugin {} as {alias}: it offers {}",
+        m.name,
+        if offers.is_empty() {
+            "no models".to_string()
+        } else {
+            offers.join(", ")
+        }
+    ))
+}
+
+/// The models `file`'s plugins offer, as a use names them (`sat.tracking`),
+/// in the order listed. One that cannot be read offers none (loading says
+/// why).
+pub fn plugin_models(file: &ModelFile) -> Vec<String> {
+    file.plugins
+        .iter()
+        .filter_map(|(alias, package)| {
+            let m =
+                simsandbox_file::packages::Manifest::of(package, file.folder.as_deref()).ok()?;
+            Some(m.models.into_keys().map(move |k| format!("{alias}.{k}")))
+        })
+        .flatten()
+        .collect()
+}
+
+/// `text` as a name: letters, digits and `_`, with `prefix` before one
+/// that is empty or starts with a digit.
+fn plain_name(text: &str, prefix: &str) -> String {
+    let base: String = text
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    if base.is_empty() || base.starts_with(|c: char| c.is_ascii_digit()) {
+        return format!("{prefix}_{base}");
+    }
+    base
 }
 
 /// Add a use of the model file at `path` (ADR 0066 step 4c).
@@ -2842,19 +2927,7 @@ fn add_use(
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
     let stem = stem.split('.').next().unwrap_or_default();
-    let mut base: String = stem
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || c == '_' {
-                c
-            } else {
-                '_'
-            }
-        })
-        .collect();
-    if base.is_empty() || base.starts_with(|c: char| c.is_ascii_digit()) {
-        base = format!("model_{base}");
-    }
+    let base = plain_name(stem, "model");
     let mut name = base.clone();
     let mut k = 2;
     while file.blocks.iter().any(|b| b.name == name) {
@@ -3354,10 +3427,14 @@ fn offer_as_output(file: &mut ModelFile, signal: &str) -> Result<String, String>
         .iter()
         .find(|b| b.name == u && b.is_use())
         .ok_or_else(|| format!("no used model '{u}'"))?;
-    let Some(model) = entry.model.clone() else {
+    let Some(model) = entry.definition_name().map(str::to_string) else {
         return Err(format!(
             "'{u}' uses the model file {}: open it and offer {rest} as an output there",
-            entry.file.as_deref().unwrap_or("")
+            entry
+                .file
+                .as_ref()
+                .or(entry.model.as_ref())
+                .map_or("", String::as_str)
         ));
     };
     let folder = file.folder.clone();
@@ -3387,11 +3464,15 @@ fn inside_of<'a>(file: &ModelFile, key: &'a str) -> Result<(&'a str, String, &'a
         .iter()
         .find(|b| b.name == u && b.is_use())
         .ok_or_else(|| format!("no used model '{u}'"))?;
-    match &entry.model {
-        Some(m) => Ok((u, m.clone(), rest)),
+    match entry.definition_name() {
+        Some(m) => Ok((u, m.to_string(), rest)),
         None => Err(format!(
             "'{u}' uses the model file {}: open it to change what is inside",
-            entry.file.as_deref().unwrap_or("")
+            entry
+                .file
+                .as_ref()
+                .or(entry.model.as_ref())
+                .map_or("", String::as_str)
         )),
     }
 }

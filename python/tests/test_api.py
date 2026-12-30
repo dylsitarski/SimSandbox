@@ -1173,3 +1173,29 @@ def test_a_step_too_long_for_an_explicit_method_is_a_warning():
     limit = 2.785 / (8 * 1e-4 * 64**2)
     assert not any("step is too long" in w for w in m.run(t_end=1.0, dt=0.9 * limit).notes)
     assert any("trbdf2" in w for w in m.run(t_end=1.0, dt=1.2 * limit).notes)
+
+
+def test_a_plugin_is_added_and_used(tmp_path):
+    """A plugin of models (ADR 0123), listed, used and tested."""
+    import shutil
+
+    fixtures = pathlib.Path(__file__).parents[2] / "crates/simsandbox-session/tests/plugins"
+    shutil.copytree(fixtures / "springs", tmp_path / "springs")
+    assert ss.test_plugin(tmp_path / "springs")["ok"]
+    assert ss.describe(str(tmp_path / "springs"))["package"] == "springs"
+
+    m = ss.Model()
+    m.save(tmp_path / "m.ssbx.json")
+    m = ss.Model.load(tmp_path / "m.ssbx.json")
+    assert m.add_plugin(tmp_path / "springs", name="sp") == "sp"
+    m.add_model("s", model="sp.damped", params={"k": 9.0}, shared=True)
+    report = m.check()
+    assert report["ok"], report
+    assert report["plugins"]["sp"]["models"]["damped"]["inputs"] == ["push"]
+    x = m.run(t_end=1.0)["s/mass.x"]
+    assert x[0] == 1.0 and x[-1] < 0
+    # What lies inside is that file's to expose.
+    with pytest.raises(ss.ModelError, match="in that model file"):
+        m.add_model("t", model="sp.damped", params={"mass.m": 2.0})
+    with pytest.raises(ss.ModelError, match="listed already"):
+        m.add_plugin(tmp_path / "springs")

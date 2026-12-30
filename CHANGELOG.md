@@ -4,6 +4,10 @@ All notable user-visible changes are recorded here. The format follows [Keep a C
 
 ## [Unreleased]
 
+### Added
+
+- **Plugins of models** ([guide](docs/guides/plugins.md), [ADR 0123](docs/decisions/0123-plugin-manifest-and-contract.md)): a model lists a plugin's folder under a short name (`"plugins": {"sp": "springs"}`) and uses the models it offers (`"model": "sp.damped"`), also in studies. `simsandbox describe FOLDER` says what a plugin offers, `simsandbox plugin test FOLDER` checks its models and runs its tests against known values, `simsandbox schema plugin` gives the manifest's schema. In the app, **Add plugin…** on the diagram; in Python, `Model.add_plugin` and `test_plugin`. Plugins with code are not built yet.
+
 ### Changed
 
 - **Every view and export says how far to trust it** ([ADR 0121](docs/decisions/0121-labels-where-results-are-read.md)): speed and accuracy, the blocks that set each limit, and how many wires are held over each step, in the app and in rendered images. The diagram marks held wires, which carry an error the accuracy label does not show. JSON `labels` gain `set_by` and `held_wires`; a probe's CSV gets `<stem>.labels.json` beside it, also listed among the files written; `run` names the limiting blocks on standard error.

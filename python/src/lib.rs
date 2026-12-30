@@ -40,6 +40,12 @@ fn describe(name: Option<&str>) -> PyResult<String> {
         None => Ok(json(&catalogue::catalogue(&r, &views))),
         Some("units") => Ok(json(&catalogue::units())),
         Some(n) if r.info(n).is_some() => Ok(json(&catalogue::block_type(&r, n))),
+        Some(n) if simsandbox_session::plugins::package_at(n).is_some() => {
+            let folder = simsandbox_session::plugins::package_at(n).expect("checked");
+            simsandbox_session::plugins::describe_folder(&folder)
+                .map(|v| json(&v))
+                .map_err(ModelError::new_err)
+        }
         Some(n) => match views.get(n) {
             Some(t) => Ok(json(&catalogue::view_type(t))),
             None => {
@@ -54,6 +60,34 @@ fn describe(name: Option<&str>) -> PyResult<String> {
             }
         },
     }
+}
+
+/// Test the plugin in `folder` (ADR 0123): its models checked, its tests
+/// run. A JSON report.
+#[pyfunction]
+fn test_plugin(py: Python<'_>, folder: &str) -> PyResult<String> {
+    let package = simsandbox_session::plugins::package_at(folder).ok_or_else(|| {
+        ModelError::new_err(format!("{folder} is not a plugin: it holds no plugin.json"))
+    })?;
+    Ok(py.detach(|| json(&simsandbox_session::plugins::test(&package, &registry()))))
+}
+
+/// List the plugin in `folder` in a model (ADR 0123), as "Add plugin…" on
+/// the canvas does. Returns the changed model file and a note.
+#[pyfunction]
+fn add_plugin(text: &str, folder: String) -> PyResult<(String, String)> {
+    use simsandbox_session::diagram::{apply_in, Edit, Scope};
+    let (mut file, _) = simsandbox_session::ModelFile::from_json(text)
+        .map_err(|e| ModelError::new_err(e.to_string()))?;
+    file.folder = simsandbox_core::reading::current_folder();
+    let note = apply_in(
+        &mut file,
+        &Scope::Model,
+        &registry(),
+        &Edit::AddPlugin { folder },
+    )
+    .map_err(ModelError::new_err)?;
+    Ok((file.to_json(), note))
 }
 
 /// The model file's JSON Schema.
@@ -1046,6 +1080,8 @@ fn upgrade(text: &str) -> PyResult<(String, Vec<String>, Vec<String>)> {
 fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("ModelError", m.py().get_type::<ModelError>())?;
     m.add_function(wrap_pyfunction!(describe, m)?)?;
+    m.add_function(wrap_pyfunction!(test_plugin, m)?)?;
+    m.add_function(wrap_pyfunction!(add_plugin, m)?)?;
     m.add_function(wrap_pyfunction!(promote, m)?)?;
     m.add_function(wrap_pyfunction!(enter_folder, m)?)?;
     m.add_function(wrap_pyfunction!(leave_folder, m)?)?;

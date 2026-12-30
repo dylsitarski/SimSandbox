@@ -477,6 +477,7 @@ fn schema_is_valid_json_and_lists_the_file_fields() {
             "notes",
             "outputs",
             "params",
+            "plugins",
             "run",
             "templates"
         ]

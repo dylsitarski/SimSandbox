@@ -176,14 +176,16 @@ pub(crate) fn check_uses(
                 "a use names a file or a model defined here, not both",
             ));
         }
-        if let Some(m) = b
-            .model
-            .as_deref()
-            .filter(|m| !crate::subsystems::valid_name(m))
-        {
+        if let Some(m) = b.model.as_deref().filter(|m| {
+            let mut parts = m.splitn(2, '.');
+            !parts.all(crate::subsystems::valid_name)
+        }) {
             return Err(invalid(
                 format!("{path}.model"),
-                format!("'{m}': a model's name is letters, digits and '_'"),
+                format!(
+                    "'{m}': a model's name is letters, digits and '_', after a plugin's \
+                     short name and '.' for one of its models"
+                ),
             ));
         }
         // Only a mechanism has bodies, and then no equations (ADR 0105).
@@ -687,6 +689,7 @@ fn load_composition_in(
     let text = enc.text.as_str();
     let (file, mut warnings) = ModelFile::from_json(text)?;
     warnings.extend(enc.warnings);
+    crate::packages::check(&file, folder)?;
     runs_alone(&file)?;
     if !file.blocks.iter().any(BlockEntry::is_use) {
         return Err(invalid("blocks", "this model uses no model files"));
@@ -1065,10 +1068,10 @@ pub fn used_model(
     u: &BlockEntry,
     folder: Option<&Path>,
 ) -> Result<(ModelFile, Option<PathBuf>, Option<PathBuf>), String> {
-    let (mut model, at) = match (&u.resolved, &u.file) {
+    let (mut model, at) = match (&u.resolved, u.model_file(folder)) {
         (Some(def), _) => ((**def).clone(), None),
         (None, Some(name)) => {
-            let at = simsandbox_core::reading::find(name, folder)?;
+            let at = simsandbox_core::reading::find(name?, folder)?;
             let bytes = read_model(&at).map_err(|e| format!("{}: {e}", at.display()))?;
             let text = String::from_utf8(bytes)
                 .map_err(|_| format!("{}: not a text file", at.display()))?;
@@ -1139,6 +1142,9 @@ pub fn name_files(text: &str, registry: &Registry) {
         let find = |name: &str| {
             let _ = simsandbox_core::reading::find(name, folder);
         };
+        for package in file.plugins.values() {
+            let _ = crate::packages::Manifest::of(package, folder);
+        }
         let inner_blocks = file.subsystems.values().flat_map(|s| &s.blocks);
         for b in file.blocks.iter().chain(inner_blocks) {
             if b.is_use() {
@@ -1194,9 +1200,10 @@ pub fn runs_shared(u: &BlockEntry, folder: Option<&Path>, wired: bool) -> bool {
         Some(UseClock::Shared) => true,
         Some(UseClock::Step(_) | UseClock::Times(_)) => false,
         None if !wired => false,
-        None => match (&u.resolved, &u.file) {
+        None => match (&u.resolved, u.model_file(folder)) {
             (Some(def), _) => !def.run.dt_written,
-            (None, Some(name)) => simsandbox_core::reading::find(name, folder)
+            (None, Some(name)) => name
+                .and_then(|name| simsandbox_core::reading::find(name, folder))
                 .ok()
                 .and_then(|at| read_model(&at).ok())
                 .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
@@ -1206,19 +1213,33 @@ pub fn runs_shared(u: &BlockEntry, folder: Option<&Path>, wired: bool) -> bool {
     }
 }
 
+/// What a model may name: the models defined in it and in those holding
+/// it, and the plugins they list.
+#[derive(Clone, Default)]
+pub(crate) struct Names {
+    models: BTreeMap<String, serde_json::Value>,
+    plugins: BTreeMap<String, String>,
+}
+
 /// Find the definitions the uses in `file` name (ADR 0068): in its own
 /// `models`, then in `outer` (those of the models holding it). Each is
-/// read and resolved in turn; one that uses itself is refused.
+/// read and resolved in turn; one that uses itself is refused. A use of a
+/// plugin's model takes the plugin's folder (ADR 0123).
 pub(crate) fn resolve_models(
     file: &mut ModelFile,
-    outer: &BTreeMap<String, serde_json::Value>,
+    outer: &Names,
     stack: &mut Vec<String>,
 ) -> Result<(), FileError> {
     if file.models.is_empty() && file.blocks.iter().all(|b| b.model.is_none()) {
         return Ok(());
     }
     let mut scope = outer.clone();
-    scope.extend(file.models.iter().map(|(k, v)| (k.clone(), v.clone())));
+    let Names {
+        models: known,
+        plugins,
+    } = &mut scope;
+    known.extend(file.models.iter().map(|(k, v)| (k.clone(), v.clone())));
+    plugins.extend(file.plugins.clone());
     // Every definition is read, used or not, so a mistake shows.
     for (name, v) in &file.models {
         if !crate::subsystems::valid_name(name) {
@@ -1247,7 +1268,19 @@ pub(crate) fn resolve_models(
         let Some(name) = b.model.clone() else {
             continue;
         };
-        let v = scope.get(&name).ok_or_else(|| {
+        if let Some((alias, _)) = crate::packages::split(&name) {
+            b.package = Some(scope.plugins.get(alias).cloned().ok_or_else(|| {
+                invalid(
+                    &at,
+                    format!("no plugin '{alias}' is listed here (`plugins`)"),
+                )
+            })?);
+            b.resolved = None;
+            b.study_model = None;
+            continue;
+        }
+        b.package = None;
+        let v = scope.models.get(&name).ok_or_else(|| {
             invalid(
                 &at,
                 format!("no model named '{name}' is defined here (`models`)"),
@@ -1265,6 +1298,13 @@ pub(crate) fn resolve_models(
         let inner = resolve_models(&mut m, &scope, stack);
         stack.pop();
         inner.map_err(|e| nest(&format!("models.{name}"), e))?;
+        // The plugins it names that the models holding it list go with it,
+        // wherever its text is taken.
+        for (alias, package) in &scope.plugins {
+            if !m.plugins.contains_key(alias) && crate::packages::names(v, alias) {
+                m.plugins.insert(alias.clone(), package.clone());
+            }
+        }
         // A study of it (ADR 0070) runs its text, with the definitions in
         // scope but itself.
         if b.type_name == crate::STUDY {
@@ -1276,9 +1316,14 @@ pub(crate) fn resolve_models(
                     .entry("models")
                     .or_insert_with(|| serde_json::Value::Object(Default::default()));
                 if let Some(ms) = models.as_object_mut() {
-                    for (n, d) in scope.iter().filter(|(n, _)| **n != name) {
+                    for (n, d) in scope.models.iter().filter(|(n, _)| **n != name) {
                         ms.entry(n.clone()).or_insert_with(|| d.clone());
                     }
+                }
+                if !scope.plugins.is_empty() {
+                    let mut listed = scope.plugins.clone();
+                    listed.extend(m.plugins.clone());
+                    o.insert("plugins".into(), serde_json::json!(listed));
                 }
             }
             b.study_model = Some(text.to_string());
@@ -1497,6 +1542,7 @@ pub fn replace_files(
             None => {
                 entry.file = Some(at);
                 entry.model = None;
+                entry.package = None;
                 entry.resolved = None;
             }
             Some(rest) => {
@@ -2125,8 +2171,13 @@ impl Loader<'_> {
             let shown = here.join(format!("{} (model {name})", u.name));
             return Ok((model, shown.clone(), shown));
         }
-        let name = u.file.as_deref().expect("a use names a file");
-        let found = simsandbox_core::reading::find(name, folder).map_err(|e| invalid("file", e))?;
+        // A file, or a plugin's model (ADR 0123).
+        let written = if u.file.is_some() { "file" } else { "model" };
+        let found = u
+            .model_file(folder)
+            .expect("a use names a file")
+            .and_then(|name| simsandbox_core::reading::find(name, folder))
+            .map_err(|e| invalid(written, e))?;
         let canonical = found.canonicalize().unwrap_or_else(|_| found.clone());
         if self.stack.contains(&canonical) {
             let chain: Vec<String> = self
@@ -2146,6 +2197,9 @@ impl Loader<'_> {
             String::from_utf8(bytes.clone()).map_err(|_| invalid("file", "not a text file"))?;
         let (mut model, _) = ModelFile::from_json(&text)
             .map_err(|e| invalid("file", format!("{}: {e}", found.display())))?;
+        // Its own plugins, found from its folder.
+        crate::packages::check(&model, found.parent())
+            .map_err(|e| invalid(written, format!("{}: {e}", found.display())))?;
         replace_files(&mut model, &u.files, folder).map_err(|e| invalid("files", e))?;
         set_starts(&mut model, &u.starts).map_err(|e| invalid("starts", e))?;
         self.data.insert(format!("{path}.file"), digest(&bytes));
@@ -2421,8 +2475,8 @@ impl Loader<'_> {
             self.inlined.insert(
                 def.clone(),
                 Written {
-                    at: match &u.model {
-                        Some(m) => WrittenAt::Definition(m.clone()),
+                    at: match u.definition_name() {
+                        Some(m) => WrittenAt::Definition(m.to_string()),
                         None => WrittenAt::File {
                             at: at.clone(),
                             shown: shown.clone(),
@@ -2575,6 +2629,11 @@ impl Loader<'_> {
                         *text = m.to_json();
                     }
                 }
+                if let (Some(_), Some(Ok(f))) = (&b.package, b.model_file(Some(folder))) {
+                    b.file = Some(f);
+                    b.model = None;
+                    b.package = None;
+                }
                 // A study of a file reads its points from that file's
                 // folder; of a model defined here, from this one.
                 if let Some(f) = &mut b.file {
@@ -2597,6 +2656,9 @@ impl Loader<'_> {
     /// [`Self::absolute_files`] for a model's blocks and those of every
     /// model defined in it.
     fn absolute_model(&self, model: &mut ModelFile, folder: &Path) {
+        for package in model.plugins.values_mut() {
+            *package = folder.join(&*package).to_string_lossy().into_owned();
+        }
         self.absolute_files(&mut model.blocks, Some(folder));
         for (name, v) in &mut model.models {
             if let Ok(mut d) = read_definition(name, v) {

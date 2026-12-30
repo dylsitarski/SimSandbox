@@ -44,6 +44,7 @@ pub mod encapsulate;
 pub mod hold;
 pub mod inputs;
 pub mod layout;
+pub mod packages;
 pub mod runs;
 pub mod sampling;
 pub mod schedule;
@@ -128,6 +129,10 @@ pub struct ModelFile {
     /// formulas, e.g. a field size shared by two blocks (ADR 0043).
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub params: BTreeMap<String, ParamDecl>,
+    /// Plugin packages by the short name used here: their folders, found
+    /// from this file's (ADR 0123); see [`packages`].
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub plugins: BTreeMap<String, String>,
     /// Groups of blocks used like block types by name (ADR 0043).
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub subsystems: BTreeMap<String, Subsystem>,
@@ -1029,9 +1034,14 @@ pub struct BlockEntry {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub files: BTreeMap<String, String>,
     /// A use of a model defined in this file (`models`), or in a model
-    /// holding this one, by name (ADR 0068), in place of a `file`.
+    /// holding this one, by name (ADR 0068), in place of a `file`; or of
+    /// a listed plugin, as `plugin.model` (ADR 0123).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+    /// The folder of the plugin `model` names, as `plugins` lists it, found
+    /// as the file was read; never written.
+    #[serde(skip)]
+    pub package: Option<String>,
     /// The definition `model` names, found as the file was read; never
     /// written.
     #[serde(skip)]
@@ -1120,8 +1130,12 @@ impl BlockEntry {
     pub fn config(&self, folder: Option<&std::path::Path>) -> BlockConfig {
         let mut settings = self.settings.clone();
         // A study's file is read (and hashed) as a setting of its type.
-        if let (true, Some(f)) = (self.type_name == STUDY, &self.file) {
-            settings.insert("file".into(), f.clone());
+        if self.type_name == STUDY {
+            // A plugin's model that is not found was reported as loading
+            // began ([`packages`]).
+            if let Some(Ok(f)) = self.model_file(folder) {
+                settings.insert("file".into(), f);
+            }
         }
         // When a study acts (ADR 0088), as a setting of its type.
         if let (true, Some(a)) = (self.type_name == STUDY, &self.activate) {
@@ -2223,6 +2237,7 @@ fn load_in_folder(
     file.folder = folder
         .map(Into::into)
         .or_else(simsandbox_core::reading::current_folder);
+    packages::check(&file, file.folder.as_deref())?;
     let subsystems::Flat {
         file: mut flat,
         plan: mut params,
@@ -2451,6 +2466,8 @@ struct RawFile {
     #[serde(default)]
     params: BTreeMap<String, ParamDecl>,
     #[serde(default)]
+    plugins: BTreeMap<String, String>,
+    #[serde(default)]
     subsystems: BTreeMap<String, Subsystem>,
     #[serde(default)]
     models: BTreeMap<String, Value>,
@@ -2482,6 +2499,7 @@ impl ModelFile {
             agent: false,
             run: RunSettings::default(),
             params: BTreeMap::new(),
+            plugins: BTreeMap::new(),
             subsystems: BTreeMap::new(),
             models: BTreeMap::new(),
             templates: BTreeMap::new(),
@@ -2501,14 +2519,14 @@ impl ModelFile {
     /// section, which is replaced by empty controls.
     pub fn from_json(text: &str) -> Result<(Self, Vec<String>), FileError> {
         let (mut file, warnings) = Self::from_json_unresolved(text)?;
-        compose::resolve_models(&mut file, &BTreeMap::new(), &mut Vec::new())?;
+        compose::resolve_models(&mut file, &Default::default(), &mut Vec::new())?;
         Ok((file, warnings))
     }
 
     /// Find again the definitions this file's uses name (ADR 0068), after
     /// it was changed in memory.
     pub fn resolve_models(&mut self) -> Result<(), FileError> {
-        compose::resolve_models(self, &BTreeMap::new(), &mut Vec::new())
+        compose::resolve_models(self, &Default::default(), &mut Vec::new())
     }
 
     /// Parse, leaving uses of definitions unresolved.
@@ -2601,6 +2619,7 @@ impl ModelFile {
             return Err(invalid("run.t_end", format!("must be positive, got {t}")));
         }
         compose::check_uses(&raw.blocks, &raw.subsystems)?;
+        packages::check_list(&raw.plugins)?;
         // A mechanism's forces and loads became parameters (ADR 0106): the
         // lists of what had inputs go; wires to them now drive parameters
         // of the same names.
@@ -2672,6 +2691,7 @@ impl ModelFile {
                 agent: raw.agent,
                 run: raw.run,
                 params: raw.params,
+                plugins: raw.plugins,
                 subsystems: raw.subsystems,
                 models: raw.models,
                 templates: raw.templates,

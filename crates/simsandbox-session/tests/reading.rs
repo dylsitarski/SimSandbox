@@ -24,6 +24,10 @@ fn folders(name: &str) -> PathBuf {
     data("points.csv", "g.k\n1\n2\n");
     data("part.msh", MESH);
     data("gain.ssbx.json", &gain().to_string());
+    // A plugin offering it (ADR 0123).
+    let manifest = json!({"format": 1, "name": "gains", "version": "1", "summary": "Gains.",
+        "license": "MIT", "models": {"gain": "gain.ssbx.json"}});
+    data("plugin.json", &manifest.to_string());
     // A used model that reads beside itself.
     let reader = json!({"format": 1, "run": {"dt": 0.5, "t_end": 1},
         "blocks": [{"name": "w", "type": "input.file", "settings": {"file": "wind.csv"}}],
@@ -55,6 +59,8 @@ fn ways() -> Vec<(&'static str, Value, Vec<&'static str>)> {
     let mut inner = gain();
     inner.as_object_mut().unwrap().remove("format");
     points["models"] = json!({"gain": inner});
+    let mut plugin = block(json!({"name": "u", "model": "g.gain"}));
+    plugin["plugins"] = json!({"g": "../data"});
     vec![
         (
             "a setting",
@@ -109,6 +115,11 @@ fn ways() -> Vec<(&'static str, Value, Vec<&'static str>)> {
             vec!["gain.ssbx.json"],
         ),
         ("a study's points", points, vec!["points.csv"]),
+        (
+            "a plugin's model",
+            plugin,
+            vec!["plugin.json", "gain.ssbx.json"],
+        ),
     ]
 }
 
@@ -139,6 +150,9 @@ fn every_way_to_name_a_file_is_held_to_the_project_and_the_grants() {
             .collect()
     };
     for (way, model, files) in ways() {
+        // As `check` lists them.
+        let mut sorted = files.clone();
+        sorted.sort_unstable();
         let relative = model.to_string();
         // The same by full path, as another folder's model may write it.
         let full = relative.replace("../data", data.to_str().unwrap());
@@ -157,12 +171,12 @@ fn every_way_to_name_a_file_is_held_to_the_project_and_the_grants() {
             let grant = Context::open(Some(&models), std::slice::from_ref(&data));
             let granted = reading::with(grant, || check(text, &r));
             assert_eq!(granted["ok"], true, "{way}: {granted}");
-            assert_eq!(reads(&granted), each("granted", &files), "{way}");
+            assert_eq!(reads(&granted), each("granted", &sorted), "{way}");
         }
         std::fs::write(root.join(MARKER), r#"{"format": 1}"#).unwrap();
         let shared = reading::in_folder(Some(&models), || check(&relative, &r));
         assert_eq!(shared["ok"], true, "{way}: {shared}");
-        assert_eq!(reads(&shared), each("project", &files), "{way}");
+        assert_eq!(reads(&shared), each("project", &sorted), "{way}");
         std::fs::remove_file(root.join(MARKER)).unwrap();
     }
     std::fs::remove_dir_all(root).unwrap();

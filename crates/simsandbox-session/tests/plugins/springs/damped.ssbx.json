@@ -1,0 +1,62 @@
+{
+  "format": 1,
+  "description": "A mass on a spring with a damper, pushed by a force.",
+  "run": {
+    "t_end": 5.0
+  },
+  "params": {
+    "k": {
+      "value": 4.0,
+      "unit": "N/m",
+      "description": "Stiffness"
+    },
+    "c": {
+      "value": 0.4,
+      "unit": "N*s/m",
+      "description": "Damping"
+    }
+  },
+  "blocks": [
+    {
+      "name": "push",
+      "type": "input.value",
+      "settings": {
+        "unit": "N"
+      }
+    },
+    {
+      "name": "mass",
+      "type": "eq.equations",
+      "method": {
+        "name": "rk4"
+      },
+      "equations": [
+        "# A mass on a spring with a damper",
+        "input F [N]",
+        "param m [kg] = 1",
+        "param k [N/m] = 4",
+        "param c [N*s/m] = 0.4",
+        "state x [m] = 1",
+        "state v [m/s] = 0",
+        "dx/dt = v",
+        "dv/dt = (F - k*x - c*v)/m"
+      ],
+      "params": {
+        "k": "k",
+        "c": "c"
+      }
+    }
+  ],
+  "outputs": [
+    {
+      "name": "x",
+      "from": "mass.x"
+    }
+  ],
+  "connections": [
+    {
+      "from": "push.y",
+      "to": "mass.F"
+    }
+  ]
+}
