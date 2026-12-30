@@ -1,0 +1,21 @@
+[package]
+name = "simsandbox-plugins"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+rust-version.workspace = true
+description = "Blocks whose code is a plugin's, in WebAssembly (ADR 0123)"
+publish = false
+
+[dependencies]
+simsandbox-core = { path = "../simsandbox-core" }
+simsandbox-eq = { path = "../simsandbox-eq" }
+simsandbox-file = { path = "../simsandbox-file" }
+# The compiler and the runtime, nothing else: no WASI, no async, no cache,
+# since a plugin is given nothing (ADR 0123 point 4).
+wasmtime = { version = "=52.0.1", default-features = false, features = ["cranelift", "runtime", "std"] }
+
+[lints]
+workspace = true

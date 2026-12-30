@@ -68,7 +68,7 @@ def describe(type_name: str | None = None) -> dict[str, Any]:
 
 
 def test_plugin(folder: "str | os.PathLike[str]") -> dict[str, Any]:
-    """Test the plugin in ``folder`` (ADR 0123): every model it offers is
+    """Test the plugin in ``folder`` (ADR 0123): its blocks and every model it offers is
     checked, and every test its manifest lists is run and compared with
     the values it expects. Read ``ok``, ``models`` and ``tests``."""
     return cast("dict[str, Any]", json.loads(_native.test_plugin(os.fspath(folder))))
@@ -371,6 +371,10 @@ class Model:
             raise ModelError(f"there is already a block named {name!r}")
         # Groups of blocks the file defines are used like types (ADR 0043).
         known = _block_types() + sorted(self.data.get("subsystems", {}))
+        if self.data.get("plugins"):
+            # Its plugins' own (ADR 0123): ``sat.sgp4``.
+            with _reading(self):
+                known += _native.plugin_types(self.to_json())
         if type not in known:
             raise ModelError(f"unknown block type {type!r}; known: {', '.join(known)}")
         block: dict[str, Any] = {"name": name, "type": type}
@@ -593,7 +597,8 @@ class Model:
     def add_plugin(self, folder: "str | os.PathLike[str]", name: str | None = None) -> str:
         """List the plugin in ``folder`` in this model (ADR 0123), under
         ``name`` or a short name made from the plugin's own, and return
-        that name. A model it offers is then used with
+        that name. A block it offers is then used with
+        ``add_block(…, "NAME.BLOCK")`` and a model with
         ``add_model(…, model="NAME.MODEL")``; ``describe(folder)`` lists
         them. ``folder`` is found from this model's folder and must lie in
         its project folder, so save the model first."""

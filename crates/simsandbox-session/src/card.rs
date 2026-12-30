@@ -270,6 +270,9 @@ pub fn card_at(
                 })
                 .collect()
         };
+        // A plugin's block has its type's summary (ADR 0123).
+        let of_plugin = simsandbox_file::packages::split(&entry.type_name)
+            .is_some_and(|(alias, _)| s.flat.plugins.contains_key(alias));
         let mut part = json!({
             "name": name,
             // Its full name, for keys (`car1/car`).
@@ -283,7 +286,7 @@ pub fn card_at(
                 spec.summary.clone()
             },
             // Whether the summary is its type's, not its own.
-            "summary_of_type": spec.summary.is_empty(),
+            "summary_of_type": spec.summary.is_empty() || of_plugin,
             "method": {
                 "name": method.name,
                 "speed": format!("{:?}", method.labels.speed),

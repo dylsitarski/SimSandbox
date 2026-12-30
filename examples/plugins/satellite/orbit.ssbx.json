@@ -1,0 +1,56 @@
+{
+  "format": 1,
+  "description": "A satellite by SGP4 with its height and speed.",
+  "agent": true,
+  "plugins": {
+    "sat": "."
+  },
+  "run": {
+    "dt": 60,
+    "t_end": 43200
+  },
+  "outputs": [
+    {
+      "name": "height",
+      "from": "over.height"
+    },
+    {
+      "name": "speed",
+      "from": "over.speed"
+    }
+  ],
+  "blocks": [
+    {
+      "name": "satellite",
+      "type": "sat.sgp4",
+      "agent": true
+    },
+    {
+      "name": "over",
+      "type": "eq.equations",
+      "method": {
+        "name": "evaluate"
+      },
+      "agent": true,
+      "equations": [
+        "# Height and speed from position and velocity",
+        "grid axis = 3",
+        "input r[axis] [km]  # position",
+        "input v[axis] [km/s]  # velocity",
+        "param radius [km] = 6378.135  # Earth's, as WGS-72 has it",
+        "height = sqrt(sum(r^2)) - radius [km]",
+        "speed = sqrt(sum(v^2)) [km/s]"
+      ]
+    }
+  ],
+  "connections": [
+    {
+      "from": "satellite.r",
+      "to": "over.r"
+    },
+    {
+      "from": "satellite.v",
+      "to": "over.v"
+    }
+  ]
+}

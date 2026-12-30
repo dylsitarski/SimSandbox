@@ -239,6 +239,7 @@ pub fn registry() -> Registry {
     simsandbox_agents::register(&mut r).expect("agent types register once");
     simsandbox_mech::register(&mut r).expect("mechanism types register once");
     crate::study::register(&mut r).expect("the study type registers once");
+    simsandbox_plugins::register(&mut r);
     r
 }
 

@@ -1,0 +1,54 @@
+{
+  "format": 1,
+  "name": "spring",
+  "version": "1.0.0",
+  "summary": "A mass on a spring: the smallest plugin, in C.",
+  "license": "MIT",
+  "code": {"wasm": "spring.wasm", "contract": 1},
+  "blocks": {
+    "spring": {
+      "summary": "A mass on a spring, pushed by an input.",
+      "inputs": [
+        {"name": "push", "unit": "m/s^2"}
+      ],
+      "outputs": [
+        {"name": "x", "unit": "m"}
+      ],
+      "states": ["x", "v"],
+      "params": [
+        {
+          "name": "k",
+          "unit": "1/s^2",
+          "default": 4,
+          "range": [0, 20],
+          "description": "Stiffness per mass"
+        },
+        {
+          "name": "c",
+          "unit": "1/s",
+          "default": 0.3,
+          "range": [0, 5],
+          "description": "Damping per mass"
+        },
+        {
+          "name": "x0",
+          "unit": "m",
+          "default": 1,
+          "range": [-2, 2],
+          "description": "Start position",
+          "role": "start"
+        }
+      ]
+    }
+  },
+  "tests": [
+    {
+      "model": "tests/free.ssbx.json",
+      "source": "x = cos(2 t), the undamped spring's exact motion",
+      "expect": [
+        {"signal": "spring.x", "t": 1, "value": -0.4161468365471424, "tolerance": 1e-08},
+        {"signal": "spring.x", "t": 5, "value": -0.8390715290764524, "tolerance": 1e-08}
+      ]
+    }
+  ]
+}

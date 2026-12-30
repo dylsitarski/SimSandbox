@@ -1199,3 +1199,23 @@ def test_a_plugin_is_added_and_used(tmp_path):
         m.add_model("t", model="sp.damped", params={"mass.m": 2.0})
     with pytest.raises(ss.ModelError, match="listed already"):
         m.add_plugin(tmp_path / "springs")
+
+
+def test_a_plugins_block_is_added_and_run(tmp_path):
+    """A block in WebAssembly (ADR 0123): SGP4's published first line."""
+    import shutil
+
+    examples = pathlib.Path(__file__).parents[2] / "examples/plugins"
+    shutil.copytree(examples / "satellite", tmp_path / "satellite")
+    assert ss.test_plugin(tmp_path / "satellite")["ok"]
+    ss.Model().save(tmp_path / "m.ssbx.json")
+    m = ss.Model.load(tmp_path / "m.ssbx.json")
+    m.add_plugin(tmp_path / "satellite", name="sat")
+    m.add_block("vanguard", "sat.sgp4")
+    with pytest.raises(ss.ModelError, match="unknown block type 'sat.moon'"):
+        m.add_block("moon", "sat.moon")
+    report = m.check()
+    assert report["ok"], report
+    assert report["labels"]["stated_by_plugins"] == ["vanguard"]
+    r = m.run(t_end=60.0, dt=60.0)["vanguard.r"]
+    assert abs(r[0][0] - 7022.46529266) < 1e-3

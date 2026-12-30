@@ -1,0 +1,21 @@
+{
+  "format": 1,
+  "description": "A particle that wanders: a plugin's own random steps, the same each run.",
+  "agent": true,
+  "plugins": {"wander": "wander"},
+  "run": {"dt": 0.01, "t_end": 10},
+  "blocks": [
+    {"name": "particle", "type": "wander.wander", "agent": true}
+  ],
+  "controls": {
+    "views": [
+      {
+        "type": "plot.xy",
+        "bind": {
+          "x": "particle.x",
+          "y": ["particle.y"]
+        }
+      }
+    ]
+  }
+}

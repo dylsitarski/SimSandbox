@@ -24,6 +24,9 @@ pub fn json(l: &ModelLabels) -> Value {
         .iter()
         .map(|w| json!({"from": w.from, "to": w.to}))
         .collect();
+    if !l.stated.is_empty() {
+        v["stated_by_plugins"] = json!(l.stated);
+    }
     v
 }
 
@@ -94,6 +97,13 @@ pub fn help(l: &ModelLabels) -> String {
         l.labels.accuracy,
         set_by(&l.accuracy),
     );
+    if !l.stated.is_empty() {
+        let names: Vec<&str> = l.stated.iter().map(String::as_str).collect();
+        s.push_str(&format!(
+            "\n\nThe labels of {} are what their plugins' authors say, not checked by SimSandbox.",
+            few(&names, 12)
+        ));
+    }
     if !l.held.is_empty() {
         let wires: Vec<String> = l
             .held

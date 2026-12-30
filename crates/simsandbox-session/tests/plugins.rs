@@ -271,7 +271,7 @@ fn manifests_are_held_to_their_form() {
     };
     assert!(error(&|v| v["format"] = json!(2)).contains("format 2"));
     assert!(error(&|v| v["nope"] = json!(1)).contains("unknown field"));
-    assert!(error(&|v| v["blocks"] = json!({})).contains("not built yet"));
+    assert!(error(&|v| v["views"] = json!({})).contains("not built yet"));
     assert!(error(&|v| v["license"] = json!("")).contains("`license` is empty"));
     assert!(error(&|v| v["tests"][0]["source"] = json!(" ")).contains("tests[0].source"));
     for out in ["../two.ssbx.json", "/etc/x.ssbx.json", "a\\b.ssbx.json", ""] {
@@ -292,7 +292,10 @@ fn it_is_added_and_used_by_edits() {
         apply_in(&mut f, &Scope::Model, &r, &add).unwrap();
         assert_eq!(f.plugins["springs"], "springs");
         assert!(apply_in(&mut f, &Scope::Model, &r, &add).is_err(), "twice");
-        assert_eq!(Diagram::new(&f, &r).plugin_models, ["springs.damped"]);
+        assert_eq!(
+            Diagram::new(&f, &r).plugin_offers,
+            [("springs.damped".into(), "A model".into())]
+        );
         let use_it = Edit::Add {
             type_name: "springs.damped".into(),
             at: [0.0, 0.0],

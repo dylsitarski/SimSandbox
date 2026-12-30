@@ -23,6 +23,7 @@ simsandbox-expr = { path = "../simsandbox-expr" }
 simsandbox-file = { path = "../simsandbox-file" }
 # Meshes drawn by wgpu in the window (ADR 0086).
 simsandbox-views = { path = "../simsandbox-views", features = ["gpu"] }
+simsandbox-plugins = { path = "../simsandbox-plugins" }
 simsandbox-session = { path = "../simsandbox-session" }
 # Pinned deliberately (ADR 0008): egui releases change APIs often.
 # egui_plot 0.37 is built against egui 0.36, so eframe stays on 0.36.

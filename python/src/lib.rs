@@ -90,6 +90,16 @@ fn add_plugin(text: &str, folder: String) -> PyResult<(String, String)> {
     Ok((file.to_json(), note))
 }
 
+/// The block types a model's plugins offer (ADR 0123), as it names them.
+#[pyfunction]
+fn plugin_types(text: &str) -> Vec<String> {
+    let built_in = registry();
+    let folder = simsandbox_core::reading::current_folder();
+    let r = simsandbox_file::packages::types_of_text(&built_in, text, folder.as_deref());
+    let own = r.type_names().filter(|t| !built_in.contains(t));
+    own.map(str::to_string).collect()
+}
+
 /// The model file's JSON Schema.
 #[pyfunction]
 fn schema() -> &'static str {
@@ -1082,6 +1092,7 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(describe, m)?)?;
     m.add_function(wrap_pyfunction!(test_plugin, m)?)?;
     m.add_function(wrap_pyfunction!(add_plugin, m)?)?;
+    m.add_function(wrap_pyfunction!(plugin_types, m)?)?;
     m.add_function(wrap_pyfunction!(promote, m)?)?;
     m.add_function(wrap_pyfunction!(enter_folder, m)?)?;
     m.add_function(wrap_pyfunction!(leave_folder, m)?)?;

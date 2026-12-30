@@ -597,6 +597,7 @@ impl StudyBlock {
             method: MethodSpec {
                 name: RUNS.into(),
                 stable_to: None,
+                stated: false,
                 labels: MethodLabels {
                     speed: inner.speed.max(SpeedClass::Responsive),
                     accuracy: inner.accuracy,

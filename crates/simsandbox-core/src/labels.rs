@@ -34,6 +34,9 @@ pub struct ModelLabels {
     /// may declare ([`AccuracyClass::Quantitative`], ADR 0061).
     pub accuracy: Vec<Limit>,
     pub held: Vec<HeldWire>,
+    /// The blocks whose labels are what their plugins' authors say (ADR
+    /// 0123 point 11).
+    pub stated: Vec<String>,
 }
 
 impl ModelLabels {
@@ -44,6 +47,11 @@ impl ModelLabels {
         for l in self.speed.iter_mut().chain(&mut self.accuracy) {
             if let Some(n) = f(&l.block) {
                 l.block = n;
+            }
+        }
+        for s in &mut self.stated {
+            if let Some(n) = f(s) {
+                *s = n;
             }
         }
         self.held = self
@@ -104,6 +112,11 @@ impl Model {
                 AccuracyClass::Qualitative => limits(&|l| l.accuracy == labels.accuracy),
                 _ => Vec::new(),
             },
+            stated: self
+                .block_ids()
+                .filter(|&id| of(id) && self.blocks[id.0].method().stated)
+                .map(|id| self.name_of(id))
+                .collect(),
             held: self
                 .held_wires()
                 .into_iter()

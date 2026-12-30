@@ -685,7 +685,8 @@ fn load_composition_in(
 ) -> Result<Composition, FileError> {
     // What reaches inside a used model goes through its interface
     // (ADR 0110): older forms convert first.
-    let enc = crate::encapsulate::encapsulate(text, registry, folder)?;
+    let registry_here = crate::packages::types_of_text(registry, text, folder);
+    let enc = crate::encapsulate::encapsulate(text, &registry_here, folder)?;
     let text = enc.text.as_str();
     let (file, mut warnings) = ModelFile::from_json(text)?;
     warnings.extend(enc.warnings);
@@ -792,7 +793,8 @@ fn load_merged_in(
     let c = load_composition(text, registry, folder)?;
     // The file in its encapsulated form (ADR 0110), converted as
     // `load_composition` converted it.
-    let enc = crate::encapsulate::encapsulate(text, registry, folder)?;
+    let registry_here = crate::packages::types_of_text(registry, text, folder);
+    let enc = crate::encapsulate::encapsulate(text, &registry_here, folder)?;
     let text = enc.text.as_str();
     let (file, _) = ModelFile::from_json(text)?;
     runs_alone(&file)?;
@@ -1143,7 +1145,11 @@ pub fn name_files(text: &str, registry: &Registry) {
             let _ = simsandbox_core::reading::find(name, folder);
         };
         for package in file.plugins.values() {
-            let _ = crate::packages::Manifest::of(package, folder);
+            if let Ok(crate::packages::Manifest { code: Some(c), .. }) =
+                crate::packages::Manifest::of(package, folder)
+            {
+                find(&Path::new(package).join(&c.wasm).to_string_lossy());
+            }
         }
         let inner_blocks = file.subsystems.values().flat_map(|s| &s.blocks);
         for b in file.blocks.iter().chain(inner_blocks) {
@@ -2433,6 +2439,11 @@ impl Loader<'_> {
                     self.absolute_files(&mut d.blocks, child_folder.as_deref());
                 }
             }
+            // Its plugins, for its blocks put in place here.
+            let apart = (child_folder.as_deref() != folder)
+                .then_some(child_folder.as_deref())
+                .flatten();
+            crate::packages::adopt(file, &mut child, folder, apart);
             // The models its studies run, defined in it, are defined in
             // file under names of their own.
             let inner = child.subsystems.values_mut().flat_map(|d| &mut d.blocks);

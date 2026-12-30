@@ -2190,6 +2190,7 @@ pub fn load_errors(text: &str, registry: &Registry) -> Vec<FileError> {
     };
     let all = (|| -> Option<Vec<FileError>> {
         let _reports = Reports::begin();
+        let registry = &*packages::types_of_text(registry, text, None);
         let (text, _) = inputs::wired_parameters(text, registry, None);
         let (mut file, _) = ModelFile::from_json(&text).ok()?;
         compose::runs_alone(&file).ok()?;
@@ -2221,6 +2222,8 @@ fn load_in_folder(
 ) -> Result<Loaded, FileError> {
     // What blocks that load models of their own report as they are built.
     let _reports = Reports::begin();
+    // With the block types its plugins offer (ADR 0123).
+    let registry = &*packages::types_of_text(registry, text, folder);
     // Older wires into parameters feed inputs (ADR 0115).
     let (text, made_inputs) = inputs::wired_parameters(text, registry, folder);
     let text = text.as_str();
@@ -2307,6 +2310,16 @@ fn load_in_folder(
         }
     }
     let groups = flat.fuse(&mut model, &ids, registry)?;
+    // What its plugins' types say of themselves, once each.
+    for b in &flat.blocks {
+        let plugin = registry.info(&b.type_name).and_then(|i| i.plugin.as_ref());
+        for n in plugin.into_iter().flat_map(|p| &p.notices) {
+            let n = format!("{}: {n}", b.type_name);
+            if !warnings.contains(&n) {
+                warnings.push(n);
+            }
+        }
+    }
     flat.controls = file.controls.clone();
     let mut conversions = file.converted.clone();
     warnings.extend(flat.check_controls(&model, &ids, &params, &mut conversions));
@@ -2384,6 +2397,8 @@ fn data_digests(
     folder: Option<&std::path::Path>,
 ) -> BTreeMap<String, String> {
     let mut data = BTreeMap::new();
+    // Each module once, however many blocks run it.
+    let mut modules: BTreeMap<std::path::PathBuf, String> = BTreeMap::new();
     for b in &flat.blocks {
         // Mesh files typed equations start from (ADR 0085): `start c =
         // file "part.msh" at x, y`.
@@ -2408,6 +2423,17 @@ fn data_digests(
         let Some(info) = registry.info(&b.type_name) else {
             continue;
         };
+        // A plugin's code, and what its manifest says of it (ADR 0123).
+        if let Some(p) = &info.plugin {
+            let module = modules
+                .entry(p.module.clone())
+                .or_insert_with(|| digest_of(Ok(p.module.clone())));
+            data.insert(format!("{}.code", b.name), module.clone());
+            data.insert(
+                format!("{}.plugin", b.name),
+                compose::digest(p.entry.as_bytes()),
+            );
+        }
         let config = BlockConfig {
             settings: b.config(folder).settings,
             folder: folder.map(Into::into),
@@ -2859,9 +2885,19 @@ impl ModelFile {
             return Err(invalid(
                 format!("{path}.type"),
                 format!(
-                    "unknown block type '{}' (known: {})",
+                    "unknown block type '{}' (known: {}){}",
                     entry.type_name,
-                    known.join(", ")
+                    known.join(", "),
+                    // It may be meant as a plugin's.
+                    match packages::split(&entry.type_name) {
+                        Some((alias, _))
+                            if !packages::BUILT_IN.contains(&alias)
+                                && !self.plugins.contains_key(alias) =>
+                        {
+                            format!("; {}", packages::not_listed(alias))
+                        }
+                        _ => String::new(),
+                    }
                 ),
             ));
         }

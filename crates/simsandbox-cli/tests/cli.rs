@@ -1224,3 +1224,38 @@ fn a_plugin_is_described_tested_and_used() {
         Some(2)
     );
 }
+
+/// A plugin's block (ADR 0123 step 2) from the command line, its limits
+/// given as options.
+#[test]
+fn a_plugins_block_is_described_run_and_limited() {
+    let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/plugins");
+    let d = json(&simsandbox(&["describe", &format!("{folder}/spring")]));
+    assert_eq!(d["blocks"]["spring"]["interface"]["states"], 2);
+    let model = format!("{folder}/spring.ssbx.json");
+    let run = simsandbox(&["run", &model, "--plugin-time", "2.5"]);
+    assert!(run.status.success());
+    // A module of two pages does not fit in no memory at all.
+    let run = simsandbox(&["--plugin-memory=0", "run", &model]);
+    assert_eq!(run.status.code(), Some(1));
+    let wrong = simsandbox(&["--plugin-time", "long", "run", &model]);
+    assert_eq!(wrong.status.code(), Some(2));
+    // Named from where the command runs, by every reader of the file.
+    let drawn = |model: &str| {
+        let out = std::env::temp_dir().join(format!("plugin-{}.png", std::process::id()));
+        let o = std::process::Command::new(env!("CARGO_BIN_EXE_simsandbox"))
+            .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
+            .args(["render", model, "--diagram", "--out", out.to_str().unwrap()])
+            .output()
+            .unwrap();
+        assert!(o.status.success(), "{o:?}");
+        let png = std::fs::read(&out).unwrap();
+        std::fs::remove_file(out).unwrap();
+        png
+    };
+    assert_eq!(drawn("examples/plugins/spring.ssbx.json"), drawn(&model));
+    let c = simsandbox(&["plugin", "header"]);
+    assert!(String::from_utf8_lossy(&c.stdout).contains("SIMSANDBOX_BLOCK"));
+    let rust = simsandbox(&["plugin", "header", "rust"]);
+    assert!(String::from_utf8_lossy(&rust.stdout).contains("pub struct Call"));
+}

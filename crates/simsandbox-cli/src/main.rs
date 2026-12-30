@@ -21,8 +21,8 @@ use std::io::{self, BufWriter, Write};
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-const USAGE: &str =
-    "usage: simsandbox [--errors text|json] [--native] [--allow-read DIR] COMMAND [ARGS]
+const USAGE: &str = "usage: simsandbox [--errors text|json] [--native] [--allow-read DIR]
+                  [--plugin-time SECONDS] [--plugin-memory MB] COMMAND [ARGS]
 
 Commands:
   run FILE          run a model, or replay a run file, and print its outputs (CSV or JSON)
@@ -30,8 +30,11 @@ Commands:
   describe [TYPE]   every block, view and filter type and the units as JSON, or one type
                     or plugin
   explain FILE      the model's card: its parts, equations, methods, parameters and views
-  schema [run]      the model file's, or a run file's, JSON Schema
-  plugin test DIR   check a plugin's models and run its tests
+  schema [run|plugin]
+                    the JSON Schema of model files, run files or a plugin's manifest
+  plugin test DIR   check a plugin's blocks and models and run its tests
+  plugin header [c|rust]
+                    the file a plugin's code includes
   render FILE       draw the model's views, or its block diagram, to a PNG
   start-from FILE   the model file that starts from the state reached at a time
   sources FILE TO   what can feed an input or drive a parameter, or go from a block to one
@@ -47,6 +50,11 @@ Options (anywhere on the line):
   --allow-read DIR    let the model read files in DIR, outside its project folder (the
                       nearest above it holding simsandbox.project.json, else its own);
                       repeatable, and SIMSANDBOX_READ lists more. check shows its reads
+  --plugin-time SECONDS
+                      how long one call of a plugin's code may take (default 10, 0 for as
+                      long as it needs); also SIMSANDBOX_PLUGIN_TIME
+  --plugin-memory MB  how much memory a plugin's block may have (default 256); also
+                      SIMSANDBOX_PLUGIN_MEMORY
   -h, --help          this text
   -V, --version       the version
 
@@ -102,7 +110,7 @@ parameters, labels and what views can take. Exit status 1 if the model cannot ru
 Print, as JSON, every block, view and filter type and the units; or one block or view
 type (its ports, parameters, methods and labels); or with `units` every unit symbol; or,
 given a plugin's folder (it holds plugin.json, ADR 0123), what the plugin offers: each
-model's parameters, inputs and outputs.",
+block as a type, from its manifest, and each model's parameters, inputs and outputs.",
     ),
     (
         "explain",
@@ -140,10 +148,16 @@ of a plugin's manifest, plugin.json (ADR 0123).",
     (
         "plugin",
         "usage: simsandbox plugin test FOLDER
+       simsandbox plugin header [c | rust]
 
-Test the plugin in FOLDER (ADR 0123) and print a JSON report: every model it offers is
-checked, and every test its manifest lists is run and compared with the values it
-expects. Exit status 1 if any fails.",
+test: test the plugin in FOLDER (ADR 0123) and print a JSON report: steps of every block
+are repeated in a fresh copy, to find one that remembers more than it says, and its inputs
+changed, to find reads its manifest does not list; every model it offers is checked; and
+every test its manifest lists is run and compared with the values it expects. Exit status 1
+if any fails.
+
+header: print the file a plugin's code includes, simsandbox_plugin.h for C and C++
+(default) or simsandbox_plugin.rs for Rust.",
     ),
     (
         "render",
@@ -840,13 +854,13 @@ fn explain(args: &[String]) -> Result<()> {
         model_folder(path).as_deref(),
     )
     .map_err(|e| Failure::model(format!("{path} cannot load: {e}"), path))?;
-    let r = registry();
     // One block where it is defined, with its values (ADR 0108).
     if let Some(block) = flags.get("--definition") {
         let d = simsandbox_session::definition::definition(&session, block)
             .map_err(|e| Failure::model(format!("{path}: --definition {block}: {e}"), path))?;
         return print_json(&d);
     }
+    let r = registry();
     let card = simsandbox_session::card::card_at(
         &session,
         &|t| r.info(t).map(|i| i.summary.clone()),
@@ -896,12 +910,26 @@ fn describe_types(args: &[String]) -> Result<()> {
 
 /// Test a plugin (ADR 0123): its models checked, its tests run.
 fn plugin(args: &[String]) -> Result<()> {
+    if let [action, rest @ ..] = args {
+        if action == "header" {
+            let text = match rest {
+                [] => simsandbox_plugins::C_HEADER,
+                [l] if l == "c" => simsandbox_plugins::C_HEADER,
+                [l] if l == "rust" => simsandbox_plugins::RUST_MODULE,
+                _ => return Err(Failure::usage("plugin header takes `c` or `rust`")),
+            };
+            print!("{text}");
+            return Ok(());
+        }
+    }
     let [action, folder] = args else {
-        return Err(Failure::usage("plugin takes `test` and a plugin's FOLDER"));
+        return Err(Failure::usage(
+            "plugin takes `test` and a plugin's FOLDER, or `header`",
+        ));
     };
     if action != "test" {
         return Err(Failure::usage(format!(
-            "plugin takes `test` and a plugin's FOLDER, not '{action}'"
+            "plugin takes `test` and a plugin's FOLDER, or `header`, not '{action}'"
         )));
     }
     let package = simsandbox_session::plugins::package_at(folder).ok_or_else(|| {
@@ -1260,6 +1288,40 @@ fn allow_read_option(args: &mut Vec<String>) -> Result<Vec<std::path::PathBuf>> 
     Ok(granted)
 }
 
+/// Take `NAME VALUE` (or `NAME=VALUE`) out of the arguments, wherever it
+/// is: the last one, as a number of 0 or more.
+fn number_option(args: &mut Vec<String>, name: &str) -> Result<Option<f64>> {
+    let given = format!("{name}=");
+    let mut out = None;
+    while let Some(k) = args.iter().position(|a| a == name || a.starts_with(&given)) {
+        let value = match args[k].strip_prefix(&given) {
+            Some(v) => v.to_string(),
+            None if k + 1 < args.len() => args.remove(k + 1),
+            None => String::new(),
+        };
+        args.remove(k);
+        out = Some(
+            (value.parse().ok())
+                .filter(|v: &f64| v.is_finite() && *v >= 0.0)
+                .ok_or_else(|| {
+                    Failure::usage(format!("{name} takes a number of 0 or more, not '{value}'"))
+                })?,
+        );
+    }
+    Ok(out)
+}
+
+/// What a plugin's code may take (ADR 0123 point 9).
+fn plugin_options(args: &mut Vec<String>) -> Result<()> {
+    if let Some(s) = number_option(args, "--plugin-time")? {
+        simsandbox_plugins::limits::set_time(s);
+    }
+    if let Some(m) = number_option(args, "--plugin-memory")? {
+        simsandbox_plugins::limits::set_memory(m as usize);
+    }
+    Ok(())
+}
+
 fn main() -> ExitCode {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     let native = native_option(&mut args);
@@ -1268,6 +1330,7 @@ fn main() -> ExitCode {
     }
     let options = errors_option(&mut args).and_then(|json| {
         JSON_ERRORS.store(json, Ordering::Relaxed);
+        plugin_options(&mut args)?;
         allow_read_option(&mut args)
     });
     let result = options.and_then(|granted| {

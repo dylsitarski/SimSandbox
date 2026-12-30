@@ -71,6 +71,7 @@ pub(crate) fn rules_method() -> MethodSpec {
     MethodSpec {
         name: RULES.into(),
         stable_to: None,
+        stated: false,
         labels: MethodLabels {
             speed: SpeedClass::RealTime,
             accuracy: AccuracyClass::Quantitative,

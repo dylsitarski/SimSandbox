@@ -1,0 +1,45 @@
+{
+  "format": 1,
+  "description": "The spring left alone, without damping.",
+  "agent": true,
+  "plugins": {
+    "own": ".."
+  },
+  "run": {
+    "dt": 0.01,
+    "t_end": 5
+  },
+  "blocks": [
+    {
+      "name": "spring",
+      "type": "own.spring",
+      "agent": true,
+      "params": {
+        "c": 0
+      },
+      "notes": {
+        "reasons": {
+          "c": "The exact motion compared with has no damping."
+        }
+      }
+    },
+    {
+      "name": "push",
+      "type": "eq.equations",
+      "method": {
+        "name": "evaluate"
+      },
+      "agent": true,
+      "equations": [
+        "# No push",
+        "push = 0 [m/s^2]"
+      ]
+    }
+  ],
+  "connections": [
+    {
+      "from": "push.push",
+      "to": "spring.push"
+    }
+  ]
+}

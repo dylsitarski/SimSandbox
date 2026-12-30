@@ -1,0 +1,276 @@
+{
+  "format": 1,
+  "name": "satellite",
+  "version": "1.0.0",
+  "summary": "Satellite orbits by SGP4.",
+  "license": "MIT",
+  "code": {"wasm": "satellite.wasm", "contract": 1},
+  "blocks": {
+    "sgp4": {
+      "summary": "A satellite's position and velocity from its mean elements, by SGP4, in the TEME frame.",
+      "reference": "Vallado et al., Revisiting Spacetrack Report #3, AIAA 2006-6753",
+      "params": [
+        {
+          "name": "epoch",
+          "unit": "d",
+          "default": 18441.78495062,
+          "range": [0, 40000],
+          "description": "Epoch: days since 1949-12-31"
+        },
+        {
+          "name": "bstar",
+          "unit": "",
+          "default": 2.8098e-05,
+          "range": [-0.001, 0.001],
+          "description": "Drag term"
+        },
+        {
+          "name": "n",
+          "unit": "rad/min",
+          "default": 0.0472294454407,
+          "range": [0, 0.08],
+          "description": "Mean motion"
+        },
+        {
+          "name": "e",
+          "unit": "",
+          "default": 0.1859667,
+          "range": [0, 0.9],
+          "description": "Eccentricity"
+        },
+        {
+          "name": "i",
+          "unit": "rad",
+          "default": 0.598092919,
+          "range": [0, 3.1416],
+          "description": "Inclination"
+        },
+        {
+          "name": "node",
+          "unit": "rad",
+          "default": 6.08638547,
+          "range": [0, 6.2832],
+          "description": "Ascending node"
+        },
+        {
+          "name": "perigee",
+          "unit": "rad",
+          "default": 5.79041605,
+          "range": [0, 6.2832],
+          "description": "Argument of perigee"
+        },
+        {
+          "name": "anomaly",
+          "unit": "rad",
+          "default": 0.337309313,
+          "range": [0, 6.2832],
+          "description": "Mean anomaly at epoch"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "r",
+          "unit": "km",
+          "size": [3],
+          "description": "Position"
+        },
+        {
+          "name": "v",
+          "unit": "km/s",
+          "size": [3],
+          "description": "Velocity"
+        }
+      ],
+      "method": {"name": "sgp4", "speed": "realtime", "accuracy": "quantitative"}
+    }
+  },
+  "models": {"orbit": "orbit.ssbx.json"},
+  "tests": [
+    {
+      "model": "tests/vanguard.ssbx.json",
+      "source": "Vallado et al., Revisiting Spacetrack Report #3, AIAA 2006-6753: verification case 00005",
+      "expect": [
+        {
+          "signal": "vanguard.r[0]",
+          "t": 0.0,
+          "value": 7022.46529266,
+          "tolerance": 1e-06
+        },
+        {
+          "signal": "vanguard.r[1]",
+          "t": 0.0,
+          "value": -1400.08296755,
+          "tolerance": 1e-06
+        },
+        {
+          "signal": "vanguard.r[2]",
+          "t": 0.0,
+          "value": 0.03995155,
+          "tolerance": 1e-06
+        },
+        {
+          "signal": "vanguard.v[0]",
+          "t": 0.0,
+          "value": 1.893841015,
+          "tolerance": 1e-08
+        },
+        {
+          "signal": "vanguard.v[1]",
+          "t": 0.0,
+          "value": 6.405893759,
+          "tolerance": 1e-08
+        },
+        {
+          "signal": "vanguard.v[2]",
+          "t": 0.0,
+          "value": 4.53480725,
+          "tolerance": 1e-08
+        },
+        {
+          "signal": "vanguard.r[0]",
+          "t": 64800.0,
+          "value": 5568.53901181,
+          "tolerance": 1e-06
+        },
+        {
+          "signal": "vanguard.r[1]",
+          "t": 64800.0,
+          "value": 4492.06992591,
+          "tolerance": 1e-06
+        },
+        {
+          "signal": "vanguard.r[2]",
+          "t": 64800.0,
+          "value": 3863.87641983,
+          "tolerance": 1e-06
+        },
+        {
+          "signal": "vanguard.v[0]",
+          "t": 64800.0,
+          "value": -4.209106476,
+          "tolerance": 1e-08
+        },
+        {
+          "signal": "vanguard.v[1]",
+          "t": 64800.0,
+          "value": 5.159719888,
+          "tolerance": 1e-08
+        },
+        {
+          "signal": "vanguard.v[2]",
+          "t": 64800.0,
+          "value": 2.74485298,
+          "tolerance": 1e-08
+        },
+        {
+          "signal": "vanguard.r[0]",
+          "t": 129600.0,
+          "value": 190.19796988,
+          "tolerance": 1e-06
+        },
+        {
+          "signal": "vanguard.r[1]",
+          "t": 129600.0,
+          "value": 7746.96653614,
+          "tolerance": 1e-06
+        },
+        {
+          "signal": "vanguard.r[2]",
+          "t": 129600.0,
+          "value": 5110.00675412,
+          "tolerance": 1e-06
+        },
+        {
+          "signal": "vanguard.v[0]",
+          "t": 129600.0,
+          "value": -6.112325142,
+          "tolerance": 1e-08
+        },
+        {
+          "signal": "vanguard.v[1]",
+          "t": 129600.0,
+          "value": 1.527008184,
+          "tolerance": 1e-08
+        },
+        {
+          "signal": "vanguard.v[2]",
+          "t": 129600.0,
+          "value": -0.139152358,
+          "tolerance": 1e-08
+        },
+        {
+          "signal": "vanguard.r[0]",
+          "t": 194400.0,
+          "value": -5429.79204164,
+          "tolerance": 1e-06
+        },
+        {
+          "signal": "vanguard.r[1]",
+          "t": 194400.0,
+          "value": 7574.36493792,
+          "tolerance": 1e-06
+        },
+        {
+          "signal": "vanguard.r[2]",
+          "t": 194400.0,
+          "value": 3747.39305236,
+          "tolerance": 1e-06
+        },
+        {
+          "signal": "vanguard.v[0]",
+          "t": 194400.0,
+          "value": -4.99944211,
+          "tolerance": 1e-08
+        },
+        {
+          "signal": "vanguard.v[1]",
+          "t": 194400.0,
+          "value": -1.800561422,
+          "tolerance": 1e-08
+        },
+        {
+          "signal": "vanguard.v[2]",
+          "t": 194400.0,
+          "value": -2.22939283,
+          "tolerance": 1e-08
+        },
+        {
+          "signal": "vanguard.r[0]",
+          "t": 259200.0,
+          "value": -9060.47373569,
+          "tolerance": 1e-06
+        },
+        {
+          "signal": "vanguard.r[1]",
+          "t": 259200.0,
+          "value": 4658.70952502,
+          "tolerance": 1e-06
+        },
+        {
+          "signal": "vanguard.r[2]",
+          "t": 259200.0,
+          "value": 813.68673153,
+          "tolerance": 1e-06
+        },
+        {
+          "signal": "vanguard.v[0]",
+          "t": 259200.0,
+          "value": -2.232832783,
+          "tolerance": 1e-08
+        },
+        {
+          "signal": "vanguard.v[1]",
+          "t": 259200.0,
+          "value": -4.11045349,
+          "tolerance": 1e-08
+        },
+        {
+          "signal": "vanguard.v[2]",
+          "t": 259200.0,
+          "value": -3.157345433,
+          "tolerance": 1e-08
+        }
+      ]
+    }
+  ]
+}

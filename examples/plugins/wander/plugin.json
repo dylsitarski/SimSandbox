@@ -1,0 +1,30 @@
+{
+  "format": 1,
+  "name": "wander",
+  "version": "1.0.0",
+  "summary": "A particle that wanders at random: a plugin in Rust.",
+  "license": "MIT",
+  "code": {"wasm": "wander.wasm", "contract": 1},
+  "blocks": {
+    "wander": {
+      "summary": "Diffusion of one particle in the plane, by Euler-Maruyama steps.",
+      "params": [
+        {
+          "name": "D",
+          "unit": "m^2/s",
+          "default": 1,
+          "range": [0, 10],
+          "description": "Diffusion coefficient"
+        }
+      ],
+      "states": [
+        {"name": "at", "size": 2}
+      ],
+      "outputs": [
+        {"name": "x", "unit": "m"},
+        {"name": "y", "unit": "m"}
+      ],
+      "method": {"name": "euler_maruyama", "speed": "realtime", "accuracy": "qualitative"}
+    }
+  }
+}

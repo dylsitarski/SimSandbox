@@ -1,0 +1,56 @@
+{
+  "format": 1,
+  "description": "A plugin's spring in a loop with typed equations: one system, solved together.",
+  "agent": true,
+  "plugins": {
+    "first": "spring"
+  },
+  "run": {
+    "dt": 0.01,
+    "t_end": 20
+  },
+  "blocks": [
+    {
+      "name": "spring",
+      "type": "first.spring",
+      "agent": true
+    },
+    {
+      "name": "controller",
+      "type": "eq.equations",
+      "equations": [
+        "# Pushes against the position, a moment late",
+        "input x [m]  # where the mass is",
+        "param gain [1/s^2] = 2  # push for each metre",
+        "param tau [s] = 0.5  # how late it follows",
+        "state z [m] = 0",
+        "dz/dt = (x - z)/tau",
+        "push = -gain*z [m/s^2]"
+      ],
+      "agent": true
+    }
+  ],
+  "connections": [
+    {
+      "from": "spring.x",
+      "to": "controller.x"
+    },
+    {
+      "from": "controller.push",
+      "to": "spring.push"
+    }
+  ],
+  "controls": {
+    "views": [
+      {
+        "type": "plot.xy",
+        "bind": {
+          "x": "t",
+          "y": [
+            "spring.x"
+          ]
+        }
+      }
+    ]
+  }
+}

@@ -8,7 +8,8 @@ use crate::block::{Block, Domain};
 use crate::fusion::GroupSolver;
 use crate::{Result, SimError};
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 /// The method a Block should run, as written in a model file: a method name
 /// plus numeric options, e.g. `rk4` with `substeps = 4`.
@@ -94,6 +95,28 @@ pub struct TypeInfo {
     /// free of the app; a type's, not a built block's, so a draft that does
     /// not build still opens in it. `None`: its parameters.
     pub editor: Option<String>,
+    /// For a type a plugin offers (ADR 0123): what it is made of.
+    pub plugin: Option<PluginType>,
+}
+
+/// A type whose code is a plugin's (ADR 0123 point 7).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct PluginType {
+    /// The package's name and version.
+    pub package: String,
+    /// The file its code is, part of a run's model hash by its contents.
+    pub module: PathBuf,
+    /// What its package's manifest says of the type, which is part of the
+    /// hash too.
+    pub entry: String,
+    /// Its interface as the manifest states it, had without running or
+    /// even finding the code.
+    pub spec: Option<crate::block::BlockSpec>,
+    /// Its method, or `None` for equations, which any of SimSandbox's
+    /// integrates.
+    pub method: Option<crate::block::MethodSpec>,
+    /// Said by `check` of a model that uses it.
+    pub notices: Vec<String>,
 }
 
 impl TypeInfo {
@@ -139,18 +162,26 @@ impl TypeInfo {
 }
 
 /// Builds a Block named `name` from its configuration.
-pub type BlockFactory = fn(name: &str, config: &BlockConfig) -> Result<Box<dyn Block>>;
+pub type BlockFactory = Arc<dyn Fn(&str, &BlockConfig) -> Result<Box<dyn Block>> + Send + Sync>;
+
+/// Registers the types of the plugin package in a folder, each as
+/// `NAME.TYPE` with the short name given (ADR 0123 point 7).
+pub type PluginLoader = fn(&mut Registry, name: &str, folder: &Path) -> Result<()>;
 
 /// Builds the method that advances a fused group (ADR 0023).
 pub type GroupSolverFactory = fn(method: &MethodSettings) -> Result<Box<dyn GroupSolver>>;
 
 /// Maps type names (namespaced by domain, e.g. `eq.lorenz`) to factories,
 /// and domains to the methods that solve their fused groups.
-#[derive(Default)]
+///
+/// Cheap to clone: a model that lists plugins has its types in a copy of
+/// its own (ADR 0123 point 7).
+#[derive(Default, Clone)]
 pub struct Registry {
     factories: BTreeMap<String, BlockFactory>,
-    info: BTreeMap<String, TypeInfo>,
+    info: BTreeMap<String, Arc<TypeInfo>>,
     group_solvers: Vec<(Domain, GroupSolverFactory)>,
+    plugins: Option<PluginLoader>,
 }
 
 impl Registry {
@@ -159,12 +190,30 @@ impl Registry {
     }
 
     /// Register a type. Registering the same name twice is an error.
-    pub fn register(&mut self, type_name: &str, factory: BlockFactory) -> Result<()> {
+    pub fn register(
+        &mut self,
+        type_name: &str,
+        factory: impl Fn(&str, &BlockConfig) -> Result<Box<dyn Block>> + Send + Sync + 'static,
+    ) -> Result<()> {
         if self.factories.contains_key(type_name) {
             return Err(SimError::DuplicateBlockType(type_name.into()));
         }
-        self.factories.insert(type_name.into(), factory);
+        self.factories.insert(type_name.into(), Arc::new(factory));
         Ok(())
+    }
+
+    /// How plugins' types are registered; without it a package's blocks are
+    /// unknown types.
+    pub fn set_plugin_loader(&mut self, loader: PluginLoader) {
+        self.plugins = Some(loader);
+    }
+
+    /// Add the types of the plugin package in `folder`, as `NAME.TYPE`.
+    pub fn add_plugin(&mut self, name: &str, folder: &Path) -> Result<()> {
+        match self.plugins {
+            Some(load) => load(self, name, folder),
+            None => Ok(()),
+        }
     }
 
     /// Describe a registered type (ADR 0039).
@@ -172,13 +221,13 @@ impl Registry {
         if !self.factories.contains_key(type_name) {
             return Err(SimError::UnknownBlockType(type_name.into()));
         }
-        self.info.insert(type_name.into(), info);
+        self.info.insert(type_name.into(), Arc::new(info));
         Ok(())
     }
 
     /// What a type is, if described.
     pub fn info(&self, type_name: &str) -> Option<&TypeInfo> {
-        self.info.get(type_name)
+        self.info.get(type_name).map(Arc::as_ref)
     }
 
     /// A Block of a described type built with its default method and

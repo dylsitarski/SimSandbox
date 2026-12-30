@@ -98,7 +98,7 @@ pub fn sources(d: &Diagram, target: &str) -> Result<Vec<Source>, String> {
         .flat_map(|(_, n)| {
             n.outputs
                 .iter()
-                .filter(|p| p.shape == shape && same_unit(&p.unit, &unit))
+                .filter(|p| p.shape.feeds(&shape) && same_unit(&p.unit, &unit))
                 .map(|p| Source {
                     signal: signal(n, &p.name),
                     unit: p.unit.clone(),
@@ -130,7 +130,7 @@ pub fn pairs(d: &Diagram, from: &str, to: &str) -> Vec<Pair> {
         let mut fits: Vec<&crate::diagram::Port> = src
             .outputs
             .iter()
-            .filter(|p| p.shape == shape && same_unit(&p.unit, &unit))
+            .filter(|p| p.shape.feeds(&shape) && same_unit(&p.unit, &unit))
             .collect();
         fits.sort_by_key(|p| (p.name != name, p.unit != unit));
         for p in fits {

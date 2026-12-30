@@ -1,6 +1,6 @@
 # Plugins
 
-A plugin is a folder that a model lists and uses by a short name ([ADR 0123](../decisions/0123-plugin-manifest-and-contract.md)). **Today it can hold models.** Blocks and views written in code come next ([STATUS](../STATUS.md#next-up)).
+A plugin is a folder that a model lists and uses by a short name ([ADR 0123](../decisions/0123-plugin-manifest-and-contract.md)). It can hold models and **blocks whose code is WebAssembly**, written in C, C++, Rust or another language that compiles to it. Views in code come next ([STATUS](../STATUS.md#next-up)).
 
 ## Using one
 
@@ -10,18 +10,37 @@ Put the plugin's folder beside the model, or anywhere in its project folder ([fi
 {
   "format": 1,
   "plugins": {"sp": "springs"},
-  "blocks": [{"name": "stiff", "model": "sp.damped", "params": {"k": 9.0}}]
+  "blocks": [
+    {"name": "stiff", "model": "sp.damped", "params": {"k": 9.0}},
+    {"name": "coil", "type": "sp.coil", "params": {"k": 4.0}}
+  ]
 }
 ```
 
+A plugin's models are used by `model`, its blocks by `type`.
+
 - The short name (`sp`) is the model's own choice; a name that built-in types start with (`eq`, `input`, `mech` and so on) is refused.
 - `sp.damped` is then used like any model file: wired, given parameters, studied, opened and edited. An edit of the original changes the plugin's file, for every model that uses it; the app asks first.
+- `sp.coil` is a block type like the built-in ones: its ports, parameters, method, labels and pictures come from the plugin's manifest, and are shown even where its code is missing or fails.
 - Models defined in the file see its plugins. A model file it uses lists its own.
 - **In the app:** right-click the diagram, **Add plugin…**, and choose the folder. What it offers is then under **Add block › Plugins**. Save the model first.
-- **In Python:** `m.add_plugin("springs", name="sp")`, then `m.add_model("stiff", model="sp.damped")`.
+- **In Python:** `m.add_plugin("springs", name="sp")`, then `m.add_model("stiff", model="sp.damped")` and `m.add_block("coil", "sp.coil")`.
 - **What it offers:** `simsandbox describe springs`, or `plugins` in a model's `check` report.
 
-Changing a plugin's model changes the hash of the models that use it, so a saved run says so. Changing its description does not.
+Changing a plugin's model or a block's code changes the hash of the models that use it, so a saved run says so. Changing a description does not.
+
+### What its code can do
+
+It is given numbers and gives numbers: no files, network, clock or randomness of the system, so opening a stranger's model is safe and a run gives the same bits on every machine. It can still take long or ask for much memory, so both are limited:
+
+| Limit | Default | Change it |
+| --- | --- | --- |
+| Time of one call | 10 s headless; in the app as long as it needs, with **Stop the plugin** beside a step that runs long | `--plugin-time SECONDS` (0: no limit), or `SIMSANDBOX_PLUGIN_TIME` |
+| Memory of one block | 256 MB | `--plugin-memory MB`, or `SIMSANDBOX_PLUGIN_MEMORY` |
+
+- Reaching a limit fails the step with a reason; it never changes a result.
+- The app's window stops a call that keeps it waiting for more than 5 s, for example while an edit is applied.
+- A block's speed and accuracy labels are its author's words, and the labels' hover text says so. `quantitative` counts only if the plugin has a test that uses the block and says where the expected values come from; else `check` warns and the block counts as qualitative.
 
 ## Making one
 
@@ -57,4 +76,57 @@ springs/
 - `simsandbox plugin test springs` (Python: `test_plugin("springs")`) checks every model and runs every test; exit status 1 if one fails.
 - To open a test in the app when it uses files above its own folder, put `simsandbox.project.json` (`{"format": 1}`) in the package.
 
-The example is [`crates/simsandbox-session/tests/plugins`](../../crates/simsandbox-session/tests/plugins), with a model that uses it.
+## Writing a block
+
+Three examples are in [`examples/plugins`](../../examples/plugins), with [the script that builds them](../../examples/plugins/build.sh): a spring in C (`spring`), a random walk in Rust (`wander`), and SGP4, existing C++ code unchanged (`satellite`).
+
+The manifest says where the code is and what each block is:
+
+```json
+"code": {"wasm": "spring.wasm", "contract": 1},
+"blocks": {
+  "spring": {
+    "summary": "A mass on a spring, pushed by an input.",
+    "inputs": [{"name": "push", "unit": "m/s^2"}],
+    "outputs": [{"name": "x", "unit": "m"}],
+    "states": ["x", "v"],
+    "params": [
+      {"name": "k", "unit": "1/s^2", "default": 4, "range": [0, 20]},
+      {"name": "c", "unit": "1/s", "default": 0.3, "range": [0, 5]},
+      {"name": "x0", "unit": "m", "default": 1, "range": [-2, 2], "role": "start"}
+    ]
+  }
+}
+```
+
+The code reads and writes the lists in that order. `simsandbox plugin header` prints `simsandbox_plugin.h`, and `simsandbox plugin header rust` the file for Rust; each says how to compile:
+
+```c
+#include "simsandbox_plugin.h"
+
+SIMSANDBOX_BLOCK(spring)
+void spring_init(const call *c)    { c->x[0] = c->p[2]; c->x[1] = 0; }
+void spring_rhs(const call *c)     { c->dx[0] = c->x[1];
+                                     c->dx[1] = c->u[0] - c->p[0]*c->x[0] - c->p[1]*c->x[1]; }
+void spring_outputs(const call *c) { c->y[0] = c->x[0]; }
+```
+
+| It declares | Kind | Functions |
+| --- | --- | --- |
+| `states`, no `method` | Equations: SimSandbox integrates them, together with the equations they are wired to | `init`, `rhs`, `outputs` |
+| `states` and a `method` | Steps itself | `init`, `step`, `outputs` |
+| no `states` | A formula | `outputs` |
+
+- **`method`** is `{"name", "speed", "accuracy"}`: `realtime`, `responsive` or `batch`; `qualitative` or `quantitative`.
+- **An output that uses an input at the same instant** lists it: `"reads": ["push"]`. The kernel orders such blocks and solves loops through them.
+- **`size`** makes a port several numbers: `[3]` for a vector, `[64, 64]` for a grid, the first axis varying fastest. A state may be `{"name": "q", "size": 4}`.
+- **Failing:** `simsandbox_fail(c, "the reason")`, then return.
+- **Random numbers:** `simsandbox_unit(c, id, purpose)` in `step`; the same in every run and after a rewind.
+- **Keep nothing between calls** in variables of your own: a rewind would not undo it. Code that cannot give up its state says `"memory": "saved"` and names its `method`; its whole memory is then saved with each snapshot, at least 64 KB each time.
+- **More numbers than fit** (1024 with the call itself): define `SIMSANDBOX_ROOM` before the header.
+
+`plugin test` also repeats 20 steps of every block in a fresh copy, to find one that remembers more than it says, and changes each input, to find an output that reads it without listing it. `check` does the same for the blocks a model uses. Both see only what happens in those steps.
+
+Not in this contract: tables and populations, sizes chosen in the model, events, Jacobians ([ADR 0123](../decisions/0123-plugin-manifest-and-contract.md#13-left-out-of-contract-1)).
+
+The example of a plugin with models only is [`crates/simsandbox-session/tests/plugins`](../../crates/simsandbox-session/tests/plugins), with a model that uses it.

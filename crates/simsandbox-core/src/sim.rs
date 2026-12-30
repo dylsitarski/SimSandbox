@@ -38,11 +38,31 @@ pub struct Snapshot {
     gates: Vec<[f64; 2]>,
     starts: Vec<u64>,
     held: Vec<bool>,
+    /// Per Block: what it keeps beside its state (ADR 0123 point 5), or
+    /// why it could not be had.
+    memories: Vec<Option<Result<Vec<u8>>>>,
 }
 
 /// Whether two runs of numbers are the same, bit for bit.
 fn bits_equal(a: &[f64], b: &[f64]) -> bool {
     a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.to_bits() == y.to_bits())
+}
+
+/// What a fused group's step came to: a loop not solved, else why a
+/// member's equations failed (ADR 0123 point 8), else what the solver
+/// says, which may only be that it met a NaN those gave.
+fn check_step<T>(looped: Option<SimError>, members: &[&dyn Block], done: Result<T>) -> Result<T> {
+    let mut why = None;
+    // Every member is asked, so none keeps an old failure.
+    for b in members {
+        if let Some(e) = b.as_equations().and_then(|eq| eq.failure()) {
+            why.get_or_insert(SimError::Block(e));
+        }
+    }
+    match looped.or(why) {
+        Some(e) => Err(e),
+        None => done,
+    }
 }
 
 /// Which of a Block's outputs a snapshot keeps (ADR 0063).
@@ -407,10 +427,8 @@ impl Unit<'_> {
                     })
                     .collect();
                 let mut step = |t: f64, h: f64, x: &mut [f64]| solver.advance(&rhs, t, h, x);
-                crate::events::advance_located(&mut step, &parts, t0, dt, &mut x)?;
-                if let Some(e) = failed.into_inner() {
-                    return Err(e);
-                }
+                let done = crate::events::advance_located(&mut step, &parts, t0, dt, &mut x);
+                check_step(failed.into_inner(), &group.blocks, done)?;
             }
             for (m, &(_, off)) in members.iter_mut().zip(&plan.members) {
                 let n = m.state.len();
@@ -711,7 +729,19 @@ impl Snapshot {
             .map(|t| t.len() * (t.columns() + 1))
             .sum();
         let populations: usize = self.population_outputs.iter().map(flat).sum();
-        flat(&self.states) + flat(&self.outputs) + flat(&self.params) + tables + populations
+        let memories: usize = self
+            .memories
+            .iter()
+            .flatten()
+            .flatten()
+            .map(|m| m.len().div_ceil(8))
+            .sum();
+        flat(&self.states)
+            + flat(&self.outputs)
+            + flat(&self.params)
+            + tables
+            + populations
+            + memories
     }
 }
 
@@ -878,7 +908,9 @@ impl Simulator {
             .iter()
             .zip(&driven)
             .map(|(b, d)| {
+                // A call may change what a Block with a memory keeps.
                 d.is_empty()
+                    && b.as_memory().is_none()
                     && b.spec()
                         .outputs()
                         .all(|p| p.feedthrough.is_empty() && !p.shape.is_variable())
@@ -1275,10 +1307,8 @@ impl Simulator {
                 .collect();
             let solver = &mut group.solver;
             let mut step = |t: f64, h: f64, x: &mut [f64]| solver.advance(&rhs, t, h, x);
-            crate::events::advance_located(&mut step, &parts, base.t, dt, &mut x)?;
-            if let Some(e) = failed.into_inner() {
-                return Err(e);
-            }
+            let done = crate::events::advance_located(&mut step, &parts, base.t, dt, &mut x);
+            check_step(failed.into_inner(), &inside.blocks, done)?;
             for &(b, off) in &plan.members {
                 let n = self.states[b].len();
                 self.states[b].copy_from_slice(&x[off..off + n]);
@@ -1875,6 +1905,12 @@ impl Simulator {
             gates: self.gates.clone(),
             starts: self.starts.clone(),
             held: self.held.clone(),
+            memories: self
+                .model
+                .blocks
+                .iter()
+                .map(|b| b.as_memory().map(crate::block::Memory::save))
+                .collect(),
         }
     }
 
@@ -1942,6 +1978,12 @@ impl Simulator {
                     }
                     y[at..].copy_from_slice(&rest[from..]);
                 }
+            }
+        }
+        // One that cannot be put back fails at its next step, saying so.
+        for (block, memory) in self.model.blocks.iter().zip(&snap.memories) {
+            if let (Some(m), Some(Ok(bytes))) = (block.as_memory(), memory) {
+                let _ = m.restore(bytes);
             }
         }
         self.population_outputs.clone_from(&snap.population_outputs);

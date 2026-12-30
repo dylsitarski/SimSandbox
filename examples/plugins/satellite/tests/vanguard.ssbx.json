@@ -1,0 +1,42 @@
+{
+  "format": 1,
+  "description": "Vanguard 1 for three days, as the published verification prints it.",
+  "agent": true,
+  "plugins": {
+    "sat": ".."
+  },
+  "run": {
+    "dt": 60,
+    "t_end": 259200
+  },
+  "blocks": [
+    {
+      "name": "vanguard",
+      "type": "sat.sgp4",
+      "agent": true,
+      "notes": {
+        "purpose": "The published case.",
+        "reasons": {
+          "epoch": "As the published case gives it.",
+          "bstar": "As the published case gives it.",
+          "n": "As the published case gives it.",
+          "e": "As the published case gives it.",
+          "i": "As the published case gives it.",
+          "node": "As the published case gives it.",
+          "perigee": "As the published case gives it.",
+          "anomaly": "As the published case gives it."
+        }
+      },
+      "params": {
+        "epoch": 18441.78495062003,
+        "bstar": 2.8098e-05,
+        "n": 0.04722944544077856,
+        "e": 0.1859667,
+        "i": 0.5980929187319208,
+        "node": 6.08638547138321,
+        "perigee": 5.790416027488515,
+        "anomaly": 0.3373093125574321
+      }
+    }
+  ]
+}

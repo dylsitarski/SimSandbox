@@ -11,11 +11,11 @@ authors.workspace = true
 
 [dependencies]
 simsandbox-expr = { path = "../simsandbox-expr" }
-cranelift-codegen = "=0.137.0"
-cranelift-frontend = "=0.137.0"
-cranelift-jit = "=0.137.0"
-cranelift-module = "=0.137.0"
-cranelift-native = "=0.137.0"
+cranelift-codegen = "=0.139.1"
+cranelift-frontend = "=0.139.1"
+cranelift-jit = "=0.139.1"
+cranelift-module = "=0.139.1"
+cranelift-native = "=0.139.1"
 # Loading native code built from typed equations (ADR 0089).
 libloading = "=0.9.1"
 

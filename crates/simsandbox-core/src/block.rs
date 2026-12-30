@@ -4,7 +4,7 @@
 //!
 //! - Every Block implements the required [`Block`] trait, which is enough for
 //!   the co-simulation master to step it as a black box.
-//! - Optional capability traits ([`Equations`], [`Rollback`], [`Derivatives`],
+//! - Optional capability traits ([`Equations`], [`Memory`], [`Derivatives`],
 //!   [`Realtime`], [`GeneratedCode`]) are exposed through the `as_*` accessors. The kernel checks
 //!   them to decide how to schedule a Block, e.g. fusing equation Blocks of the
 //!   same domain into one system.
@@ -22,10 +22,7 @@ use std::time::Duration;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Domain {
     Equations,
-    RigidBody,
     Agents,
-    Fields,
-    Ml,
     External,
 }
 
@@ -78,6 +75,9 @@ pub struct MethodSpec {
     /// communication step and a rate of decay (1/s) it stays stable at;
     /// `None` for methods with no such limit.
     pub stable_to: Option<f64>,
+    /// Its labels are what a plugin's author says (ADR 0123 point 11), not
+    /// SimSandbox's own.
+    pub stated: bool,
 }
 
 impl MethodSpec {
@@ -86,6 +86,7 @@ impl MethodSpec {
             name: name.into(),
             labels: MethodLabels { speed, accuracy },
             stable_to: None,
+            stated: false,
         }
     }
 }
@@ -146,6 +147,17 @@ pub enum AxisLen {
 }
 
 impl Shape {
+    /// Whether an output of this shape feeds an input of `other`: the same,
+    /// or a vector and a line of the same length, which hold the same
+    /// numbers in the same order.
+    pub fn feeds(&self, other: &Shape) -> bool {
+        let line = |s: &Shape| match *s {
+            Shape::Vector(n) => Shape::of_axes(&[n]),
+            s => s,
+        };
+        line(self) == line(other)
+    }
+
     /// The canonical shape over axes of these lengths, the first varying
     /// fastest (ADR 0081): none is a scalar, one or two a grid (a line
     /// when one), more a tensor.
@@ -794,7 +806,7 @@ pub trait Block: Send {
     fn as_equations(&self) -> Option<&dyn Equations> {
         None
     }
-    fn as_rollback(&mut self) -> Option<&mut dyn Rollback> {
+    fn as_memory(&self) -> Option<&dyn Memory> {
         None
     }
     fn as_derivatives(&self) -> Option<&dyn Derivatives> {
@@ -828,12 +840,23 @@ pub trait Equations {
     fn rhs(&self, t: f64, x: &[f64], u: &[f64], p: &[f64], dx: &mut [f64]);
     /// y = g(t, x, u, p)
     fn outputs(&self, t: f64, x: &[f64], u: &[f64], p: &[f64], y: &mut [f64]);
+    /// Why an evaluation since the last call of this failed, once: neither
+    /// `rhs` nor `outputs` can say so (they write NaN), so the kernel asks
+    /// after each step, which then fails (ADR 0123 point 8). `None` for
+    /// equations that cannot fail.
+    fn failure(&self) -> Option<String> {
+        None
+    }
 }
 
-/// Capability: cheap undo of a rejected step (for external Blocks whose state
-/// the kernel does not own).
-pub trait Rollback {
-    fn rollback(&mut self) -> Result<()>;
+/// Capability: the Block keeps something between steps beside its state,
+/// which the kernel saves with every snapshot and puts back on rewind
+/// (ADR 0123 point 5), such as the memory of a code that cannot hand over
+/// its state. `init` starts it afresh. Such a Block gives no
+/// [`Equations`]: solvers evaluate those any number of times a step.
+pub trait Memory {
+    fn save(&self) -> Result<Vec<u8>>;
+    fn restore(&self, memory: &[u8]) -> Result<()>;
 }
 
 /// Capability: Jacobians of the right-hand side, for implicit coupling,

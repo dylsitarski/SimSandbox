@@ -88,7 +88,8 @@ fn the_examples_are_in_the_current_form() {
         let folder = path.parent();
         // Study blocks are registered by the session crate, which checks
         // those examples (`every_example_is_current_and_runs`).
-        if text.contains(r#""type": "study""#) {
+        // So are plugins' blocks (`plugin_blocks.rs` there checks those).
+        if text.contains(r#""type": "study""#) || text.contains(r#""plugins": {"#) {
             continue;
         }
         let loaded = if simsandbox_file::compose::is_composition(&text) {

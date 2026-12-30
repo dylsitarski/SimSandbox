@@ -76,6 +76,7 @@ impl Integrator {
                 Integrator::Rk4 { substeps } => Some(2.785_293_563 * *substeps as f64),
                 _ => None,
             },
+            stated: false,
         }
     }
 

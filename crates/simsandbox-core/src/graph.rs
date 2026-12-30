@@ -309,6 +309,13 @@ impl Model {
                 setting: "start".into(),
                 reason,
             };
+            if self.block(block)?.as_memory().is_some() {
+                return Err(bad(format!(
+                    "{} keeps a memory of its own beside its states: it starts only from its \
+                     parameters",
+                    spec.name
+                )));
+            }
             if s.state.len() != spec.states.len() {
                 return Err(bad(format!(
                     "{} has {} states, not {}",
@@ -381,7 +388,7 @@ impl Model {
         }
         // The same lengths along the same axes in order (ADR 0081); the
         // axes' names belong to each block.
-        if out.shape != inp.shape {
+        if !out.shape.feeds(&inp.shape) {
             return Err(SimError::ShapeMismatch {
                 from: crate::block::describe_shape(&out.shape),
                 to: crate::block::describe_shape(&inp.shape),

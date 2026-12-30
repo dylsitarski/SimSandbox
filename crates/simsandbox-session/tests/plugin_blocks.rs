@@ -1,0 +1,693 @@
+//! Plugins' blocks in WebAssembly (ADR 0123 step 2): the example packages
+//! of `examples/plugins`, and packages written badly on purpose.
+
+use serde_json::{json, Value};
+use simsandbox_core::block::{AccuracyClass, Block, StepIo};
+use simsandbox_core::random;
+use simsandbox_core::reading::{self, Context};
+use simsandbox_core::registry::{BlockConfig, Registry};
+use simsandbox_file::ModelFile;
+use simsandbox_plugins::limits;
+use simsandbox_session::describe::check;
+use simsandbox_session::diagram::{apply_in, Diagram, Edit, Scope};
+use simsandbox_session::examples::registry;
+use simsandbox_session::run::{model_hash, run};
+use simsandbox_session::Session;
+use std::path::{Path, PathBuf};
+
+fn examples() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/plugins")
+}
+
+fn example(name: &str) -> Value {
+    let text = std::fs::read_to_string(examples().join(name)).unwrap();
+    serde_json::from_str(&text).unwrap()
+}
+
+/// Run `f` as for a model saved in `folder`.
+fn within<T>(folder: &Path, f: impl FnOnce() -> T) -> T {
+    reading::with(Context::open(Some(folder), &[]), f)
+}
+
+fn outputs(folder: &Path, v: &Value) -> Vec<(String, Vec<u64>)> {
+    let r = within(folder, || run(&v.to_string(), &registry(), None, None)).unwrap();
+    r.outputs
+        .into_iter()
+        .map(|o| (o.name, o.values.iter().map(|x| x.to_bits()).collect()))
+        .collect()
+}
+
+fn of(outputs: &[(String, Vec<u64>)], name: &str) -> Vec<u64> {
+    let found = outputs.iter().find(|o| o.0 == name);
+    found.unwrap_or_else(|| panic!("no {name}")).1.clone()
+}
+
+/// The registry with the package in `folder` as `p`.
+fn with_package(folder: &Path) -> Registry {
+    let mut r = registry();
+    r.add_plugin("p", folder).unwrap();
+    r
+}
+
+fn outputs_at(b: &dyn Block, t: f64, p: &[f64]) -> Result<Vec<f64>, String> {
+    let mut y = vec![0.0; b.spec().output_len()];
+    let io = StepIo {
+        params: p,
+        inputs: &[],
+        state: &mut [],
+        outputs: &mut y,
+        tables: &mut [],
+        population_inputs: &[],
+        population_outputs: &mut [],
+    };
+    b.compute_outputs(t, io).map_err(|e| e.to_string())?;
+    Ok(y)
+}
+
+/// Existing code, unchanged, gives the results published with it: every
+/// verification satellite, to the digits printed.
+#[test]
+fn sgp4_gives_its_published_results() {
+    let cases: Vec<Value> = serde_json::from_str(include_str!("sgp4-verification.json")).unwrap();
+    let folder = examples().join("satellite");
+    let b = within(&folder, || {
+        with_package(&folder).build("p.sgp4", "s", &BlockConfig::default())
+    })
+    .unwrap();
+    let (mut worst, mut rows) = ([0.0f64; 2], 0);
+    for c in &cases {
+        let p: Vec<f64> = serde_json::from_value(c["params"].clone()).unwrap();
+        // Its elements are impossible: the code says so, and the published
+        // file repeats the line before.
+        if c["satellite"] == 33334 {
+            let e = outputs_at(&*b, 0.0, &p).unwrap_err();
+            assert!(e.contains("s: SGP4: the eccentricity"), "{e}");
+            continue;
+        }
+        for row in c["rows"].as_array().unwrap() {
+            let row: Vec<f64> = serde_json::from_value(row.clone()).unwrap();
+            let y = outputs_at(&*b, row[0] * 60.0, &p).unwrap();
+            for k in 0..6 {
+                let d = (y[k] - row[k + 1]).abs();
+                assert!(d.is_finite(), "{} at {}", c["satellite"], row[0]);
+                worst[k / 3] = worst[k / 3].max(d);
+            }
+            rows += 1;
+        }
+    }
+    assert!(
+        rows > 150 && worst[0] < 1e-6 && worst[1] < 1e-8,
+        "{worst:?}"
+    );
+}
+
+/// The same bits on every system: CI runs this on each.
+#[test]
+fn results_are_the_same_bits_everywhere() {
+    let hash = |model: &str, names: &[&str]| {
+        let all = outputs(&examples(), &example(model));
+        let bytes = names
+            .iter()
+            .flat_map(|n| of(&all, n))
+            .flat_map(u64::to_le_bytes);
+        // FNV-1a.
+        bytes.fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
+            (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
+        })
+    };
+    assert_eq!(
+        [
+            hash("spring.ssbx.json", &["spring.x", "controller.push"]),
+            hash("satellite.ssbx.json", &["vanguard.r", "vanguard.v"]),
+            hash("wander.ssbx.json", &["particle.x", "particle.y"]),
+        ],
+        [
+            1614835487887800651,
+            2531887920900869618,
+            2358299694093966504
+        ]
+    );
+}
+
+/// A plugin's equations are fused with typed ones: the bits of the same
+/// spring written as typed equations.
+#[test]
+fn a_plugins_equations_are_solved_with_their_neighbours() {
+    let plugin = example("spring.ssbx.json");
+    let mut typed = plugin.clone();
+    typed["blocks"][0] = json!({"name": "spring", "type": "eq.equations", "equations": [
+        "input push [m/s^2]", "param k [1/s^2] = 4", "param c [1/s] = 0.3",
+        "state x [m] = 1", "state v [m/s] = 0", "dx/dt = v", "dv/dt = push - k*x - c*v"]});
+    let s = within(&examples(), || {
+        Session::load("spring", &plugin.to_string(), &registry())
+    })
+    .unwrap();
+    let labels = s.labels().unwrap();
+    assert!(labels.held.is_empty(), "no wire is held over the step");
+    assert!(labels.stated.is_empty(), "its method is SimSandbox's");
+    for method in ["rk4", "trbdf2", "dopri5"] {
+        let with = |mut v: Value| {
+            for b in v["blocks"].as_array_mut().unwrap() {
+                b["method"] = json!({"name": method});
+            }
+            outputs(&examples(), &v)
+        };
+        let (a, b) = (with(plugin.clone()), with(typed.clone()));
+        for n in ["spring.x", "controller.push"] {
+            assert_eq!(of(&a, n), of(&b, n), "{n} by {method}");
+        }
+    }
+}
+
+/// A plugin draws the kernel's own random numbers.
+#[test]
+fn a_plugins_random_draws_are_the_kernels() {
+    let got = of(
+        &outputs(&examples(), &example("wander.ssbx.json")),
+        "particle.x",
+    );
+    let stream = random::stream(1, "particle");
+    let spread = (2.0f64 * 1.0 * 0.01).sqrt();
+    let mut x = 0.0f64;
+    let mut want = vec![x.to_bits()];
+    for step in 0..got.len() as u64 - 1 {
+        let d = random::Draws::new(stream, step, 0);
+        x += spread * (0..12).fold(-6.0, |s, k| s + d.unit(k));
+        want.push(x.to_bits());
+    }
+    assert_eq!(got, want);
+}
+
+/// A package `name` of one block, `b`, whose module is `functions` of a
+/// WebAssembly text with a memory: the call is `(local.get 0)`, its lists'
+/// pointers at 40 (p), 44 (u), 48 (x), 52 (dx) and 56 (y).
+fn package(name: &str, block: Value, functions: &str) -> PathBuf {
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join("plugin-blocks")
+        .join(name);
+    std::fs::create_dir_all(&folder).unwrap();
+    write_module(&folder, functions);
+    let m = json!({"format": 1, "name": name, "version": "1", "summary": "Made for a test.",
+        "license": "MIT", "code": {"wasm": "b.wasm", "contract": 1}, "blocks": {"b": block}});
+    std::fs::write(folder.join("plugin.json"), m.to_string()).unwrap();
+    folder
+}
+
+fn write_module(folder: &Path, functions: &str) {
+    let text = format!(
+        r#"(module (memory (export "memory") 2) (global $kept (mut f64) (f64.const 0))
+           (func (export "simsandbox_memory") (param i32) (result i32) (i32.const 65536))
+           (data (i32.const 16) "too cold\00") {functions})"#
+    );
+    std::fs::write(folder.join("b.wasm"), wat::parse_str(text).unwrap()).unwrap();
+}
+
+/// A block that steps itself: `step` its step, its output its state.
+fn stepping(name: &str, more: Value, step: &str) -> PathBuf {
+    let mut block = json!({"summary": "Steps itself.", "outputs": [{"name": "y"}], "states": ["x"],
+        "method": {"name": "own", "speed": "realtime", "accuracy": "qualitative"}});
+    for (k, v) in more.as_object().unwrap() {
+        block[k] = v.clone();
+    }
+    package(
+        name,
+        block,
+        &format!("{SHOWS} {STARTS} (func (export \"b_step\") (param i32) {step})"),
+    )
+}
+
+const SHOWS: &str = r#"(func (export "b_outputs") (param i32)
+    (f64.store (i32.load offset=56 (local.get 0)) (f64.load (i32.load offset=48 (local.get 0)))))"#;
+const STARTS: &str = r#"(func (export "b_init") (param i32))"#;
+
+/// Counts its calls, at an address of its memory, and gives the count.
+const COUNTS: &str = "(f64.store (i32.const 0) (f64.add (f64.load (i32.const 0)) (f64.const 1)))
+    (f64.store (i32.load offset=48 (local.get 0)) (f64.load (i32.const 0)))";
+
+/// A model of the block of `package`, beside it.
+fn model_of(package: &Path) -> Value {
+    json!({"format": 1, "plugins": {"p": package.file_name().unwrap().to_str().unwrap()},
+           "run": {"dt": 0.1, "t_end": 1}, "blocks": [{"name": "it", "type": "p.b"}]})
+}
+
+fn beside(package: &Path) -> &Path {
+    package.parent().unwrap()
+}
+
+/// The first error `check` gives of the block of `package`.
+fn error(package: &Path) -> String {
+    let r = within(beside(package), || {
+        check(&model_of(package).to_string(), &registry())
+    });
+    assert_eq!(r["ok"], false, "{r}");
+    r["errors"][0]["message"].as_str().unwrap().into()
+}
+
+fn run_error(package: &Path) -> String {
+    within(beside(package), || {
+        run(&model_of(package).to_string(), &registry(), None, None)
+    })
+    .map(drop)
+    .expect_err("it fails")
+}
+
+#[test]
+fn a_block_that_remembers_is_found() {
+    let e = error(&stepping("remembers", json!({}), COUNTS));
+    assert!(e.contains("step 2 repeated in a fresh copy"), "{e}");
+    let saved = json!({"memory": "saved"});
+    let p = stepping("remembers-and-says-so", saved.clone(), COUNTS);
+    let r = within(beside(&p), || check(&model_of(&p).to_string(), &registry()));
+    assert_eq!(r["ok"], true, "{r}");
+    // What a module keeps outside its memory cannot be saved.
+    let global = "(global.set $kept (f64.add (global.get $kept) (f64.const 1)))
+        (f64.store (i32.load offset=48 (local.get 0)) (global.get $kept))";
+    let e = error(&stepping("remembers-elsewhere", saved, global));
+    assert!(e.contains("not in its globals"), "{e}");
+}
+
+/// ADR 0123 point 5: the memory is saved with each snapshot.
+#[test]
+fn a_saved_memory_is_rewound_and_started_again() {
+    let p = stepping("rewound", json!({"memory": "saved"}), COUNTS);
+    let mut m = model_of(&p);
+    m["run"]["t_end"] = json!(10);
+    m["controls"] = json!({"recorder": {}});
+    let mut s = within(beside(&p), || {
+        Session::load("m", &m.to_string(), &registry())
+    })
+    .unwrap();
+    let last = |s: &Session| {
+        let h = s.signals();
+        let y = h.resolve("it.y").unwrap();
+        h.value(y, h.len() - 1)
+    };
+    s.run_until(4.0).unwrap();
+    assert_eq!(last(&s), 40.0);
+    s.rewind_to(1.0);
+    assert_eq!(last(&s), 10.0);
+    s.run_until(4.0).unwrap();
+    assert_eq!(last(&s), 40.0);
+    s.restart().unwrap();
+    s.run_until(1.0).unwrap();
+    assert_eq!(last(&s), 10.0);
+}
+
+#[test]
+fn runs_rewound_give_the_same_bits() {
+    for (model, signal) in [("spring", "spring.x"), ("wander", "particle.x")] {
+        let mut v = example(&format!("{model}.ssbx.json"));
+        v["controls"]["recorder"] = json!({});
+        let mut s = within(&examples(), || {
+            Session::load("s", &v.to_string(), &registry())
+        })
+        .unwrap();
+        let end = |s: &Session| {
+            let h = s.signals();
+            let x = h.resolve(signal).unwrap();
+            h.value(x, h.len() - 1).to_bits()
+        };
+        s.run_until(4.0).unwrap();
+        let first = end(&s);
+        s.rewind_to(1.0);
+        s.run_until(4.0).unwrap();
+        assert_eq!(end(&s), first, "{model}");
+    }
+}
+
+#[test]
+fn a_block_that_hangs_or_crashes_fails_with_a_reason() {
+    limits::cap_this_thread(0.5);
+    let e = run_error(&stepping("hangs", json!({}), "(loop (br 0))"));
+    limits::cap_this_thread(0.0);
+    assert!(
+        e.contains("it: b_step: stopped: one call took more than 0.5 s"),
+        "{e}"
+    );
+    // From outside, whatever its limit; here, as it stops every call.
+    let p = stepping("stopped", json!({}), "(loop (br 0))");
+    // The last call is no longer seen running.
+    while limits::running().is_some() {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let e = std::thread::scope(|s| {
+        let run = s.spawn(|| run_error(&p));
+        while limits::running().is_none_or(|t| t < 0.2) {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        limits::stop();
+        run.join().unwrap()
+    });
+    assert!(e.ends_with("b_step: stopped"), "by its limit: {e}");
+    let e = run_error(&stepping("crashes", json!({}), "unreachable"));
+    assert!(e.contains("unreachable"), "{e}");
+    let outside = "(f64.store (i32.const 131072) (f64.const 1))";
+    let e = run_error(&stepping("outside", json!({}), outside));
+    assert!(e.contains("out of bounds"), "{e}");
+    // More memory than allowed is not given: the module is told so.
+    let greedy = "(if (i32.ne (memory.grow (i32.const 4096)) (i32.const -1)) (then unreachable))";
+    let p = stepping("greedy", json!({}), greedy);
+    outputs(beside(&p), &model_of(&p));
+}
+
+/// Equations cannot fail in the kernel's inner loop: the step says why
+/// (ADR 0123 point 8), alone or fused.
+#[test]
+fn equations_that_fail_give_their_reason() {
+    // Fails below 0.5: writes where the reason is, "too cold", to the call.
+    let functions = format!(
+        r#"{SHOWS} (func (export "b_init") (param i32)
+             (f64.store (i32.load offset=48 (local.get 0)) (f64.const 1)))
+           (func (export "b_rhs") (param i32)
+             (if (f64.lt (f64.load (i32.load offset=48 (local.get 0))) (f64.const 0.5))
+               (then (i32.store offset=4 (local.get 0) (i32.const 16))))
+             (f64.store (i32.load offset=52 (local.get 0)) (f64.const -1)))"#
+    );
+    let block = json!({"summary": "Cools.", "outputs": [{"name": "y"}], "states": ["x"]});
+    let p = package("cools", block, &functions);
+    let alone = model_of(&p);
+    let mut fused = alone.clone();
+    fused["blocks"].as_array_mut().unwrap().push(
+        json!({"name": "reads", "type": "eq.equations", "equations": ["input a", "state z = 0", "dz/dt = a"]}),
+    );
+    fused["connections"] = json!([{"from": "it.y", "to": "reads.a"}]);
+    for (v, method) in [
+        (&alone, "rk4"),
+        (&fused, "rk4"),
+        (&fused, "dopri5"),
+        (&fused, "trbdf2"),
+    ] {
+        let mut v = v.clone();
+        for b in v["blocks"].as_array_mut().unwrap() {
+            b["method"] = json!({"name": method});
+        }
+        let e = within(beside(&p), || run(&v.to_string(), &registry(), None, None));
+        let e = e.map(drop).expect_err("it fails");
+        assert!(e.contains("it: too cold"), "{method}: {e}");
+    }
+}
+
+#[test]
+fn an_input_read_and_not_listed_is_found() {
+    let block = |reads: Value| {
+        json!({"summary": "Passes on.", "inputs": [{"name": "u"}],
+               "outputs": [{"name": "y", "reads": reads}]})
+    };
+    let passes = r#"(func (export "b_outputs") (param i32)
+        (f64.store (i32.load offset=56 (local.get 0)) (f64.load (i32.load offset=44 (local.get 0)))))"#;
+    let with = |name: &str, reads: Value| {
+        let p = package(name, block(reads), passes);
+        let r = simsandbox_session::plugins::test(&p, &registry());
+        (r["ok"] == true, r["blocks"]["b"]["errors"].to_string())
+    };
+    let (ok, errors) = with("reads-quietly", json!([]));
+    assert!(
+        !ok && errors.contains("output y changes at once with its input u"),
+        "{errors}"
+    );
+    assert_eq!(with("reads-openly", json!(["u"])), (true, "[]".into()));
+}
+
+/// `quantitative` counts with a test that uses the block (ADR 0123 point
+/// 11), and the labels say whose words they are.
+#[test]
+fn labels_are_earned() {
+    let method = json!({"method": {"name": "own", "speed": "batch", "accuracy": "quantitative"}});
+    let p = stepping("labelled", method, "");
+    let loaded = || {
+        within(beside(&p), || {
+            Session::load("m", &model_of(&p).to_string(), &registry())
+        })
+        .unwrap()
+    };
+    let s = loaded();
+    assert_eq!(
+        s.labels().unwrap().labels.accuracy,
+        AccuracyClass::Qualitative
+    );
+    assert_eq!(s.labels().unwrap().stated, ["it"]);
+    let warned = |s: &Session| {
+        s.warnings
+            .iter()
+            .any(|w| w.contains("counts as qualitative"))
+    };
+    assert!(warned(&s), "{:?}", s.warnings);
+    // A test that uses the block.
+    let path = p.join("plugin.json");
+    let mut m: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    m["tests"] = json!([{"model": "rests.ssbx.json", "source": "it stays where it is",
+        "expect": [{"signal": "it.y", "value": 0, "tolerance": 0}]}]);
+    std::fs::write(&path, m.to_string()).unwrap();
+    let mut test = model_of(&p);
+    test["plugins"]["p"] = json!(".");
+    std::fs::write(p.join("rests.ssbx.json"), test.to_string()).unwrap();
+    let s = loaded();
+    assert_eq!(
+        s.labels().unwrap().labels.accuracy,
+        AccuracyClass::Quantitative
+    );
+    assert!(!warned(&s));
+    let report = simsandbox_session::plugins::test(&p, &registry());
+    assert_eq!(report["ok"], true, "{report}");
+}
+
+/// ADR 0123 point 6: what a model uses of a package is in its hash.
+#[test]
+fn the_hash_follows_the_code_and_not_the_words() {
+    let p = stepping(
+        "hashed",
+        json!({"params": [{"name": "a", "default": 1, "range": [0, 2]}]}),
+        "",
+    );
+    let hash = || {
+        let r = within(beside(&p), || model_hash(&model_of(&p).to_string()));
+        r.unwrap()
+    };
+    let path = p.join("plugin.json");
+    let text = std::fs::read_to_string(&path).unwrap();
+    let first = hash();
+    let change = |from: &str, to: &str| {
+        assert!(text.contains(from));
+        std::fs::write(&path, text.replace(from, to)).unwrap();
+        hash()
+    };
+    assert_eq!(change("Steps itself.", "Steps by itself."), first);
+    assert_ne!(change("\"default\":1", "\"default\":1.5"), first);
+    std::fs::write(&path, &text).unwrap();
+    assert_eq!(hash(), first);
+    write_module(
+        &p,
+        &format!("{SHOWS} {STARTS} (func (export \"b_step\") (param i32) (nop))"),
+    );
+    assert_ne!(hash(), first);
+}
+
+/// Two used models may call different packages by one name.
+#[test]
+fn used_models_keep_their_own_plugins() {
+    let set = |v: &str| format!("(f64.store (i32.load offset=48 (local.get 0)) (f64.const {v}))");
+    let one = stepping("one", json!({}), &set("1"));
+    let two = stepping("two", json!({}), &set("2"));
+    let folder = beside(&one);
+    for p in [&one, &two] {
+        let mut m = model_of(p);
+        m["outputs"] = json!([{"name": "y", "from": "it.y"}]);
+        let name = p.file_name().unwrap().to_str().unwrap();
+        std::fs::write(folder.join(format!("uses-{name}.ssbx.json")), m.to_string()).unwrap();
+    }
+    for clock in [json!("shared"), Value::Null] {
+        let mut m = json!({"format": 1, "plugins": {"p": "two"}, "run": {"dt": 0.1, "t_end": 1},
+            "blocks": [{"name": "a", "file": "uses-one.ssbx.json"},
+                       {"name": "b", "file": "uses-two.ssbx.json"},
+                       {"name": "c", "type": "p.b"}]});
+        if !clock.is_null() {
+            for k in 0..2 {
+                m["blocks"][k]["clock"] = clock.clone();
+            }
+        }
+        let r = within(folder, || check(&m.to_string(), &registry()));
+        assert_eq!(r["ok"], true, "{r}");
+        let s = within(folder, || {
+            let mut s = Session::load("m", &m.to_string(), &registry())?;
+            s.run_until(1.0).map_err(|e| e.to_string())?;
+            Ok::<_, String>(s)
+        })
+        .unwrap();
+        let h = s.signals();
+        let last = |n: &str| h.value(h.resolve(n).unwrap(), h.len() - 1);
+        assert_eq!(
+            [last("a/it.y"), last("b/it.y"), last("c.y")],
+            [1.0, 2.0, 2.0],
+            "{clock}"
+        );
+        let d = within(folder, || {
+            Diagram::new(
+                &ModelFile::from_json(&m.to_string()).unwrap().0,
+                &registry(),
+            )
+        });
+        assert!(d
+            .nodes
+            .iter()
+            .all(|n| n.error.is_none() && n.outputs.len() == 1));
+    }
+}
+
+/// A study runs a model with a plugin's block as any other.
+#[test]
+fn a_study_varies_a_plugins_block() {
+    let mut m = example("spring.ssbx.json");
+    m["run"]["t_end"] = json!(2);
+    m.as_object_mut().unwrap().remove("controls");
+    let folder = examples();
+    let end = |k: f64| {
+        let mut one = m.clone();
+        one["blocks"][0]["params"] = json!({"k": k});
+        *of(&outputs(&folder, &one), "spring.x").last().unwrap()
+    };
+    let study = json!({"format": 1, "plugins": m["plugins"], "models": {"spring": m},
+        "run": {"dt": 0.01, "t_end": 1}, "blocks": [{"name": "sweep", "type": "study",
+            "model": "spring", "sample": {"design": "grid",
+                "params": [{"param": "spring.k", "range": [1, 9], "points": 2}],
+                "reduce": {"x": "final(spring.x)"}}}]});
+    let got = of(&outputs(&folder, &study), "sweep.x");
+    assert_eq!(got[..2], [end(1.0), end(9.0)]);
+}
+
+/// A model whose plugin's code is missing is shown in full; only running
+/// it is refused (ADR 0123 point 12).
+#[test]
+fn a_model_without_its_module_still_shows() {
+    let p = stepping(
+        "missing",
+        json!({"inputs": [{"name": "u", "unit": "m"}]}),
+        "",
+    );
+    std::fs::remove_file(p.join("b.wasm")).unwrap();
+    let e = error(&p);
+    assert!(e.contains("b.wasm"), "{e}");
+    let d = within(beside(&p), || {
+        let f = ModelFile::from_json(&model_of(&p).to_string()).unwrap().0;
+        Diagram::new(&f, &registry())
+    });
+    let n = &d.nodes[0];
+    assert!(n.error.as_ref().is_some_and(|e| e.contains("b.wasm")));
+    assert_eq!(
+        (n.inputs[0].name.as_str(), n.outputs[0].name.as_str()),
+        ("u", "y")
+    );
+    let v = simsandbox_session::plugins::describe_folder(&p).unwrap();
+    assert_eq!(v["blocks"]["b"]["interface"]["ports"][0]["unit"], "m");
+    assert_eq!(v["blocks"]["b"]["methods"][0]["name"], "own");
+}
+
+#[test]
+fn a_block_is_added_from_its_plugin() {
+    within(&examples(), || {
+        let r = registry();
+        let text = r#"{"format": 1, "plugins": {"sat": "satellite"}, "blocks": []}"#;
+        let mut f = ModelFile::from_json(text).unwrap().0;
+        let offers = Diagram::new(&f, &r).plugin_offers;
+        let names: Vec<&str> = offers.iter().map(|(n, _)| n.as_str()).collect();
+        assert_eq!(names, ["sat.sgp4", "sat.orbit"]);
+        for type_name in ["sat.sgp4", "sat.orbit"] {
+            let e = Edit::Add {
+                type_name: type_name.into(),
+                at: [0.0, 0.0],
+            };
+            apply_in(&mut f, &Scope::Model, &r, &e).unwrap();
+        }
+        assert_eq!(f.blocks[0].type_name, "sat.sgp4");
+        assert_eq!(f.blocks[1].model.as_deref(), Some("sat.orbit"));
+        let report = check(&f.to_json(), &r);
+        assert_eq!(report["ok"], true, "{report}");
+    });
+}
+
+#[test]
+fn a_module_is_given_nothing_and_must_hold_its_functions() {
+    let p = stepping("asks", json!({}), "");
+    let asks = r#"(module (import "wasi" "clock" (func (result f64))))"#;
+    std::fs::write(p.join("b.wasm"), wat::parse_str(asks).unwrap()).unwrap();
+    assert!(error(&p).contains("given nothing"), "{}", error(&p));
+    write_module(&p, STARTS);
+    let e = error(&p);
+    assert!(e.contains("no function 'b_step'"), "{e}");
+    std::fs::write(p.join("b.wasm"), "not code").unwrap();
+    assert!(error(&p).contains("not a WebAssembly module"));
+    // Outside the project it is not read (ADR 0092).
+    let mut m = model_of(&stepping("elsewhere", json!({}), ""));
+    m["plugins"]["p"] = json!("../elsewhere");
+    let r = within(&p, || check(&m.to_string(), &registry()));
+    assert!(r["errors"][0]["message"]
+        .as_str()
+        .unwrap()
+        .contains("may not be read"));
+}
+
+#[test]
+fn a_manifest_s_mistakes_are_told_where_they_are() {
+    let p = stepping("mistakes", json!({}), "");
+    let path = p.join("plugin.json");
+    let good: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    let block = |change: &dyn Fn(&mut Value)| {
+        let mut m = good.clone();
+        change(&mut m);
+        std::fs::write(&path, m.to_string()).unwrap();
+        let e = error(&p);
+        std::fs::write(&path, good.to_string()).unwrap();
+        e
+    };
+    type Change<'a> = &'a dyn Fn(&mut Value);
+    let cases: [(Change, &str); 8] = [
+        (
+            &|m| m["blocks"]["b"]["outputs"][0]["unit"] = json!("parsnip"),
+            "blocks.b.outputs[0].unit",
+        ),
+        (
+            &|m| m["blocks"]["b"]["outputs"] = json!([]),
+            "blocks.b.outputs",
+        ),
+        (
+            &|m| m["blocks"]["b"]["outputs"][0]["reads"] = json!(["w"]),
+            "no input 'w'",
+        ),
+        (
+            &|m| m["blocks"]["b"]["method"]["accuracy"] = json!("verified"),
+            "cannot be declared",
+        ),
+        (&|m| m["blocks"]["b"]["colour"] = json!("red"), "colour"),
+        (&|m| m["code"]["contract"] = json!(2), "code.contract"),
+        (&|m| m["views"] = json!({}), "not built yet"),
+        (
+            &|m| {
+                m["blocks"]["c"] = m["blocks"]["b"].take();
+                m["blocks"].as_object_mut().unwrap().remove("b");
+            },
+            "offers no block 'b' (it offers: c)",
+        ),
+    ];
+    for (change, said) in cases {
+        let e = block(change);
+        assert!(e.contains(said), "{said}: {e}");
+    }
+}
+
+#[test]
+fn every_example_is_checked_and_its_tests_pass() {
+    for name in ["spring", "satellite", "wander"] {
+        let r = simsandbox_session::plugins::test(&examples().join(name), &registry());
+        assert_eq!(r["ok"], true, "{r}");
+        assert_eq!(r["warnings"], json!([]), "{name}");
+        let model = std::fs::read_to_string(examples().join(format!("{name}.ssbx.json"))).unwrap();
+        let r = within(&examples(), || {
+            simsandbox_session::describe::check_with(&model, &registry(), true)
+        });
+        assert_eq!(
+            (&r["ok"], &r["warnings"]),
+            (&json!(true), &json!([])),
+            "{r}"
+        );
+        assert_eq!(r["conversions"], json!([]), "{name}");
+    }
+}

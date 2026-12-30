@@ -53,6 +53,7 @@ impl Convert {
             method: MethodSpec {
                 name: EXACT.into(),
                 stable_to: None,
+                stated: false,
                 labels: MethodLabels {
                     speed: SpeedClass::RealTime,
                     // Exact, but Verified is earned per case (ADR 0061).

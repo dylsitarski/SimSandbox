@@ -1,8 +1,8 @@
 use crate::integrators::Integrator;
 use simsandbox_core::block::{
-    Block, BlockSpec, Equations, GeneratedCode, MethodSpec, StepContext, StepIo,
+    Block, BlockSpec, Equations, GeneratedCode, MethodSpec, Pictures, StepContext, StepIo,
 };
-use simsandbox_core::Result;
+use simsandbox_core::{Result, SimError};
 
 /// A model definition in the equation domain: equations plus metadata.
 ///
@@ -29,6 +29,17 @@ pub trait OdeSystem: Equations + Send {
     fn as_generated_code(&self) -> Option<&dyn GeneratedCode> {
         None
     }
+
+    /// The pictures it offers ([`Block::as_pictures`]).
+    fn as_pictures(&self) -> Option<&dyn Pictures> {
+        None
+    }
+}
+
+/// Why `system` failed since it was last asked, as an error: its methods
+/// cannot say so themselves ([`Equations::failure`]).
+fn checked(system: &dyn OdeSystem) -> Result<()> {
+    system.failure().map_or(Ok(()), |e| Err(SimError::Block(e)))
 }
 
 /// An [`OdeSystem`] computed by a chosen [`Integrator`]: a kernel Block.
@@ -75,7 +86,7 @@ impl Block for OdeBlock {
 
     fn init(&mut self, params: &[f64], state: &mut [f64]) -> Result<()> {
         self.system.initial_state(params, state);
-        Ok(())
+        checked(self.system.as_ref())
     }
 
     fn initial_params(&self, state: &[f64], params: &[f64]) -> Option<Vec<f64>> {
@@ -88,24 +99,28 @@ impl Block for OdeBlock {
         let sys = self.system.as_ref();
         let f = |t: f64, x: &[f64], dx: &mut [f64]| sys.rhs(t, x, io.inputs, io.params, dx);
         let structure = || sys.sparsity();
-        self.integrator.advance_in(
+        let done = self.integrator.advance_in(
             &f,
             ctx.t,
             ctx.dt,
             io.state,
             &mut self.workspace,
             Some(&structure),
-        )?;
+        );
+        // Before what the solver says, which may only be that it met the
+        // NaN a failed evaluation gives.
+        checked(sys)?;
+        done?;
         // With the inputs held over the step; the master then makes
         // feedthrough outputs consistent (ADR 0040).
         sys.outputs(ctx.t + ctx.dt, io.state, io.inputs, io.params, io.outputs);
-        Ok(())
+        checked(sys)
     }
 
     fn compute_outputs(&self, t: f64, io: StepIo<'_>) -> Result<()> {
         self.system
             .outputs(t, io.state, io.inputs, io.params, io.outputs);
-        Ok(())
+        checked(self.system.as_ref())
     }
 
     fn as_equations(&self) -> Option<&dyn Equations> {
@@ -114,6 +129,10 @@ impl Block for OdeBlock {
 
     fn as_generated_code(&self) -> Option<&dyn GeneratedCode> {
         self.system.as_generated_code()
+    }
+
+    fn as_pictures(&self) -> Option<&dyn Pictures> {
+        self.system.as_pictures()
     }
 }
 

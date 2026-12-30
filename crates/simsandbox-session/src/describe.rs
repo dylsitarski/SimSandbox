@@ -97,7 +97,10 @@ pub fn labels(l: MethodLabels) -> Value {
 
 /// A Block's interface: ports, parameters, states and tables.
 pub fn block(b: &dyn Block) -> Value {
-    let s = b.spec();
+    interface(b.spec())
+}
+
+fn interface(s: &simsandbox_core::block::BlockSpec) -> Value {
     json!({
         "domain": format!("{:?}", s.domain),
         // What the block is (ADR 0109): a typed-equations block's leading
@@ -140,6 +143,7 @@ pub fn block_type(r: &Registry, name: &str) -> Value {
     let Some(info) = r.info(name) else {
         return json!({"type": name, "summary": "(not described)"});
     };
+    let plugin = info.plugin.as_ref();
     let methods: Vec<Value> = info
         .methods
         .iter()
@@ -150,10 +154,17 @@ pub fn block_type(r: &Registry, name: &str) -> Value {
                 update: None,
                 ..Default::default()
             };
-            let labels = r
-                .build(name, "example", &config)
-                .ok()
-                .map(|b| b.method().labels);
+            // A plugin's from its manifest, its code not run (ADR 0123).
+            let labels = match plugin {
+                Some(p) => p.method.as_ref().map(|m| m.labels).or_else(|| {
+                    let i = simsandbox_eq::Integrator::from_settings(&config.method);
+                    i.ok().map(|i| i.labels())
+                }),
+                None => r
+                    .build(name, "example", &config)
+                    .ok()
+                    .map(|b| b.method().labels),
+            };
             json!({
                 "name": m,
                 "options": options,
@@ -186,6 +197,14 @@ pub fn block_type(r: &Registry, name: &str) -> Value {
         v["note"] = json!(
             "Reads the files these settings name, from the model's folder: its outputs come from the file."
         );
+    }
+    if let Some(p) = plugin {
+        v["plugin"] = json!(p.package);
+        v["interface"] = p.spec.as_ref().map_or(Value::Null, interface);
+        if !p.notices.is_empty() {
+            v["notices"] = json!(p.notices);
+        }
+        return v;
     }
     if let Ok(b) = r.example(name) {
         v["interface"] = block(b.as_ref());
@@ -434,6 +453,20 @@ pub fn files_read(text: &str, r: &Registry) -> reading::Reads {
 }
 
 fn check_loading(text: &str, r: &Registry) -> Value {
+    // What its plugins' blocks do that their manifests cannot show
+    // (ADR 0123 points 3 and 5).
+    let mut report = check_file(text, r);
+    if report["ok"] == true {
+        let wrong = crate::plugins::misbehaving(text, r);
+        if !wrong.is_empty() {
+            report["ok"] = json!(false);
+            report["errors"] = json!(wrong);
+        }
+    }
+    report
+}
+
+fn check_file(text: &str, r: &Registry) -> Value {
     if simsandbox_file::compose::is_composition(text) {
         return crate::compose::check(text, r);
     }

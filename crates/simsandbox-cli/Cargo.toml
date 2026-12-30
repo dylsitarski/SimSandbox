@@ -18,6 +18,7 @@ simsandbox-core = { path = "../simsandbox-core" }
 simsandbox-agents = { path = "../simsandbox-agents" }
 simsandbox-compiled = { path = "../simsandbox-compiled" }
 simsandbox-file = { path = "../simsandbox-file" }
+simsandbox-plugins = { path = "../simsandbox-plugins" }
 simsandbox-session = { path = "../simsandbox-session" }
 serde_json = "1"
 

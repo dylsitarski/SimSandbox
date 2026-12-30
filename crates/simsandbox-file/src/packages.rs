@@ -2,13 +2,20 @@
 //! listed by a model under a short name (`"plugins": {"sat":
 //! "plugins/satellite"}`). What a package offers is `sat.NAME`; its models
 //! are used by name, `"model": "sat.tracking"`, and are then model files
-//! like any other. Code (blocks and views) is not built yet.
+//! like any other. Its blocks are types, `"type": "sat.sgp4"`, of the model
+//! that lists it ([`types`]); their code runs in `simsandbox-plugins`.
+//! Views are not built yet.
+
+pub mod blocks;
 
 use crate::{invalid, BlockEntry, FileError, ModelFile};
+use blocks::{BlockDef, Code, CONTRACT};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use simsandbox_core::registry::Registry;
+use std::borrow::Cow;
 use std::collections::BTreeMap;
-use std::path::{Component, Path};
+use std::path::{Component, Path, PathBuf};
 
 /// The manifest's file name.
 pub const MANIFEST: &str = "plugin.json";
@@ -31,6 +38,11 @@ pub struct Manifest {
     pub version: String,
     pub summary: String,
     pub license: String,
+    /// The code of its blocks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<Code>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub blocks: BTreeMap<String, BlockDef>,
     /// Its models by name: files in the package.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub models: BTreeMap<String, String>,
@@ -83,14 +95,15 @@ impl Manifest {
                 ));
             }
         }
-        if let Some(k) = ["code", "blocks", "views"]
-            .iter()
-            .find(|k| v.get(**k).is_some())
-        {
-            return Err(format!(
-                "`{k}`: this version reads packages of models; plugin code is not \
-                 built yet (ADR 0123)"
-            ));
+        let later = [
+            (v.get("views"), "`views`: plugin views are"),
+            (
+                v.get("code").and_then(|c| c.get("process")),
+                "`code.process`: plugins that run a program are",
+            ),
+        ];
+        if let Some((_, what)) = later.iter().find(|(v, _)| v.is_some()) {
+            return Err(format!("{what} not built yet (ADR 0123)"));
         }
         let m: Manifest = serde_json::from_str(text).map_err(|e| e.to_string())?;
         for (key, text) in [
@@ -102,6 +115,35 @@ impl Manifest {
             if text.trim().is_empty() {
                 return Err(format!("`{key}` is empty"));
             }
+        }
+        match (&m.code, m.blocks.is_empty()) {
+            (None, false) => return Err("`blocks` need `code`: the module they are in".into()),
+            (Some(c), _) if !inside(&c.wasm) => {
+                return Err(format!(
+                    "code.wasm: '{}' is not a file in the package",
+                    c.wasm
+                ))
+            }
+            (Some(c), _) if c.contract != CONTRACT => {
+                return Err(format!(
+                    "code.contract: {} is not known to this version ({CONTRACT})",
+                    c.contract
+                ))
+            }
+            _ => {}
+        }
+        for (name, b) in &m.blocks {
+            // Its functions are named after it.
+            if !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+                || name.is_empty()
+                || name.starts_with(|c: char| c.is_ascii_digit())
+            {
+                return Err(format!(
+                    "blocks.{name}: a block's name is ASCII letters, digits and '_', not \
+                     starting with a digit"
+                ));
+            }
+            b.spec(name).map_err(|e| format!("blocks.{name}.{e}"))?;
         }
         for (name, file) in &m.models {
             if !crate::subsystems::valid_name(name) {
@@ -151,6 +193,117 @@ impl Manifest {
     }
 }
 
+impl Manifest {
+    /// Whether a test of the package, whose folder is `package`, runs a
+    /// model that uses its block `name` (ADR 0123 point 11).
+    pub fn tests_block(&self, name: &str, package: &Path) -> bool {
+        self.tests.iter().any(|t| {
+            let Ok(at) = simsandbox_core::reading::find(&t.model, Some(package)) else {
+                return false;
+            };
+            let Some(v) = std::fs::read(&at)
+                .ok()
+                .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+            else {
+                return false;
+            };
+            let here = simsandbox_core::reading::resolve(package);
+            let folder = at.parent().unwrap_or(package);
+            v.get("plugins")
+                .and_then(Value::as_object)
+                .into_iter()
+                .flatten()
+                .filter(|(_, p)| {
+                    p.as_str()
+                        .is_some_and(|p| simsandbox_core::reading::resolve(&folder.join(p)) == here)
+                })
+                .any(|(alias, _)| {
+                    let wanted = format!("{alias}.{name}");
+                    has_type(&v, &wanted)
+                })
+        })
+    }
+}
+
+/// Whether a block anywhere in the model `v` is of type `wanted`.
+fn has_type(v: &Value, wanted: &str) -> bool {
+    match v {
+        Value::Object(o) => o
+            .iter()
+            .any(|(k, x)| (k == "type" && x.as_str() == Some(wanted)) || has_type(x, wanted)),
+        Value::Array(a) => a.iter().any(|x| has_type(x, wanted)),
+        _ => false,
+    }
+}
+
+/// `registry` with the block types of `plugins`, found from `folder`,
+/// else the thread's (ADR 0123 point 7). A package that cannot be read adds
+/// none; [`check`] says why where the model is loaded.
+pub fn types<'a>(
+    registry: &'a Registry,
+    plugins: &BTreeMap<String, String>,
+    folder: Option<&Path>,
+) -> Cow<'a, Registry> {
+    let mut out = Cow::Borrowed(registry);
+    for (alias, package) in plugins {
+        let Ok(at) = simsandbox_core::reading::find(Path::new(package).join(MANIFEST), folder)
+        else {
+            continue;
+        };
+        let Some(at) = at.parent().filter(|_| at.is_file()) else {
+            continue;
+        };
+        // In full: found already, not again from the model's folder.
+        let at = std::path::absolute(at).unwrap_or_else(|_| at.to_path_buf());
+        let _ = out.to_mut().add_plugin(alias, &at);
+    }
+    out
+}
+
+/// [`types`] for the model file `file`, with those its definitions list
+/// themselves where the short name is not the file's own.
+pub fn types_of<'a>(registry: &'a Registry, file: &ModelFile) -> Cow<'a, Registry> {
+    let mut all = file.plugins.clone();
+    fn inner(v: &Value, all: &mut BTreeMap<String, String>) {
+        for d in v.as_object().into_iter().flat_map(|o| o.values()) {
+            if let Some(p) = d.get("plugins").and_then(Value::as_object) {
+                for (k, x) in p {
+                    if let Some(x) = x.as_str() {
+                        all.entry(k.clone()).or_insert_with(|| x.to_string());
+                    }
+                }
+            }
+            if let Some(m) = d.get("models") {
+                inner(m, all);
+            }
+        }
+    }
+    for (name, v) in &file.models {
+        inner(&serde_json::json!({ name: v }), &mut all);
+    }
+    types(registry, &all, file.folder.as_deref())
+}
+
+/// [`types_of`] for a model file's text, found from `folder`; the registry
+/// as it is if the text is no model.
+pub fn types_of_text<'a>(
+    registry: &'a Registry,
+    text: &str,
+    folder: Option<&Path>,
+) -> Cow<'a, Registry> {
+    // Most models list none: not parsed.
+    if !text.contains("\"plugins\"") {
+        return Cow::Borrowed(registry);
+    }
+    match ModelFile::from_json_unresolved(text) {
+        Ok((mut f, _)) => {
+            f.folder = folder.map(Path::to_path_buf);
+            types_of(registry, &f)
+        }
+        Err(_) => Cow::Borrowed(registry),
+    }
+}
+
 /// `sat.tracking` in parts: a plugin's short name and what it offers.
 pub fn split(name: &str) -> Option<(&str, &str)> {
     name.split_once('.')
@@ -187,7 +340,7 @@ pub fn file_named(
     file_in(package, model, folder)
 }
 
-fn not_listed(alias: &str) -> String {
+pub(crate) fn not_listed(alias: &str) -> String {
     format!("no plugin '{alias}' is listed here (`plugins`)")
 }
 
@@ -258,6 +411,8 @@ pub(crate) fn check(file: &ModelFile, folder: Option<&Path>) -> Result<(), FileE
         let mut scope = outer.clone();
         scope.extend(file.plugins.clone());
         for (k, b) in file.blocks.iter().enumerate() {
+            block_type(&b.type_name, &scope, folder)
+                .map_err(|e| invalid(format!("{at}blocks[{k}].type"), e))?;
             if let Some(name) = b.model.as_deref().filter(|m| split(m).is_some()) {
                 file_named(name, &scope, folder)
                     .map_err(|e| invalid(format!("{at}blocks[{k}].model"), e))?;
@@ -273,12 +428,107 @@ pub(crate) fn check(file: &ModelFile, folder: Option<&Path>) -> Result<(), FileE
     walk(file, &BTreeMap::new(), "", folder)
 }
 
+/// The block type `name`, if it names a plugin's, is one the plugin
+/// offers. Built-in types and others are left to the registry.
+fn block_type(
+    name: &str,
+    plugins: &BTreeMap<String, String>,
+    folder: Option<&Path>,
+) -> Result<(), String> {
+    let Some((alias, block)) = split(name) else {
+        return Ok(());
+    };
+    let Some(package) = plugins.get(alias) else {
+        return Ok(());
+    };
+    let m = Manifest::of(package, folder)?;
+    if m.blocks.contains_key(block) {
+        return Ok(());
+    }
+    let known: Vec<&str> = m.blocks.keys().map(String::as_str).collect();
+    Err(format!(
+        "the plugin {} offers no block '{block}' (it offers: {}){}",
+        m.name,
+        if known.is_empty() {
+            "none".to_string()
+        } else {
+            known.join(", ")
+        },
+        if m.models.contains_key(block) {
+            format!(": it is a model, used by \"model\": \"{name}\"")
+        } else {
+            String::new()
+        }
+    ))
+}
+
+/// Put `child`'s plugins in `file`'s list, for the blocks of `child` that
+/// are put in place in `file` (ADR 0123 point 2): under the same short
+/// name where it is free or the same package, else under one of its own,
+/// which `child`'s blocks then use. `folder` is where `file`'s are found
+/// from, `at` where `child`'s are, if elsewhere.
+pub(crate) fn adopt(
+    file: &mut ModelFile,
+    child: &mut ModelFile,
+    folder: Option<&Path>,
+    at: Option<&Path>,
+) {
+    let place = |p: &str| match folder {
+        Some(f) => simsandbox_core::reading::resolve(&f.join(p)),
+        None => PathBuf::from(p),
+    };
+    let mut renamed: BTreeMap<String, String> = BTreeMap::new();
+    for (alias, package) in std::mem::take(&mut child.plugins) {
+        let package = match at {
+            Some(f) => f.join(&package).to_string_lossy().into_owned(),
+            None => package,
+        };
+        let there = file
+            .plugins
+            .iter()
+            .find(|(_, p)| **p == package || place(p) == place(&package))
+            .map(|(a, _)| a.clone());
+        let name = there.unwrap_or_else(|| {
+            let mut name = alias.clone();
+            let mut n = 2;
+            while file.plugins.contains_key(&name) {
+                name = format!("{alias}_{n}");
+                n += 1;
+            }
+            file.plugins.insert(name.clone(), package);
+            name
+        });
+        if name != alias {
+            renamed.insert(alias, name);
+        }
+    }
+    if renamed.is_empty() {
+        return;
+    }
+    let new = |name: &str| {
+        let (alias, rest) = split(name)?;
+        Some(format!("{}.{rest}", renamed.get(alias)?))
+    };
+    let inner = child.subsystems.values_mut().flat_map(|s| &mut s.blocks);
+    for b in child.blocks.iter_mut().chain(inner) {
+        if let Some(n) = new(&b.type_name) {
+            b.type_name = n;
+        }
+        // A use on its own clock keeps the folder found for it.
+        if let Some(n) = b.model.as_deref().and_then(new) {
+            b.model = Some(n);
+        }
+    }
+}
+
 /// Whether anything in `v`, a model as written, names what the plugin
 /// `alias` offers.
 pub(crate) fn names(v: &Value, alias: &str) -> bool {
     match v {
         Value::Object(o) => o.iter().any(|(k, x)| match x {
-            Value::String(s) if k == "model" => split(s).is_some_and(|(a, _)| a == alias),
+            Value::String(s) if k == "model" || k == "type" => {
+                split(s).is_some_and(|(a, _)| a == alias)
+            }
             x => names(x, alias),
         }),
         Value::Array(a) => a.iter().any(|x| names(x, alias)),

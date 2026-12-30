@@ -1169,7 +1169,7 @@ impl Canvas {
                     }
                 }
                 ui.label("Add block");
-                if let Some(type_name) = type_menu(ui, registry, &d.subsystems, &d.plugin_models) {
+                if let Some(type_name) = type_menu(ui, registry, &d.subsystems, &d.plugin_offers) {
                     edits.push(Edit::Add { type_name, at });
                     ui.close();
                 }
@@ -1256,13 +1256,13 @@ impl Canvas {
 }
 
 /// A menu of block types by domain, with their summaries on hover, and
-/// the file's subsystems and the models its plugins offer. Returns the
+/// the file's subsystems and what its plugins offer. Returns the
 /// chosen type.
 pub fn type_menu(
     ui: &mut egui::Ui,
     registry: &Registry,
     subsystems: &[String],
-    plugin_models: &[String],
+    plugin_offers: &[(String, String)],
 ) -> Option<String> {
     let mut domains: std::collections::BTreeMap<&str, Vec<&str>> = Default::default();
     for t in registry.type_names() {
@@ -1285,14 +1285,20 @@ pub fn type_menu(
             }
         });
     }
-    for (label, names) in [("Subsystems", subsystems), ("Plugins", plugin_models)] {
-        if names.is_empty() {
-            continue;
-        }
-        ui.menu_button(label, |ui| {
-            for s in names {
+    if !subsystems.is_empty() {
+        ui.menu_button("Subsystems", |ui| {
+            for s in subsystems {
                 if ui.button(s).clicked() {
                     chosen = Some(s.clone());
+                }
+            }
+        });
+    }
+    if !plugin_offers.is_empty() {
+        ui.menu_button("Plugins", |ui| {
+            for (name, summary) in plugin_offers {
+                if ui.button(name).on_hover_text(summary).clicked() {
+                    chosen = Some(name.clone());
                 }
             }
         });

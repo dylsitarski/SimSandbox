@@ -8,6 +8,7 @@ members = [
     "crates/simsandbox-mech",
     "crates/simsandbox-agents",
     "crates/simsandbox-file",
+    "crates/simsandbox-plugins",
     "crates/simsandbox-cli",
     "crates/simsandbox-views",
     "crates/simsandbox-session",
@@ -19,8 +20,9 @@ exclude = ["python"]
 [workspace.package]
 version = "0.0.1"
 edition = "2021"
-# Cranelift (simsandbox-compiled) needs 1.97; egui (the app, views) 1.95.
-rust-version = "1.97"
+# Wasmtime (simsandbox-plugins) needs 1.98, Cranelift (simsandbox-compiled)
+# 1.97, egui (the app, views) 1.95.
+rust-version = "1.98"
 license = "Apache-2.0"
 repository = "https://github.com/dylsitarski/SimSandbox"
 authors = ["Dylan Sitarski"]

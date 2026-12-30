@@ -107,8 +107,8 @@ pub fn register(registry: &mut Registry) -> Result<()> {
     describe(registry)
 }
 
-/// The ODE methods every continuous type accepts.
-fn ode(summary: &str) -> TypeInfo {
+/// A type with the ODE methods every continuous type accepts.
+pub fn ode(summary: &str) -> TypeInfo {
     TypeInfo::new(summary)
         .method("rk4", &["substeps"])
         .method("euler", &["substeps"])

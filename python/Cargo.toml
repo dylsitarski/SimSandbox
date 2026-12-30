@@ -7,8 +7,8 @@ name = "simsandbox-py"
 description = "Python bindings for SimSandbox: describe, check, run and render models headless"
 version = "0.0.1"
 edition = "2021"
-# Like the workspace: Cranelift in simsandbox-compiled needs Rust 1.97.
-rust-version = "1.97"
+# Like the workspace: Wasmtime in simsandbox-plugins needs Rust 1.98.
+rust-version = "1.98"
 license = "Apache-2.0"
 repository = "https://github.com/dylsitarski/SimSandbox"
 authors = ["Dylan Sitarski"]

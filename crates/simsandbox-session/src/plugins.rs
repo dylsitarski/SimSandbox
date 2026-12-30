@@ -1,11 +1,14 @@
 //! Plugin packages (ADR 0123): what one offers, and running its tests.
 
 use crate::run::Results;
+use crate::Session;
 use serde_json::{json, Value};
+use simsandbox_core::block::BlockSpec;
 use simsandbox_core::reading;
-use simsandbox_core::registry::Registry;
-use simsandbox_file::packages::{Expected, Manifest, Test, MANIFEST};
+use simsandbox_core::registry::{BlockConfig, Registry};
+use simsandbox_file::packages::{self, Expected, Manifest, Test, MANIFEST};
 use simsandbox_file::ModelFile;
+use simsandbox_plugins::checks::{self, Trial};
 use std::path::{Path, PathBuf};
 
 /// The package `name` leads to, if it is one: a folder holding a
@@ -72,9 +75,121 @@ pub fn describe(package: &str, folder: Option<&Path>) -> Result<Value, String> {
         "summary": m.summary,
         "license": m.license,
         "folder": package,
+        "blocks": blocks(&m, &root),
         "models": models,
         "tests": m.tests.len(),
     }))
+}
+
+/// The blocks of the package `m` in `root`, from its manifest: none is run.
+fn blocks(m: &Manifest, root: &Path) -> serde_json::Map<String, Value> {
+    let r = own_types(&crate::examples::registry(), root);
+    m.blocks
+        .keys()
+        .map(|name| {
+            let mut v = crate::describe::block_type(&r, &format!("{SELF}.{name}"));
+            // The name is the model's to give.
+            if let Some(o) = v.as_object_mut() {
+                o.remove("type");
+                o.remove("plugin");
+                o.remove("settings");
+            }
+            (name.clone(), v)
+        })
+        .collect()
+}
+
+/// The short name a package has for itself here.
+const SELF: &str = "this";
+
+fn own_types(r: &Registry, package: &Path) -> Registry {
+    let mut r = r.clone();
+    // A package that does not read was reported before this.
+    let _ = r.add_plugin(SELF, package);
+    r
+}
+
+/// The values a type is tried with: its parameters as given, its inputs
+/// near 1, else 0.
+fn trials(spec: &BlockSpec, params: Vec<f64>, dt: f64) -> [Trial; 2] {
+    let n = spec.input_len();
+    let near: Vec<f64> = (0..n).map(|k| 1.0 + 0.125 * (k % 8) as f64).collect();
+    [near, vec![0.0; n]].map(|inputs| Trial {
+        params: params.clone(),
+        inputs,
+        dt,
+    })
+}
+
+/// The errors `check` gives for the plugins' blocks of a model that loads:
+/// each type once, with the parameters of the first block of it.
+pub(crate) fn misbehaving(text: &str, registry: &Registry) -> Vec<Value> {
+    if !text.contains("\"plugins\"") {
+        return Vec::new();
+    }
+    let loaded = crate::study::without_running_studies(|| Session::load("check", text, registry));
+    let Ok(s) = loaded else {
+        return Vec::new();
+    };
+    let folder = s.flat.folder.clone().or_else(reading::current_folder);
+    let r = packages::types(registry, &s.flat.plugins, folder.as_deref());
+    let rows = s.params();
+    let mut seen = std::collections::BTreeSet::new();
+    let mut out = Vec::new();
+    for b in &s.flat.blocks {
+        let of_plugin = r.info(&b.type_name).is_some_and(|i| i.plugin.is_some());
+        if !of_plugin || !seen.insert(&b.type_name) {
+            continue;
+        }
+        let Some(block) = s
+            .ids
+            .get(&b.name)
+            .and_then(|&i| s.sim_model().block(i).ok())
+        else {
+            continue;
+        };
+        let spec = block.spec();
+        let params: Vec<f64> = (spec.params.iter())
+            .map(|p| {
+                let key = format!("{}.{}", b.name, p.name);
+                let row = rows.iter().find(|r| r.key == key);
+                row.map_or(p.default, |r| r.value)
+            })
+            .collect();
+        let config = b.config(folder.as_deref());
+        let tried = checks::problems(&r, &b.type_name, &config, &trials(spec, params, s.dt));
+        // One that ran with none of the values may still run in the model.
+        for p in tried.unwrap_or_default() {
+            out.push(json!({"block": b.name, "message": format!("{}: {p}", b.type_name)}));
+        }
+    }
+    out
+}
+
+/// [`misbehaving`] for every block of the package in `folder`, with its
+/// manifest's own parameters.
+fn blocks_tested(m: &Manifest, folder: &Path, registry: &Registry) -> Vec<(String, Value)> {
+    let r = own_types(registry, folder);
+    let one = |name: &String| -> Value {
+        let ty = format!("{SELF}.{name}");
+        let spec = match r.build(&ty, name, &BlockConfig::default()) {
+            Ok(b) => b.spec().clone(),
+            Err(e) => return json!({"ok": false, "errors": [{"message": e.to_string()}]}),
+        };
+        let params = spec.params.iter().map(|p| p.default).collect();
+        let c = BlockConfig::default();
+        match checks::problems(&r, &ty, &c, &trials(&spec, params, 0.01)) {
+            Ok(found) => json!({
+                "ok": found.is_empty(),
+                "errors": found.iter().map(|p| json!({"message": p})).collect::<Vec<_>>(),
+            }),
+            Err(e) => json!({
+                "ok": false,
+                "errors": [{"message": format!("its steps could not be repeated, as it fails with its default parameters: {e}")}],
+            }),
+        }
+    };
+    m.blocks.keys().map(|n| (n.clone(), one(n))).collect()
 }
 
 /// [`describe`] for a package on its own, not listed by a model.
@@ -86,7 +201,8 @@ pub fn describe_folder(folder: &Path) -> Result<Value, String> {
     })
 }
 
-/// Test a package: `check` on every model it offers, its inputs given
+/// Test a package: the steps of every block repeated
+/// ([`checks`](simsandbox_plugins::checks)), `check` on every model it offers, its inputs given
 /// zeros as a study gives them, and each of its tests run. `ok` when all pass.
 pub fn test(folder: &Path, registry: &Registry) -> Value {
     opened(folder, |folder| {
@@ -105,10 +221,21 @@ pub fn test(folder: &Path, registry: &Registry) -> Value {
             ok &= passed;
             models.insert(name.clone(), json!({"ok": passed, "errors": errors}));
         }
+        let mut blocks = serde_json::Map::new();
+        for (name, v) in blocks_tested(&m, folder, registry) {
+            ok &= v["ok"] == true;
+            blocks.insert(name, v);
+        }
+        let notices: Vec<String> = (m.blocks.iter())
+            .filter(|(n, b)| b.claims_quantitative() && !m.tests_block(n, folder))
+            .map(|(n, _)| {
+                format!("{n} counts as qualitative: no test compares it with a known solution")
+            })
+            .collect();
         let tests: Vec<Value> = m.tests.iter().map(|t| run(t, folder, registry)).collect();
         ok &= tests.iter().all(|t| t["ok"] == true);
         json!({"ok": ok, "package": m.name, "version": m.version,
-               "errors": [], "models": models, "tests": tests})
+               "errors": [], "warnings": notices, "blocks": blocks, "models": models, "tests": tests})
     })
 }
 

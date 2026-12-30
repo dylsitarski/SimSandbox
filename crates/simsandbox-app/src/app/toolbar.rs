@@ -281,6 +281,15 @@ impl SimApp {
                     format!("a step has been running for {:.1} s", d.as_secs_f64()),
                 )
                 .on_hover_text("Commands, including Pause, take effect when it ends");
+                // A plugin's call can be stopped (ADR 0123 point 9).
+                if simsandbox_plugins::limits::running().is_some()
+                    && ui
+                        .button("Stop the plugin")
+                        .on_hover_text("End the call its code is in: the step fails, saying so")
+                        .clicked()
+                {
+                    simsandbox_plugins::limits::stop();
+                }
                 ui.ctx().request_repaint_after(Duration::from_millis(100));
             }
             // A study in the step: its runs so far (ADR 0071 step 2).

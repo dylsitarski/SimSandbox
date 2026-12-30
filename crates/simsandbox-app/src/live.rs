@@ -8,6 +8,7 @@ use eframe::egui;
 use simsandbox_core::labels::ModelLabels;
 use simsandbox_core::SimError;
 use simsandbox_file::{FilterEntry, FusedGroup, ModelFile};
+use simsandbox_plugins::limits;
 use simsandbox_session::run::{given_up, watch_studies, Progress};
 use simsandbox_session::session::{ParamRow, Session, SharedHistory};
 use simsandbox_views::{Available, History};
@@ -374,7 +375,19 @@ impl Live {
         self.commands
             .send(Command { key: None, job })
             .map_err(|_| STOPPED.to_string())?;
-        rx.recv().map_err(|_| STOPPED.to_string())
+        loop {
+            match rx.recv_timeout(PLUGIN_WAIT) {
+                Ok(r) => return Ok(r),
+                // The window is held up: a plugin's call is not waited for
+                // any longer (ADR 0123 point 9).
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    if limits::running().is_some_and(|s| s > PLUGIN_WAIT.as_secs_f64()) {
+                        limits::stop();
+                    }
+                }
+                Err(mpsc::RecvTimeoutError::Disconnected) => return Err(STOPPED.to_string()),
+            }
+        }
     }
 
     /// Wait until every command sent so far has run.
@@ -399,8 +412,15 @@ impl Drop for Live {
     /// The worker stops after the step in progress, its studies given up.
     fn drop(&mut self) {
         self.give_up_studies();
+        // Nor does it finish a plugin's call.
+        if self.stepping_for().is_some() && limits::running().is_some() {
+            limits::stop();
+        }
     }
 }
+
+/// How long the window waits for a plugin's call before stopping it.
+const PLUGIN_WAIT: Duration = Duration::from_secs(5);
 
 const STOPPED: &str = "the simulation thread stopped";
 

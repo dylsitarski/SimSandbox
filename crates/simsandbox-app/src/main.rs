@@ -141,6 +141,14 @@ fn main() -> ExitCode {
     // Typed equations' native code is built where a Rust toolchain is
     // found (ADR 0089); `SIMSANDBOX_NATIVE=off` turns it off.
     simsandbox_compiled::native::set_mode(simsandbox_compiled::native::Mode::Build);
+    // A plugin's call may take as long as it needs on the simulation's
+    // thread, where it can be stopped, but not hold up this one (ADR 0123
+    // point 9).
+    use simsandbox_plugins::limits;
+    if std::env::var_os(limits::TIME_VARIABLE).is_none() {
+        limits::set_time(0.0);
+    }
+    limits::cap_this_thread(limits::SECONDS);
     // Maximized once it shows (`SimApp`), not when created: on Windows a
     // window created maximized keeps drawing at this size until resized.
     let viewport = egui::ViewportBuilder::default()

@@ -297,9 +297,9 @@ pub struct Diagram {
     /// The models defined in the file (ADR 0068), which can be added like
     /// block types.
     pub subsystems: Vec<String>,
-    /// The models its plugins offer (`sat.tracking`, ADR 0123), added the
-    /// same way.
-    pub plugin_models: Vec<String>,
+    /// The blocks and models its plugins offer (`sat.sgp4`, ADR 0123),
+    /// each with its summary, added the same way.
+    pub plugin_offers: Vec<(String, String)>,
     /// The outputs the model offers to models using it: name and
     /// `block.port` (ADR 0066 step 4b).
     pub offered: Vec<(String, String)>,
@@ -687,6 +687,8 @@ impl Diagram {
     /// One level of a file, each block built alone so one that fails
     /// still shows (with its error and no ports).
     pub fn of(file: &ModelFile, scope: &Scope, registry: &Registry) -> Self {
+        // With its plugins' block types (ADR 0123).
+        let registry = &*simsandbox_file::packages::types_of(registry, file);
         let Some(l) = level(file, scope) else {
             return Self {
                 scope: scope.clone(),
@@ -788,7 +790,7 @@ impl Diagram {
             dangling,
             held: Default::default(),
             subsystems: file.models.keys().cloned().collect(),
-            plugin_models: plugin_models(file),
+            plugin_offers: plugin_offers(file),
             offered: file
                 .outputs
                 .iter()
@@ -1035,6 +1037,9 @@ fn use_node(
             return n;
         }
     };
+    // Its own plugins' types, under its own names for them.
+    let registry =
+        &*simsandbox_file::packages::types(registry, &model.plugins, inner_folder.as_deref());
     // Its exposed inputs are ports, as input blocks are (ADR 0074); so
     // are its activation signals (ADR 0088).
     // Those first, the mode beside `activate`.
@@ -1289,14 +1294,25 @@ fn node(
     let mut values = Vec::new();
     let mut stateful = false;
     let mut shown = [Vec::new(), Vec::new()];
-    let (mut inputs, outputs, error) = match build(b, registry, folder) {
-        Ok(block) => {
-            stateful = !block.spec().states.is_empty() || !block.spec().tables.is_empty();
-            if method.is_empty() {
+    // A plugin's block whose code cannot be had still shows what its
+    // manifest says (ADR 0123 point 3).
+    let built = build(b, registry, folder);
+    let offered = registry
+        .info(&b.type_name)
+        .and_then(|i| i.plugin.as_ref())
+        .and_then(|p| p.spec.as_ref());
+    let (spec, error) = match (&built, offered) {
+        (Ok(block), _) => (Some(block.spec()), None),
+        (Err(e), s) => (s, Some(e.clone())),
+    };
+    let (mut inputs, outputs) = match spec {
+        Some(spec) => {
+            stateful = !spec.states.is_empty() || !spec.tables.is_empty();
+            if let (true, Ok(block)) = (method.is_empty(), &built) {
                 method = block.method().name.clone();
             }
             // Its parameters as the file gives them, else their defaults.
-            for p in &block.spec().params {
+            for p in &spec.params {
                 let (value, exposed) = match b.params.get(&p.name) {
                     Some(ParamValue::Number(v)) => (*v, None),
                     // Exposed as the model's parameter: its value.
@@ -1321,7 +1337,6 @@ fn node(
                 });
             }
             values.sort_by_key(|v| v.initial);
-            let spec = block.spec();
             // Its inputs with defaults are input ports (ADR 0115), after
             // its own; they are not values.
             let made = |name: &str| b.inputs.iter().any(|i| i == name);
@@ -1354,9 +1369,9 @@ fn node(
                 }
             }
             shown = [shown_in, shown_out];
-            (inputs, outputs, None)
+            (inputs, outputs)
         }
-        Err(e) => (Vec::new(), Vec::new(), Some(e)),
+        None => (Vec::new(), Vec::new()),
     };
     // An activated study's `activate` first, its mode beside it (ADR 0088).
     let mut settings = b.settings.clone();
@@ -1861,6 +1876,7 @@ pub fn apply_in(
     registry: &Registry,
     edit: &Edit,
 ) -> Result<String, String> {
+    let registry = &*simsandbox_file::packages::types_of(registry, file);
     let note = apply_in_level(file, scope, registry, edit)?;
     // A study names its model by `model`: found again (ADR 0070).
     if matches!(
@@ -2081,6 +2097,7 @@ pub fn study_parameters(
             [a.min(b), a.max(b)]
         }
     };
+    let registry = &*simsandbox_file::packages::types(registry, &model.plugins, folder);
     let mut out: Vec<(String, [f64; 2], bool)> = model
         .params
         .iter()
@@ -2626,6 +2643,7 @@ fn edit_level(
             // A model defined in the file is added as a use of it
             // (ADR 0068), and so is a plugin's (ADR 0123).
             let package = simsandbox_file::packages::split(type_name)
+                .filter(|_| registry.info(type_name).is_none())
                 .and_then(|(alias, _)| file.plugins.get(alias));
             let entry = if package.is_some() || file.models.contains_key(type_name) {
                 let base = type_name
@@ -2861,28 +2879,37 @@ fn add_plugin(file: &mut ModelFile, package: &str) -> Result<String, String> {
         file.plugins.contains_key(n) || BUILT_IN.contains(&n)
     });
     file.plugins.insert(alias.clone(), written);
-    let offers: Vec<String> = m.models.keys().map(|k| format!("{alias}.{k}")).collect();
+    let offers: Vec<String> = (m.blocks.keys().chain(m.models.keys()))
+        .map(|k| format!("{alias}.{k}"))
+        .collect();
     Ok(format!(
         "Listed the plugin {} as {alias}: it offers {}",
         m.name,
         if offers.is_empty() {
-            "no models".to_string()
+            "nothing".to_string()
         } else {
             offers.join(", ")
         }
     ))
 }
 
-/// The models `file`'s plugins offer, as a use names them (`sat.tracking`),
-/// in the order listed. One that cannot be read offers none (loading says
+/// The blocks and models `file`'s plugins offer, as the file names them
+/// (`sat.sgp4`), each with its summary, in the order listed. A package that cannot be read offers none (loading says
 /// why).
-pub fn plugin_models(file: &ModelFile) -> Vec<String> {
+pub fn plugin_offers(file: &ModelFile) -> Vec<(String, String)> {
     file.plugins
         .iter()
         .filter_map(|(alias, package)| {
             let m =
                 simsandbox_file::packages::Manifest::of(package, file.folder.as_deref()).ok()?;
-            Some(m.models.into_keys().map(move |k| format!("{alias}.{k}")))
+            let blocks = (m.blocks.into_iter()).map(|(k, b)| (k, b.summary));
+            // A model's own summary is in its file: not read for a menu.
+            let models = m.models.into_keys().map(|k| (k, "A model".to_string()));
+            let all: Vec<_> = blocks.chain(models).collect();
+            Some(
+                all.into_iter()
+                    .map(move |(k, s)| (format!("{alias}.{k}"), s)),
+            )
         })
         .flatten()
         .collect()

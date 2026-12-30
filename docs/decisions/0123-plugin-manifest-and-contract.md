@@ -1,6 +1,6 @@
 # 0123 — The plugin package: its manifest, its contract and how a model names it
 
-- **Status:** Accepted (owner, 2026-12-30, with the four recommendations at the end). Step 1, packages of models, is [built](#built)
+- **Status:** Accepted (owner, 2026-12-30, with the four recommendations at the end). Steps 1, packages of models, and 2, blocks in WebAssembly, are [built](#built)
 - **Date:** 2026-12-29
 - **When accepted:** views may be made from data ([ADR 0015](0015-pluggable-views.md)); point 6 replaces a suggestion of [ADR 0122](0122-plugins-packages-webassembly-processes.md)
 
@@ -174,7 +174,7 @@ The spike's plugins become examples and tests, and `spikes/wasm-plugin` with its
 
 - Wasmtime joins the app, the command line and the Python package: up to about 13 MB each ([measured](../design/performance.md#compiled-routes-adr-0084-point-6-2026-11-13) on a program without Cranelift, which these already hold in part). Version 52 needs Rust 1.98, so the oldest Rust supported moves up from 1.97.
 - Updating a plugin means replacing its folder in each project. A command to fetch packages, and a place to publish them, are not part of this.
-- `Domain` stays as it is: an equation plugin is `Equations`, any other `External`. Its three unused entries (`RigidBody`, `Fields`, `Ml`) can go, which settles that part of what [ADR 0098](0098-the-kernel-holds-the-contract.md) left. ADR 0122 thought the list would have to open.
+- `Domain` stays as it is: an equation plugin is `Equations`, any other `External`. Its three unused entries (`RigidBody`, `Fields`, `Ml`) went with step 2, which settles that part of what [ADR 0098](0098-the-kernel-holds-the-contract.md) left. ADR 0122 thought the list would have to open.
 - Documents to update when built: the [block contract](../architecture/block-contract.md), the [headless guide](../guides/headless.md), the JSON Schema, and [changing the file format](../guides/changing-the-file-format.md).
 
 **Concepts added or removed** ([concept list](../architecture/overview.md#concepts)): adds *plugin package*: nothing now carries code, or several blocks, views and models, as one thing. Removes none.
@@ -193,5 +193,15 @@ All four were accepted as recommended on 2026-12-30.
 **Step 1, packages without code** (2026-12-30): `crates/simsandbox-file/src/packages.rs` (the manifest and how names resolve), `crates/simsandbox-session/src/plugins.rs` (describe and test), used as the [guide](../guides/plugins.md) says.
 
 - A plugin's model resolves to its file when it is needed, so wires, studies, parameters, clocks and editing treat it as any used file. The tests compare the two bit for bit (`crates/simsandbox-session/tests/plugins.rs`).
-- A manifest with `code`, `blocks` or `views` is refused, saying they are not built yet.
 - A model defined in a file and moved to its own takes the plugins it names with it.
+
+**Step 2, blocks in WebAssembly** (2026-12-30): `crates/simsandbox-plugins` (the module running in Wasmtime, its blocks as the kernel's, the checks, the limits, the header for C and C++ and the file for Rust), `crates/simsandbox-file/src/packages/blocks.rs` (the manifest's blocks). The [guide](../guides/plugins.md#writing-a-block) says how to write one; the tests are `crates/simsandbox-session/tests/plugin_blocks.rs`, on the three packages of `examples/plugins`.
+
+- **Point 4:** the call also holds the lists' lengths. Its fields and their places are in `simsandbox_plugin.h`; `t` is the time everywhere, `dt`, `step` and `stream` mean something in `step` only.
+- **Point 5:** a block with a saved memory lists at least one state, since a block without states is evaluated and not stepped, and cannot start from a saved `start`. What a module keeps in WebAssembly globals is not saved; `check` finds it.
+- **Point 6:** the hash takes the manifest's entry without its words (summary, reference, descriptions, groups, pictures).
+- **Point 7:** a used model's plugins join its user's list when the two are put in one file, under another short name where the name is taken. In place of a registry handed to each study, each load adds the types to a copy of the built-in ones, which is cheap to make.
+- **Point 9:** in the app the simulation's thread has no limit and a button stops it; the window's own thread has 10 s, and stops a call it has waited 5 s for. One stop ends every plugin call running.
+- **Point 11:** the package's test must run a model that uses the block, by the package's own folder, for `quantitative` to count.
+- **Wiring:** a vector and a line of the same length now connect, so that a plugin's `[3]` feeds typed equations over an axis of 3.
+- `views` and `code.process` are refused, saying they are not built yet. `spikes/wasm-plugin` stays until the views are built (step 3).
