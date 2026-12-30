@@ -741,3 +741,50 @@ fn the_definitions_pane_shows_the_selected_block_where_it_is_defined() {
     assert_eq!(app.definition.as_ref().unwrap().2["kind"], "bodies");
     assert!(app.definition_picture.is_none());
 }
+
+/// A plugin's view (ADR 0123): opened with its model, offered with the
+/// others, and still there after the model is edited.
+#[test]
+fn a_plugins_view_is_opened_offered_and_kept() {
+    let mut app = SimApp::new(None, None, None);
+    let model = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../examples/plugins/satellite.ssbx.json"
+    );
+    app.open_path(model);
+    assert!(app.error.is_none(), "{:?}", app.error);
+    let live = app.session.as_ref().unwrap();
+    live.set_running(false);
+    live.call(|s, _| s.run_until(6000.0)).unwrap().unwrap();
+    let tile = app.views.tiles[1].id;
+    let globe = picture(&mut app, tile);
+    assert_eq!(app.view_problems(), []);
+    let blue = |p: &[u8]| p[2] > 120 && p[0] < 80;
+    let sea = globe.rgba.chunks(4).filter(|p| blue(p)).count();
+    assert!(sea > 5000, "a globe: {sea} blue pixels");
+    // Offered in "More views…", its slots taking what fits their units.
+    {
+        let live = app.session.as_ref().unwrap();
+        let (m, h) = (live.model(), live.history());
+        let available = m.available(&h);
+        assert!(app.views.fits("sat.orbit", 0, &available));
+        assert!(app
+            .views
+            .bind_dropped(tile, "vanguard.v[0]", &available)
+            .is_err());
+    }
+    app.select("vanguard");
+    app.through_diagram(|d, registry, current| {
+        let e = simsandbox_session::diagram::Edit::SetParam {
+            block: "vanguard".into(),
+            param: "e".into(),
+            value: 0.1,
+        };
+        d.handle(vec![e], registry, current)
+    });
+    assert!(app.error.is_none(), "{:?}", app.error);
+    assert_eq!(app.views.tiles[1].state.type_name, "sat.orbit");
+    let tile = app.views.tiles[1].id;
+    picture(&mut app, tile);
+    assert_eq!(app.view_problems(), []);
+}

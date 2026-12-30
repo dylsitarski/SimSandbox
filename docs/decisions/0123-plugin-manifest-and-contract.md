@@ -1,6 +1,6 @@
 # 0123 — The plugin package: its manifest, its contract and how a model names it
 
-- **Status:** Accepted (owner, 2026-12-30, with the four recommendations at the end). Steps 1, packages of models, and 2, blocks in WebAssembly, are [built](#built)
+- **Status:** Accepted (owner, 2026-12-30, with the four recommendations at the end). Steps 1, packages of models, 2, blocks in WebAssembly, and 3, views in WebAssembly, are [built](#built)
 - **Date:** 2026-12-29
 - **When accepted:** views may be made from data ([ADR 0015](0015-pluggable-views.md)); point 6 replaces a suggestion of [ADR 0122](0122-plugins-packages-webassembly-processes.md)
 
@@ -204,4 +204,12 @@ All four were accepted as recommended on 2026-12-30.
 - **Point 9:** in the app the simulation's thread has no limit and a button stops it; the window's own thread has 10 s, and stops a call it has waited 5 s for. One stop ends every plugin call running.
 - **Point 11:** the package's test must run a model that uses the block, by the package's own folder, for `quantitative` to count.
 - **Wiring:** a vector and a line of the same length now connect, so that a plugin's `[3]` feeds typed equations over an axis of 3.
-- `views` and `code.process` are refused, saying they are not built yet. `spikes/wasm-plugin` stays until the views are built (step 3).
+- `code.process` is refused, saying it is not built yet.
+
+**Step 3, views in WebAssembly** (2026-12-30): `crates/simsandbox-plugins/src/view.rs`, `crates/simsandbox-file/src/packages/views.rs` (the manifest's views). The [guide](../guides/plugins.md#writing-a-view) says how to write one; the tests are `crates/simsandbox-session/tests/plugin_views.rs`. `spikes/wasm-plugin` is removed.
+
+- **Point 4:** a view's function is given the same structure as a block's, with one pointer more at its end to what only a view needs. SimSandbox adds the room for it to the module's memory, so an author reserves none.
+- **Point 7:** view types belong to the model that lists the plugin, as block types do. Their texts are kept for as long as the program runs, once for each version of a manifest, in place of being owned.
+- **Point 9:** the 0.2 s hold in the app only, where a view holds up the window; elsewhere a view has a block's limit. One that was stopped is not asked again until the user says so.
+- **Point 10:** a slot may name a unit, and signals are converted to it; one that cannot be is refused. The camera is given as the three directions of space on screen, so an author needs no trigonometry. At most 8,192 samples of each signal are given, evenly spaced. A filled shape must be convex.
+- A view keeps nothing between pictures: `plugin test` draws each in a fresh copy too, and compares.

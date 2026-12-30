@@ -48,6 +48,32 @@ impl Camera {
         [right * f * self.zoom, up * f * self.zoom, depth]
     }
 
+    /// The directions on screen of the third axis' space, without
+    /// perspective: right, up, and towards the eye.
+    pub fn axes(&self) -> [[f32; 3]; 3] {
+        let (sy, cy) = self.yaw.sin_cos();
+        let (sp, cp) = self.pitch.sin_cos();
+        [
+            [cy, -sy, 0.0],
+            [sp * sy, sp * cy, cp],
+            [-cp * sy, -cp * cy, sp],
+        ]
+    }
+
+    /// Turn by drag, zoom by scrolling, start again by double-click.
+    pub fn follow(&mut self, ui: &egui::Ui, response: &egui::Response) {
+        if response.dragged() {
+            self.drag(response.drag_delta());
+        }
+        if response.hovered() {
+            let scroll = ui.input(|i| i.smooth_scroll_delta.y);
+            self.zoom = (self.zoom * (scroll * 0.002).exp()).clamp(0.1, 20.0);
+        }
+        if response.double_clicked() {
+            *self = Self::default();
+        }
+    }
+
     /// Rotate by a mouse drag in points.
     pub fn drag(&mut self, delta: Vec2) {
         self.yaw -= delta.x * 0.01;
@@ -158,16 +184,7 @@ impl Frame {
     ) -> Self {
         let size = ui.available_size();
         let (response, painter) = ui.allocate_painter(size, Sense::click_and_drag());
-        if response.dragged() {
-            camera.drag(response.drag_delta());
-        }
-        if response.hovered() {
-            let scroll = ui.input(|i| i.smooth_scroll_delta.y);
-            camera.zoom = (camera.zoom * (scroll * 0.002).exp()).clamp(0.1, 20.0);
-        }
-        if response.double_clicked() {
-            *camera = Camera::default();
-        }
+        camera.follow(ui, &response);
         let rect = response.rect;
         painter.rect_filled(rect, 0.0, ui.visuals().extreme_bg_color);
         let radius = if steady {
@@ -234,17 +251,22 @@ impl Frame {
     /// How to move the picture, in the bottom-right corner; left out where
     /// it would crowd a small picture.
     pub fn hint(&self, visuals: &egui::Visuals) {
-        if self.rect.height() < 240.0 {
-            return;
-        }
-        self.painter.text(
-            self.rect.right_bottom() + Vec2::new(-8.0, -6.0),
-            Align2::RIGHT_BOTTOM,
-            "drag to rotate · scroll to zoom · double-click to reset",
-            FontId::proportional(12.0),
-            visuals.weak_text_color(),
-        );
+        hint(&self.painter, self.rect, visuals);
     }
+}
+
+/// [`Frame::hint`], for a picture in `rect` that another draws.
+pub fn hint(painter: &Painter, rect: Rect, visuals: &egui::Visuals) {
+    if rect.height() < 240.0 {
+        return;
+    }
+    painter.text(
+        rect.right_bottom() + Vec2::new(-8.0, -6.0),
+        Align2::RIGHT_BOTTOM,
+        "drag to rotate · scroll to zoom · double-click to reset",
+        FontId::proportional(12.0),
+        visuals.weak_text_color(),
+    );
 }
 
 /// Draw the trajectory `points` in coloured `segments` (see
@@ -337,6 +359,19 @@ mod tests {
         };
         // A quarter turn about the vertical moves the first axis into depth.
         assert!(close(turned.project([1.0, 0.0, 0.0]), [0.0, 0.0, 1.0]));
+    }
+
+    #[test]
+    fn the_axes_are_the_projection_without_perspective() {
+        let c = Camera::default();
+        let [right, up, toward] = c.axes();
+        let p = [0.3, -0.5, 0.7];
+        let dot = |a: [f32; 3]| a.iter().zip(p).map(|(a, b)| a * b).sum::<f32>();
+        let f = EYE_DISTANCE / (EYE_DISTANCE - dot(toward));
+        assert!(close(
+            c.project(p),
+            [dot(right) * f, dot(up) * f, -dot(toward)]
+        ));
     }
 
     #[test]

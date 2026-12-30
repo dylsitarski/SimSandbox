@@ -29,7 +29,7 @@ How users add blocks ([Q28](../open-questions.md)) and views (Q37) without rebui
 
 ## What the spike showed (2026-12-29)
 
-[`spikes/wasm-plugin`](../../spikes/wasm-plugin/README.md): one block and one view in a shared model file, a second block solved with typed equations. No change to SimSandbox's own code was needed: both register as types beside the built-in ones.
+`spikes/wasm-plugin` (removed 2026-12-30, its plugins now in [`examples/plugins`](../../examples/plugins); last in commit `d478812`): one block and one view in a shared model file, a second block solved with typed equations. No change to SimSandbox's own code was needed: both register as types beside the built-in ones.
 
 | Asked | Found |
 | --- | --- |
@@ -54,6 +54,6 @@ How users add blocks ([Q28](../open-questions.md)) and views (Q37) without rebui
 ## Consequences
 
 - Q28 and Q37 are resolved. Exactness levels ([ADR 0082](0082-exactness-is-labelled.md)) are needed when processes are built, not before.
-- `.github/workflows/plugin-spike.yml` runs the spike's tests when the spike changes; it goes when the interface has tests of its own.
+- The spike's own workflow went with it: CI now holds plugins to the same bits on the three systems.
 
 **Concepts added or removed** ([concept list](../architecture/overview.md#concepts)): none yet; *plugin package* when built, since nothing now carries code or several models as one thing.

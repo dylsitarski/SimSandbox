@@ -269,6 +269,7 @@ pub fn view_type(t: &ViewType) -> Value {
             "of": s.of,
             "many": s.many,
             "required": s.required,
+            "unit": s.unit,
             "description": s.description,
         })).collect::<Vec<_>>(),
         "style": t.style.iter().map(|p| json!({
@@ -493,6 +494,7 @@ pub fn session_report(s: &Session) -> Value {
     {
         let h = s.signals();
         let mut views = crate::views::Views::new(crate::examples::view_registry());
+        views.of_model(&s.file);
         views.templates = s.templates();
         warnings.extend(views.open(&s.available(&h), &s.file.controls.views));
     }

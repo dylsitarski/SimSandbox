@@ -57,9 +57,9 @@ pub fn register(r: &mut ViewRegistry) -> Result<(), String> {
         presets: &[Preset {
             label: "Surface",
             description: "A grid field as a 3D surface",
-            bindings: grid_bindings,
+            bindings: &grid_bindings,
         }],
-        create: || Box::new(Surface::default()),
+        create: &|| Box::new(Surface::default()),
         settings: None,
     })?;
     r.register(ViewType {
@@ -73,9 +73,9 @@ pub fn register(r: &mut ViewRegistry) -> Result<(), String> {
         presets: &[Preset {
             label: "Contours",
             description: "Lines of equal value through a grid field",
-            bindings: grid_bindings,
+            bindings: &grid_bindings,
         }],
-        create: || Box::new(Contour::default()),
+        create: &|| Box::new(Contour::default()),
         settings: None,
     })
 }

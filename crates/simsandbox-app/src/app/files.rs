@@ -316,6 +316,7 @@ impl SimApp {
                 };
                 let w = {
                     let h = s.signals();
+                    self.views.of_model(&s.file);
                     self.views.templates = s.templates();
                     self.views.open(&s.available(&h), &s.file.controls.views)
                 };

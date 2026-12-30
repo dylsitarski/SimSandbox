@@ -22,6 +22,7 @@ pub fn register(r: &mut ViewRegistry) -> Result<(), String> {
             applies: always,
             many: true,
             required: true,
+            unit: None,
             description: "Signals shown as numbers, or lines of cells shown as a table",
         }],
         style: &[],
@@ -30,7 +31,7 @@ pub fn register(r: &mut ViewRegistry) -> Result<(), String> {
         presets: &[Preset {
             label: "Values",
             description: "Every signal's newest value, as a number",
-            bindings: |a| {
+            bindings: &|a| {
                 let s = a.scalars;
                 (!s.is_empty() && s.len() <= 12).then(|| {
                     let mut b = bindings(&[]);
@@ -39,7 +40,7 @@ pub fn register(r: &mut ViewRegistry) -> Result<(), String> {
                 })
             },
         }],
-        create: || Box::new(Values),
+        create: &|| Box::new(Values),
         settings: None,
     })
 }

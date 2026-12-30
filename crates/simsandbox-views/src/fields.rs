@@ -76,6 +76,7 @@ pub(crate) const FIELD: Slot = Slot {
     applies: always,
     many: false,
     required: true,
+    unit: None,
     description: "The grid field shown",
 };
 
@@ -87,6 +88,7 @@ pub(crate) const X_AXIS: Slot = Slot {
     applies: always,
     many: false,
     required: false,
+    unit: None,
     description: "Across: t, or a coordinate of the field such as rod.position or a \
                   study's parameter; without it, the field's next direction by cell number",
 };
@@ -99,6 +101,7 @@ pub(crate) const Y_AXIS: Slot = Slot {
     applies: always,
     many: false,
     required: false,
+    unit: None,
     description: "The other direction (up in a heat map, into the picture in a surface): t, \
                   or a coordinate of the field; without it, the field's remaining direction \
                   by cell number",
@@ -131,6 +134,7 @@ const OVERLAY: Slot = Slot {
     applies: always,
     many: false,
     required: false,
+    unit: None,
     description: "A point set or population drawn over the map, newest frame, its first two \
                   values as positions in the map's coordinates",
 };
@@ -148,9 +152,9 @@ pub fn register(r: &mut ViewRegistry) -> Result<(), String> {
         presets: &[Preset {
             label: "Heat map",
             description: "A grid field as colours",
-            bindings: grid_bindings,
+            bindings: &grid_bindings,
         }],
-        create: || Box::new(Heatmap::default()),
+        create: &|| Box::new(Heatmap::default()),
         settings: None,
     })?;
     r.register(ViewType {
@@ -165,6 +169,7 @@ pub fn register(r: &mut ViewRegistry) -> Result<(), String> {
                 applies: always,
                 many: false,
                 required: false,
+                unit: None,
                 description:
                     "Where each cell lies, e.g. rod.position; without it cells are numbered",
             },
@@ -175,6 +180,7 @@ pub fn register(r: &mut ViewRegistry) -> Result<(), String> {
                 applies: always,
                 many: true,
                 required: true,
+                unit: None,
                 description: "The fields drawn, one curve each, along their first axis (or the one x places); other axes picked, reduced or one curve per place",
             },
         ],
@@ -184,7 +190,7 @@ pub fn register(r: &mut ViewRegistry) -> Result<(), String> {
         presets: &[Preset {
             label: "Profile",
             description: "Line fields now, against their coordinate",
-            bindings: |a| {
+            bindings: &|a| {
                 // The first line field, with every other line placed by the
                 // same coordinate (e.g. all the cuts of one cut filter).
                 let y = first_result(a, true)?;
@@ -202,7 +208,7 @@ pub fn register(r: &mut ViewRegistry) -> Result<(), String> {
                 Some(b)
             },
         }],
-        create: || Box::new(Profile::default()),
+        create: &|| Box::new(Profile::default()),
         settings: None,
     })?;
     r.register(ViewType {
@@ -216,6 +222,7 @@ pub fn register(r: &mut ViewRegistry) -> Result<(), String> {
             applies: always,
             many: false,
             required: true,
+            unit: None,
             description: "The point set shown (first two coordinates)",
         }],
         style: &[],
@@ -224,9 +231,9 @@ pub fn register(r: &mut ViewRegistry) -> Result<(), String> {
         presets: &[Preset {
             label: "Points",
             description: "A set of points where they are now",
-            bindings: |a| a.points.first().map(|p| bindings(&[("points", p)])),
+            bindings: &|a| a.points.first().map(|p| bindings(&[("points", p)])),
         }],
-        create: || Box::new(Scatter),
+        create: &|| Box::new(Scatter),
         settings: None,
     })
 }

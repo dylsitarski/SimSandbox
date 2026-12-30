@@ -16,7 +16,7 @@ if [ ! -d $KEPT/$SGP4 ]; then
   tar xzf $KEPT/$SGP4.tar.gz -C $KEPT
 fi
 LINK="-nostartfiles -Wl,--no-entry -Wl,--gc-sections -Wl,--strip-all -Wl,-z,stack-size=65536"
-clang --target=wasm32 -O2 -Wall -Wextra -nostdlib $LINK -I$SDK spring/spring.c -o spring/spring.wasm
+clang --target=wasm32 -mbulk-memory -O2 -Wall -Wextra -nostdlib $LINK -I$SDK spring/spring.c -o spring/spring.wasm
 # Existing code that prints: its messages go nowhere.
 clang++ --target=wasm32-wasi -O2 -msimd128 -ffp-contract=off -fno-exceptions -fno-rtti \
   -ffunction-sections -fdata-sections -w -include satellite/quiet.h \

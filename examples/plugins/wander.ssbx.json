@@ -10,10 +10,10 @@
   "controls": {
     "views": [
       {
-        "type": "plot.xy",
+        "type": "wander.walk",
         "bind": {
           "x": "particle.x",
-          "y": ["particle.y"]
+          "y": "particle.y"
         }
       }
     ]

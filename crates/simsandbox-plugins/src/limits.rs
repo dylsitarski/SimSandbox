@@ -16,6 +16,9 @@ pub const MEMORY_VARIABLE: &str = "SIMSANDBOX_PLUGIN_MEMORY";
 pub const SECONDS: f64 = 10.0;
 pub const MEGABYTES: usize = 256;
 
+/// What one drawing of a view may take where it holds up the window.
+pub const VIEW_SECONDS: f64 = 0.2;
+
 /// How often running calls are looked at.
 pub(crate) const TICK: Duration = Duration::from_millis(100);
 
@@ -79,6 +82,23 @@ pub(crate) fn allowed() -> u32 {
         (0, c) => c,
         (t, 0) => t,
         (t, c) => t.min(c),
+    }
+}
+
+/// The ticks a view may take to draw, 0 for no limit of its own.
+static VIEW: AtomicU32 = AtomicU32::new(0);
+
+/// Let no view take longer than `seconds` to draw: for the app, whose
+/// window waits for it. Elsewhere it may take as long as any call.
+pub fn cap_views(seconds: f64) {
+    VIEW.store(to_ticks(seconds), Relaxed);
+}
+
+pub(crate) fn allowed_view() -> u32 {
+    match (allowed(), VIEW.load(Relaxed)) {
+        (0, v) => v,
+        (a, 0) => a,
+        (a, v) => a.min(v),
     }
 }
 

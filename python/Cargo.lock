@@ -1768,9 +1768,12 @@ dependencies = [
 name = "simsandbox-plugins"
 version = "0.0.1"
 dependencies = [
+ "egui",
+ "serde_json",
  "simsandbox-core",
  "simsandbox-eq",
  "simsandbox-file",
+ "simsandbox-views",
  "wasmtime",
 ]
 
@@ -1813,6 +1816,7 @@ dependencies = [
  "egui_plot",
  "serde",
  "serde_json",
+ "simsandbox-core",
 ]
 
 [[package]]

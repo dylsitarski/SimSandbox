@@ -76,8 +76,9 @@ pub fn render(
     let h = s.signals();
     let available = s.available(&h);
     let mut views = Views::new(registry);
+    views.of_model(&s.file);
     views.templates = s.templates();
-    let warnings = views.open(&available, &s.file.controls.views);
+    let mut warnings = views.open(&available, &s.file.controls.views);
     if let Some(k) = o.view {
         let n = views.tiles.len();
         if k >= n {
@@ -115,6 +116,15 @@ pub fn render(
         Some(l) => arranged(ui, &mut views, (&recorded, labels.as_ref()), l),
         None => tiles(ui, &mut views, (&recorded, labels.as_ref())),
     });
+    // What a view found wrong only as it drew (a plugin's).
+    for (k, t) in views.tiles.iter().enumerate() {
+        if let Some(e) = t.state.problem() {
+            if !warnings.iter().any(|w| w.contains(e)) {
+                let k = o.view.unwrap_or(k);
+                warnings.push(format!("controls.views[{k}]: {e}; not drawn"));
+            }
+        }
+    }
     Ok((image, warnings))
 }
 
@@ -239,7 +249,8 @@ pub fn render_diagram(
     } else {
         crate::observers::model_part(file)
     };
-    d.observe(&observed, &crate::examples::view_registry());
+    let views = crate::plugins::view_types(&crate::examples::view_registry(), file);
+    d.observe(&observed, &views);
     if o.data && o.inside.is_none() {
         d.mark_views(&scene_problems(file, registry));
     }

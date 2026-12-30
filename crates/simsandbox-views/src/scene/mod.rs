@@ -53,7 +53,7 @@ pub fn register(r: &mut ViewRegistry) -> Result<(), String> {
         swap: None,
         // Made from layers, not from slots: never offered from presets.
         presets: &[],
-        create: || Box::<SceneView>::default(),
+        create: &|| Box::<SceneView>::default(),
         settings: Some(spec::describe),
     })
 }

@@ -598,7 +598,8 @@ class Model:
         """List the plugin in ``folder`` in this model (ADR 0123), under
         ``name`` or a short name made from the plugin's own, and return
         that name. A block it offers is then used with
-        ``add_block(…, "NAME.BLOCK")`` and a model with
+        ``add_block(…, "NAME.BLOCK")``, a view with
+        ``add_view("NAME.VIEW", …)`` and a model with
         ``add_model(…, model="NAME.MODEL")``; ``describe(folder)`` lists
         them. ``folder`` is found from this model's folder and must lie in
         its project folder, so save the model first."""

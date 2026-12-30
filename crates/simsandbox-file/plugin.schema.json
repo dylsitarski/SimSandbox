@@ -15,7 +15,7 @@
       "type": "object",
       "required": [ "wasm", "contract" ],
       "additionalProperties": false,
-      "description": "The code of its blocks.",
+      "description": "The code of its blocks and views.",
       "properties": {
         "wasm": { "type": "string", "description": "A WebAssembly module, a file in the package." },
         "contract": { "const": 1 }
@@ -158,6 +158,55 @@
             "description": "Pictures of it, by name: templates, as a model's `templates`.",
             "additionalProperties": { "type": "object" }
           }
+        }
+      }
+    },
+    "views": {
+      "type": "object",
+      "propertyNames": {
+        "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+      },
+      "description": "View types it offers, by name, used in `controls.views` as blocks are: \"type\": \"sat.NAME\". The module's function for it is NAME_draw.",
+      "additionalProperties": {
+        "type": "object",
+        "required": [ "summary", "slots" ],
+        "additionalProperties": false,
+        "properties": {
+          "summary": { "type": "string", "minLength": 1 },
+          "slots": {
+            "type": "array",
+            "minItems": 1,
+            "description": "The signals it draws.",
+            "items": {
+              "type": "object",
+              "required": [ "name" ],
+              "additionalProperties": false,
+              "properties": {
+                "name": { "type": "string", "pattern": "^[A-Za-z0-9_]+$" },
+                "unit": { "type": "string", "description": "The unit it draws in: signals are converted to it. Absent, they come as they are." },
+                "many": { "type": "boolean", "description": "Takes a list of signals instead of one." },
+                "optional": { "type": "boolean", "description": "May be left without a signal." },
+                "description": { "type": "string" }
+              }
+            }
+          },
+          "style": {
+            "type": "array",
+            "description": "Settings some models need to stay readable, saved as the view's `style`.",
+            "items": {
+              "type": "object",
+              "required": [ "name", "default", "range" ],
+              "additionalProperties": false,
+              "properties": {
+                "name": { "type": "string", "pattern": "^[A-Za-z0-9_]+$" },
+                "unit": { "type": "string" },
+                "default": { "type": "number" },
+                "range": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2, "description": "The slider's first range." },
+                "description": { "type": "string" }
+              }
+            }
+          },
+          "camera": { "type": "boolean", "description": "Drawn in space: SimSandbox turns it by dragging." }
         }
       }
     },

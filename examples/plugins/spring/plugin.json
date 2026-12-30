@@ -41,6 +41,14 @@
       ]
     }
   },
+  "views": {
+    "coil": {
+      "summary": "The spring and its mass, where they are now.",
+      "slots": [
+        {"name": "x", "unit": "m", "description": "Position of the mass"}
+      ]
+    }
+  },
   "tests": [
     {
       "model": "tests/free.ssbx.json",

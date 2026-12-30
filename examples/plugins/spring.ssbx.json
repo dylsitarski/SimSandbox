@@ -43,6 +43,12 @@
   "controls": {
     "views": [
       {
+        "type": "first.coil",
+        "bind": {
+          "x": "spring.x"
+        }
+      },
+      {
         "type": "plot.xy",
         "bind": {
           "x": "t",

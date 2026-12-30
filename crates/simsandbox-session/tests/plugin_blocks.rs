@@ -639,7 +639,7 @@ fn a_manifest_s_mistakes_are_told_where_they_are() {
         e
     };
     type Change<'a> = &'a dyn Fn(&mut Value);
-    let cases: [(Change, &str); 8] = [
+    let cases: [(Change, &str); 10] = [
         (
             &|m| m["blocks"]["b"]["outputs"][0]["unit"] = json!("parsnip"),
             "blocks.b.outputs[0].unit",
@@ -658,7 +658,18 @@ fn a_manifest_s_mistakes_are_told_where_they_are() {
         ),
         (&|m| m["blocks"]["b"]["colour"] = json!("red"), "colour"),
         (&|m| m["code"]["contract"] = json!(2), "code.contract"),
-        (&|m| m["views"] = json!({}), "not built yet"),
+        (&|m| m["code"] = json!({"process": "b"}), "not built yet"),
+        (
+            &|m| m["views"] = json!({"v": {"summary": "s", "slots": []}}),
+            "views.v.slots",
+        ),
+        (
+            &|m| {
+                let slot = json!({"name": "x", "unit": "parsec per"});
+                m["views"] = json!({"v": {"summary": "s", "slots": [slot]}});
+            },
+            "views.v.slots[0].unit",
+        ),
         (
             &|m| {
                 m["blocks"]["c"] = m["blocks"]["b"].take();

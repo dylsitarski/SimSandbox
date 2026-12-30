@@ -66,7 +66,29 @@ pub struct Slot {
     /// than exactly one.
     pub many: bool,
     pub required: bool,
+    /// The unit it draws in: signals are to be convertible to it, and a
+    /// view that names one converts them (a plugin's, ADR 0123). `None`:
+    /// any, drawn as they are.
+    pub unit: Option<&'static str>,
     pub description: &'static str,
+}
+
+impl Slot {
+    /// The factor from `unit`, a signal's, to the slot's: 1 where either
+    /// is not known; an error if one cannot be converted to the other.
+    pub fn factor(&self, unit: Option<&str>) -> Result<f64, String> {
+        let (Some(to), Some(from)) = (self.unit, unit) else {
+            return Ok(1.0);
+        };
+        let read = |u: &str| simsandbox_core::units::Unit::parse(u).map_err(|e| e.to_string());
+        read(from)?.conversion_to(&read(to)?).ok_or_else(|| {
+            let shown = |u: &str| match u {
+                "" => "a plain number".to_string(),
+                u => format!("in {u}"),
+            };
+            format!("it takes a signal in {to}; this one is {}", shown(from))
+        })
+    }
 }
 
 /// A setting some models need to stay readable, declared like a parameter
@@ -396,7 +418,9 @@ impl Available<'_> {
     }
 }
 
-/// A kind of view, registered by name.
+/// A kind of view, registered by name. Cheap to copy: a model that lists
+/// plugins has its view types in a registry of its own (ADR 0123 point 7).
+#[derive(Clone, Copy)]
 pub struct ViewType {
     /// Namespaced: `plot.xy`, `eq.pendulum`.
     pub name: &'static str,
@@ -413,7 +437,7 @@ pub struct ViewType {
     /// Named starting bindings offered in "More views…" (ADR 0018); the
     /// first is the default.
     pub presets: &'static [Preset],
-    pub create: fn() -> Box<dyn View>,
+    pub create: &'static (dyn Fn() -> Box<dyn View> + Send + Sync),
     /// What the view takes beyond slots and style, described for
     /// `describe` (a scene's frames, layers and primitives, ADR 0093);
     /// `None` for a view of slots alone.
@@ -457,6 +481,10 @@ impl ViewType {
             }
             if let Some(n) = names.iter().find(|n| !available.accepts(s.kind, n)) {
                 return Err(format!("slot '{slot}': no suitable signal '{n}'"));
+            }
+            for n in names {
+                s.factor(available.unit_of(n).as_deref())
+                    .map_err(|e| format!("slot '{slot}': '{n}': {e}"))?;
             }
         }
         if let Some(s) = self
@@ -516,17 +544,20 @@ pub enum Swap {
     Transpose,
 }
 
+/// What a [`Preset`] binds for a model.
+pub type StartingBindings = dyn Fn(&Available<'_>) -> Option<Bindings> + Send + Sync;
+
 /// A named way to start a view, e.g. "Phase portrait" for `plot.xy`.
 pub struct Preset {
     pub label: &'static str,
     pub description: &'static str,
     /// Bindings for a model offering these signals, or `None` if the
     /// preset cannot show them (e.g. a 3D view with fewer than three).
-    pub bindings: fn(&Available<'_>) -> Option<Bindings>,
+    pub bindings: &'static StartingBindings,
 }
 
 /// View types by name.
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct ViewRegistry {
     types: Vec<ViewType>,
 }
@@ -549,6 +580,14 @@ impl ViewRegistry {
         }
         self.types.push(t);
         Ok(())
+    }
+
+    /// Register `t`, in place of the type of its name if there is one.
+    pub fn replace(&mut self, t: ViewType) {
+        match self.types.iter_mut().find(|x| x.name == t.name) {
+            Some(x) => *x = t,
+            None => self.types.push(t),
+        }
     }
 
     pub fn get(&self, name: &str) -> Option<&ViewType> {

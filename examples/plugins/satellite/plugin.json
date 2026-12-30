@@ -84,6 +84,17 @@
       "method": {"name": "sgp4", "speed": "realtime", "accuracy": "quantitative"}
     }
   },
+  "views": {
+    "orbit": {
+      "summary": "The Earth and the path around it, turned by dragging.",
+      "slots": [
+        {"name": "x", "unit": "km", "description": "Position from the Earth's centre"},
+        {"name": "y", "unit": "km"},
+        {"name": "z", "unit": "km", "description": "Along the Earth's axis"}
+      ],
+      "camera": true
+    }
+  },
   "models": {"orbit": "orbit.ssbx.json"},
   "tests": [
     {

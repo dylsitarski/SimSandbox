@@ -227,13 +227,6 @@ impl BlockDef {
             return Err("outputs: a block gives at least one".into());
         }
         let mut names: BTreeSet<&str> = BTreeSet::new();
-        let plain = |at: &str, name: &str| match valid_name(name) {
-            true => Ok(()),
-            false => Err(format!(
-                "{at}.name: '{name}' is not letters, digits and '_'"
-            )),
-        };
-        let unit = |at: &str, u: &str| Unit::parse(u).map_err(|e| format!("{at}.unit: {e}"));
         for (causality, ports) in [("inputs", &self.inputs), ("outputs", &self.outputs)] {
             for (k, p) in ports.iter().enumerate() {
                 let at = format!("{causality}[{k}]");
@@ -341,6 +334,19 @@ impl BlockDef {
             false => TimeSemantics::Continuous,
         }))
     }
+}
+
+pub(super) fn plain(at: &str, name: &str) -> Result<(), String> {
+    match valid_name(name) {
+        true => Ok(()),
+        false => Err(format!(
+            "{at}.name: '{name}' is not letters, digits and '_'"
+        )),
+    }
+}
+
+pub(super) fn unit(at: &str, u: &str) -> Result<Unit, String> {
+    Unit::parse(u).map_err(|e| format!("{at}.unit: {e}"))
 }
 
 /// The shape of a port's `size`.

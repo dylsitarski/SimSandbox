@@ -1,5 +1,0 @@
-{
-  "format": "simsandbox.plugin.spike",
-  "module": "orbit_view.wasm",
-  "views": {"orbit": {"summary": "A globe with the orbit of a position around it.", "signals": ["x", "y", "z"]}}
-}

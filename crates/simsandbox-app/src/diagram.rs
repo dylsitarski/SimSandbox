@@ -253,7 +253,10 @@ impl DiagramTab {
             match used_file(&model.file, self.folder.as_deref(), &self.inside) {
                 Ok(file) => {
                     let mut d = Diagram::new(&file, registry);
-                    d.observe(&file, views);
+                    d.observe(
+                        &file,
+                        &simsandbox_session::plugins::view_types(views, &file),
+                    );
                     d.inside = true;
                     if let Some(l) = &model.labels {
                         let held = simsandbox_session::labels::held_inside(&l.held, &self.inside);

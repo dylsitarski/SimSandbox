@@ -21,12 +21,11 @@
         }
       },
       {
-        "type": "plot.xy",
+        "type": "sat.orbit",
         "bind": {
           "x": "vanguard.r[0]",
-          "y": [
-            "vanguard.r[1]"
-          ]
+          "y": "vanguard.r[1]",
+          "z": "vanguard.r[2]"
         }
       }
     ]

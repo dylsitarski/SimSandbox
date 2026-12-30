@@ -3,10 +3,11 @@
 //! "plugins/satellite"}`). What a package offers is `sat.NAME`; its models
 //! are used by name, `"model": "sat.tracking"`, and are then model files
 //! like any other. Its blocks are types, `"type": "sat.sgp4"`, of the model
-//! that lists it ([`types`]); their code runs in `simsandbox-plugins`.
-//! Views are not built yet.
+//! that lists it ([`types`]), and its views view types; their code runs in
+//! `simsandbox-plugins`.
 
 pub mod blocks;
+pub mod views;
 
 use crate::{invalid, BlockEntry, FileError, ModelFile};
 use blocks::{BlockDef, Code, CONTRACT};
@@ -16,6 +17,7 @@ use simsandbox_core::registry::Registry;
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
+use views::ViewDef;
 
 /// The manifest's file name.
 pub const MANIFEST: &str = "plugin.json";
@@ -38,11 +40,13 @@ pub struct Manifest {
     pub version: String,
     pub summary: String,
     pub license: String,
-    /// The code of its blocks.
+    /// The code of its blocks and views.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub code: Option<Code>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub blocks: BTreeMap<String, BlockDef>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub views: BTreeMap<String, ViewDef>,
     /// Its models by name: files in the package.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub models: BTreeMap<String, String>,
@@ -95,15 +99,10 @@ impl Manifest {
                 ));
             }
         }
-        let later = [
-            (v.get("views"), "`views`: plugin views are"),
-            (
-                v.get("code").and_then(|c| c.get("process")),
-                "`code.process`: plugins that run a program are",
-            ),
-        ];
-        if let Some((_, what)) = later.iter().find(|(v, _)| v.is_some()) {
-            return Err(format!("{what} not built yet (ADR 0123)"));
+        if v.get("code").and_then(|c| c.get("process")).is_some() {
+            return Err(
+                "`code.process`: plugins that run a program are not built yet (ADR 0123)".into(),
+            );
         }
         let m: Manifest = serde_json::from_str(text).map_err(|e| e.to_string())?;
         for (key, text) in [
@@ -116,8 +115,10 @@ impl Manifest {
                 return Err(format!("`{key}` is empty"));
             }
         }
-        match (&m.code, m.blocks.is_empty()) {
-            (None, false) => return Err("`blocks` need `code`: the module they are in".into()),
+        match (&m.code, m.blocks.is_empty() && m.views.is_empty()) {
+            (None, false) => {
+                return Err("`blocks` and `views` need `code`: the module they are in".into())
+            }
             (Some(c), _) if !inside(&c.wasm) => {
                 return Err(format!(
                     "code.wasm: '{}' is not a file in the package",
@@ -132,18 +133,24 @@ impl Manifest {
             }
             _ => {}
         }
-        for (name, b) in &m.blocks {
+        let blocks = m.blocks.keys().map(|n| ("blocks", n));
+        for (what, name) in blocks.chain(m.views.keys().map(|n| ("views", n))) {
             // Its functions are named after it.
             if !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
                 || name.is_empty()
                 || name.starts_with(|c: char| c.is_ascii_digit())
             {
                 return Err(format!(
-                    "blocks.{name}: a block's name is ASCII letters, digits and '_', not \
+                    "{what}.{name}: its name is to be ASCII letters, digits and '_', not \
                      starting with a digit"
                 ));
             }
+        }
+        for (name, b) in &m.blocks {
             b.spec(name).map_err(|e| format!("blocks.{name}.{e}"))?;
+        }
+        for (name, v) in &m.views {
+            v.check().map_err(|e| format!("views.{name}.{e}"))?;
         }
         for (name, file) in &m.models {
             if !crate::subsystems::valid_name(name) {
@@ -245,19 +252,24 @@ pub fn types<'a>(
     folder: Option<&Path>,
 ) -> Cow<'a, Registry> {
     let mut out = Cow::Borrowed(registry);
-    for (alias, package) in plugins {
-        let Ok(at) = simsandbox_core::reading::find(Path::new(package).join(MANIFEST), folder)
-        else {
-            continue;
-        };
-        let Some(at) = at.parent().filter(|_| at.is_file()) else {
-            continue;
-        };
-        // In full: found already, not again from the model's folder.
-        let at = std::path::absolute(at).unwrap_or_else(|_| at.to_path_buf());
+    for (alias, at) in found(plugins, folder) {
         let _ = out.to_mut().add_plugin(alias, &at);
     }
     out
+}
+
+/// The packages of `plugins` that are there, each by its short name and
+/// its folder in full, so that it is not looked for again from another.
+pub fn found<'a>(
+    plugins: &'a BTreeMap<String, String>,
+    folder: Option<&'a Path>,
+) -> impl Iterator<Item = (&'a str, PathBuf)> {
+    plugins.iter().filter_map(move |(alias, package)| {
+        let at = simsandbox_core::reading::find(Path::new(package).join(MANIFEST), folder).ok()?;
+        let at = at.parent().filter(|_| at.is_file())?;
+        let at = std::path::absolute(at).unwrap_or_else(|_| at.to_path_buf());
+        Some((alias.as_str(), at))
+    })
 }
 
 /// [`types`] for the model file `file`, with those its definitions list

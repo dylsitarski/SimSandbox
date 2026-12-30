@@ -271,7 +271,7 @@ fn manifests_are_held_to_their_form() {
     };
     assert!(error(&|v| v["format"] = json!(2)).contains("format 2"));
     assert!(error(&|v| v["nope"] = json!(1)).contains("unknown field"));
-    assert!(error(&|v| v["views"] = json!({})).contains("not built yet"));
+    assert!(error(&|v| v["code"] = json!({"process": "x"})).contains("not built yet"));
     assert!(error(&|v| v["license"] = json!("")).contains("`license` is empty"));
     assert!(error(&|v| v["tests"][0]["source"] = json!(" ")).contains("tests[0].source"));
     for out in ["../two.ssbx.json", "/etc/x.ssbx.json", "a\\b.ssbx.json", ""] {

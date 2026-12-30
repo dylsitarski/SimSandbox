@@ -149,6 +149,7 @@ fn main() -> ExitCode {
         limits::set_time(0.0);
     }
     limits::cap_this_thread(limits::SECONDS);
+    limits::cap_views(limits::VIEW_SECONDS);
     // Maximized once it shows (`SimApp`), not when created: on Windows a
     // window created maximized keeps drawing at this size until resized.
     let viewport = egui::ViewportBuilder::default()

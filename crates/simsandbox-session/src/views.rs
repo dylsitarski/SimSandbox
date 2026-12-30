@@ -20,7 +20,10 @@ pub struct Tile {
 }
 
 pub struct Views {
+    /// The types there are, those of the model's plugins among them.
     pub registry: ViewRegistry,
+    /// Those there are for every model.
+    every: ViewRegistry,
     pub tiles: Vec<Tile>,
     /// The tile whose style properties the side panel shows.
     pub selected: Option<u64>,
@@ -36,6 +39,7 @@ pub struct Views {
 impl Views {
     pub fn new(registry: ViewRegistry) -> Self {
         Self {
+            every: registry.clone(),
             registry,
             tiles: Vec::new(),
             selected: None,
@@ -43,6 +47,12 @@ impl Views {
             templates: BTreeMap::new(),
             next_id: 0,
         }
+    }
+
+    /// Offer the views of the plugins `file` lists too (ADR 0123), and of
+    /// no others.
+    pub fn of_model(&mut self, file: &simsandbox_file::ModelFile) {
+        self.registry = crate::plugins::view_types(&self.every, file);
     }
 
     /// Start over for a model offering `available`: the saved views, or the
@@ -138,7 +148,7 @@ impl Views {
         let t = self
             .registry
             .get(&e.type_name)
-            .ok_or_else(|| format!("unknown view type '{}'", e.type_name))?;
+            .ok_or_else(|| self.unknown(&e.type_name))?;
         let bind: Bindings = e
             .bind
             .iter()
@@ -167,6 +177,30 @@ impl Views {
                 .map_err(|err| format!("selection: {err}"))?;
         }
         Ok((state, problem))
+    }
+
+    /// Why there is no view type `name`; what its plugin offers, if it
+    /// names one.
+    fn unknown(&self, name: &str) -> String {
+        let plugin = simsandbox_file::packages::split(name)
+            .filter(|(alias, _)| !simsandbox_file::packages::BUILT_IN.contains(alias));
+        let Some((alias, _)) = plugin else {
+            return format!("unknown view type '{name}'");
+        };
+        let of = |t: &&str| simsandbox_file::packages::split(t).is_some_and(|(a, _)| a == alias);
+        let known: Vec<&str> = (self.registry.types().iter())
+            .map(|t| t.name)
+            .filter(of)
+            .collect();
+        match known.is_empty() {
+            true => {
+                format!("unknown view type '{name}': no plugin listed as '{alias}' offers views")
+            }
+            false => format!(
+                "unknown view type '{name}': the plugin offers {}",
+                known.join(", ")
+            ),
+        }
     }
 
     fn push(&mut self, state: ViewState) -> u64 {
@@ -391,7 +425,10 @@ impl Views {
                 t.label
             ));
         }
-        let takes = |s: &&simsandbox_views::view::Slot| available.choices(s.kind).contains(&signal);
+        let unit = available.unit_of(signal);
+        let takes = |s: &&simsandbox_views::view::Slot| {
+            available.choices(s.kind).contains(&signal) && s.factor(unit.as_deref()).is_ok()
+        };
         let slot = t
             .slots
             .iter()

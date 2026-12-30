@@ -26,5 +26,22 @@
       ],
       "method": {"name": "euler_maruyama", "speed": "realtime", "accuracy": "qualitative"}
     }
+  },
+  "views": {
+    "walk": {
+      "summary": "The path so far, and how far it has led.",
+      "slots": [
+        {"name": "x", "unit": "m"},
+        {"name": "y", "unit": "m"}
+      ],
+      "style": [
+        {
+          "name": "fade",
+          "default": 0.8,
+          "range": [0, 1],
+          "description": "How faint the oldest steps are"
+        }
+      ]
+    }
   }
 }

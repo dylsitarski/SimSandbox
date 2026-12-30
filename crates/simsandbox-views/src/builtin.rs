@@ -22,6 +22,7 @@ const COLOUR: Slot = Slot {
     applies: always,
     many: false,
     required: false,
+    unit: None,
     description:
         "Colours a single curve: 't' fades it from old to new; another signal colours it by value",
 };
@@ -66,6 +67,7 @@ pub fn register(r: &mut ViewRegistry) -> Result<(), String> {
                 applies: always,
                 many: false,
                 required: true,
+                unit: None,
                 description: "Horizontal axis: 't' for time, or any signal",
             },
             Slot {
@@ -75,6 +77,7 @@ pub fn register(r: &mut ViewRegistry) -> Result<(), String> {
                 applies: always,
                 many: true,
                 required: true,
+                unit: None,
                 description: "Vertical axis: one or more signals",
             },
             Slot {
@@ -89,7 +92,7 @@ pub fn register(r: &mut ViewRegistry) -> Result<(), String> {
             Preset {
                 label: "Plot against time",
                 description: "Every signal against time",
-                bindings: |a| {
+                bindings: &|a| {
                     let s = a.scalars;
                     (!s.is_empty()).then(|| {
                         [
@@ -103,7 +106,7 @@ pub fn register(r: &mut ViewRegistry) -> Result<(), String> {
             Preset {
                 label: "Phase portrait",
                 description: "One signal against another, fading with time",
-                bindings: |a| {
+                bindings: &|a| {
                     let s = a.scalars;
                     // x–z for three or more signals (the Lorenz butterfly).
                     let y = if s.len() >= 3 { 2 } else { 1 };
@@ -114,7 +117,7 @@ pub fn register(r: &mut ViewRegistry) -> Result<(), String> {
             Preset {
                 label: "Cell by cell",
                 description: "One line of cells against another, a point per cell, coloured by a third: a study's runs",
-                bindings: |a| {
+                bindings: &|a| {
                         let [x, y, rest @ ..] = a.lines else {
                         return None;
                     };
@@ -126,7 +129,7 @@ pub fn register(r: &mut ViewRegistry) -> Result<(), String> {
                 },
             },
         ],
-        create: || Box::new(Xy::default()),
+        create: &|| Box::new(Xy::default()),
         settings: None,
     })?;
     r.register(ViewType {
@@ -141,6 +144,7 @@ pub fn register(r: &mut ViewRegistry) -> Result<(), String> {
                 applies: always,
                 many: false,
                 required: true,
+                unit: None,
                 description: "First axis",
             },
             Slot {
@@ -150,6 +154,7 @@ pub fn register(r: &mut ViewRegistry) -> Result<(), String> {
                 applies: always,
                 many: false,
                 required: true,
+                unit: None,
                 description: "Second axis",
             },
             Slot {
@@ -159,6 +164,7 @@ pub fn register(r: &mut ViewRegistry) -> Result<(), String> {
                 applies: always,
                 many: false,
                 required: true,
+                unit: None,
                 description: "Third axis, up",
             },
             COLOUR,
@@ -169,14 +175,14 @@ pub fn register(r: &mut ViewRegistry) -> Result<(), String> {
         presets: &[Preset {
             label: "3D trajectory",
             description: "Three signals as a path in space",
-            bindings: |a| {
+            bindings: &|a| {
                 let s = a.scalars;
                 (s.len() >= 3).then(|| {
                     bindings(&[("x", &s[0]), ("y", &s[1]), ("z", &s[2]), ("colour", TIME)])
                 })
             },
         }],
-        create: || Box::new(Trajectory::default()),
+        create: &|| Box::new(Trajectory::default()),
         settings: None,
     })?;
     crate::fields::register(r)?;

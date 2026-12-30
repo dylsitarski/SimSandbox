@@ -9,6 +9,7 @@ use simsandbox_core::registry::{BlockConfig, Registry};
 use simsandbox_file::packages::{self, Expected, Manifest, Test, MANIFEST};
 use simsandbox_file::ModelFile;
 use simsandbox_plugins::checks::{self, Trial};
+use simsandbox_views::ViewRegistry;
 use std::path::{Path, PathBuf};
 
 /// The package `name` leads to, if it is one: a folder holding a
@@ -39,6 +40,15 @@ fn read_model(file: &str, folder: &Path) -> Result<(ModelFile, String, PathBuf),
     let (m, _) = ModelFile::from_json(&text).map_err(|e| format!("{file}: {e}"))?;
     let inner = at.parent().unwrap_or(folder).to_path_buf();
     Ok((m, text, inner))
+}
+
+/// `views` with the view types of the plugins `file` lists (ADR 0123
+/// point 7).
+pub fn view_types(views: &ViewRegistry, file: &ModelFile) -> ViewRegistry {
+    let mut r = views.clone();
+    let folder = file.folder.clone().or_else(reading::current_folder);
+    simsandbox_plugins::view::register(&mut r, &file.plugins, folder.as_deref());
+    r
 }
 
 /// What the package a model lists as `package` is and offers, as
@@ -76,6 +86,7 @@ pub fn describe(package: &str, folder: Option<&Path>) -> Result<Value, String> {
         "license": m.license,
         "folder": package,
         "blocks": blocks(&m, &root),
+        "views": views(&m, &root),
         "models": models,
         "tests": m.tests.len(),
     }))
@@ -95,6 +106,25 @@ fn blocks(m: &Manifest, root: &Path) -> serde_json::Map<String, Value> {
                 o.remove("settings");
             }
             (name.clone(), v)
+        })
+        .collect()
+}
+
+/// The views of the package `m` in `root`, from its manifest.
+fn views(m: &Manifest, root: &Path) -> serde_json::Map<String, Value> {
+    let mut r = ViewRegistry::new();
+    let own = [(SELF.to_string(), ".".to_string())].into();
+    simsandbox_plugins::view::register(&mut r, &own, Some(root));
+    (m.views.iter())
+        .filter_map(|(name, def)| {
+            let mut v = crate::describe::view_type(r.get(&format!("{SELF}.{name}"))?);
+            if let Some(o) = v.as_object_mut() {
+                for k in ["type", "label", "presets", "applies_to"] {
+                    o.remove(k);
+                }
+            }
+            v["camera"] = json!(def.camera);
+            Some((name.clone(), v))
         })
         .collect()
 }
@@ -202,7 +232,8 @@ pub fn describe_folder(folder: &Path) -> Result<Value, String> {
 }
 
 /// Test a package: the steps of every block repeated
-/// ([`checks`](simsandbox_plugins::checks)), `check` on every model it offers, its inputs given
+/// ([`checks`](simsandbox_plugins::checks)), every view drawn
+/// ([`tried`](simsandbox_plugins::view::tried)), `check` on every model it offers, its inputs given
 /// zeros as a study gives them, and each of its tests run. `ok` when all pass.
 pub fn test(folder: &Path, registry: &Registry) -> Value {
     opened(folder, |folder| {
@@ -226,16 +257,29 @@ pub fn test(folder: &Path, registry: &Registry) -> Value {
             ok &= v["ok"] == true;
             blocks.insert(name, v);
         }
-        let notices: Vec<String> = (m.blocks.iter())
+        let mut views = serde_json::Map::new();
+        let mut notices = Vec::new();
+        for (name, def) in &m.views {
+            let module = folder.join(m.code.as_ref().map_or("", |c| c.wasm.as_str()));
+            let t = simsandbox_plugins::view::tried(&module, name, def);
+            ok &= t.errors.is_empty();
+            let errors: Vec<Value> = t.errors.iter().map(|e| json!({"message": e})).collect();
+            views.insert(
+                name.clone(),
+                json!({"ok": errors.is_empty(), "errors": errors}),
+            );
+            notices.extend(t.warnings.iter().map(|w| format!("{name}: {w}")));
+        }
+        let unproven = (m.blocks.iter())
             .filter(|(n, b)| b.claims_quantitative() && !m.tests_block(n, folder))
             .map(|(n, _)| {
                 format!("{n} counts as qualitative: no test compares it with a known solution")
-            })
-            .collect();
+            });
+        notices.extend(unproven);
         let tests: Vec<Value> = m.tests.iter().map(|t| run(t, folder, registry)).collect();
         ok &= tests.iter().all(|t| t["ok"] == true);
         json!({"ok": ok, "package": m.name, "version": m.version,
-               "errors": [], "warnings": notices, "blocks": blocks, "models": models, "tests": tests})
+               "errors": [], "warnings": notices, "blocks": blocks, "views": views, "models": models, "tests": tests})
     })
 }
 

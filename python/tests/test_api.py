@@ -1219,3 +1219,8 @@ def test_a_plugins_block_is_added_and_run(tmp_path):
     assert report["labels"]["stated_by_plugins"] == ["vanguard"]
     r = m.run(t_end=60.0, dt=60.0)["vanguard.r"]
     assert abs(r[0][0] - 7022.46529266) < 1e-3
+    # Its view, drawn.
+    m.add_view("sat.orbit", {"x": "vanguard.r[0]", "y": "vanguard.r[1]", "z": "vanguard.r[2]"})
+    assert m.check()["warnings"] == []
+    m.render(tmp_path / "m.png", t_end=6000.0)
+    assert (tmp_path / "m.png").stat().st_size > 5000

@@ -1,15 +1,16 @@
-//! Blocks whose code is a plugin's, in WebAssembly (ADR 0122, ADR 0123).
+//! Blocks and views whose code is a plugin's, in WebAssembly (ADR 0122, ADR 0123).
 //!
 //! A model lists plugin packages; their manifests are read by
 //! `simsandbox-file`, and this crate runs their code: [`register`] tells a
 //! registry how, [`host`] is a module running, [`block`] its blocks as the
-//! kernel's, [`checks`] finds what they may not do, and [`limits`] is what
+//! kernel's, [`view`] its views as view types, [`checks`] finds what they may not do, and [`limits`] is what
 //! they may take.
 
 pub mod block;
 pub mod checks;
 pub mod host;
 pub mod limits;
+pub mod view;
 
 pub use block::register;
 

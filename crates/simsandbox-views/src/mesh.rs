@@ -25,6 +25,7 @@ const VALUE: Slot = Slot {
     applies: always,
     many: false,
     required: true,
+    unit: None,
     description:
         "A quantity over the mesh's cells (each cell filled) or its points (coloured between them)",
 };
@@ -36,6 +37,7 @@ const MESH: Slot = Slot {
     applies: always,
     many: false,
     required: true,
+    unit: None,
     description: "The mesh's cells: each its corners, as a table of cells gives them",
 };
 
@@ -47,6 +49,7 @@ const fn coordinate(name: &'static str, required: bool) -> Slot {
         applies: always,
         many: false,
         required,
+        unit: None,
         description: "A coordinate of the mesh's points",
     }
 }
@@ -104,9 +107,9 @@ pub fn register(r: &mut ViewRegistry) -> Result<(), String> {
         presets: &[Preset {
             label: "Mesh",
             description: "A field over a mesh",
-            bindings: mesh_bindings,
+            bindings: &mesh_bindings,
         }],
-        create: || Box::new(MeshView::default()),
+        create: &|| Box::new(MeshView::default()),
         settings: None,
     })
 }

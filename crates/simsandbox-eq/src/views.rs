@@ -22,6 +22,7 @@ pub fn register_views(r: &mut ViewRegistry) -> Result<(), String> {
                 applies: always,
                 many: false,
                 required: true,
+                unit: None,
                 description: "Bob position across, pivot at 0",
             },
             Slot {
@@ -31,6 +32,7 @@ pub fn register_views(r: &mut ViewRegistry) -> Result<(), String> {
                 applies: always,
                 many: false,
                 required: true,
+                unit: None,
                 description: "Bob position up, pivot at 0",
             },
         ],
@@ -47,9 +49,9 @@ pub fn register_views(r: &mut ViewRegistry) -> Result<(), String> {
         presets: &[Preset {
             label: "Pendulum",
             description: "The pendulum swinging",
-            bindings: pendulum_bindings,
+            bindings: &pendulum_bindings,
         }],
-        create: || Box::<PendulumView>::default(),
+        create: &|| Box::<PendulumView>::default(),
         settings: None,
     })
 }
