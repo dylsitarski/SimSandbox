@@ -408,6 +408,35 @@ fn an_input_read_and_not_listed_is_found() {
     assert_eq!(with("reads-openly", json!(["u"])), (true, "[]".into()));
 }
 
+/// A formula's code does not show whether it reads the time: it is taken
+/// to, unless its manifest says not, which is checked (ADR 0124).
+#[test]
+fn a_formula_runs_in_time_unless_it_says_not() {
+    let of = |says: Value, body: &str, name: &str| {
+        let mut b = json!({"summary": "A formula.", "outputs": [{"name": "y"}]});
+        if !says.is_null() {
+            b["reads_time"] = says;
+        }
+        let code = format!(
+            r#"(func (export "b_outputs") (param i32)
+               (f64.store (i32.load offset=56 (local.get 0)) {body}))"#
+        );
+        let p = package(name, b, &code);
+        let timeless = within(beside(&p), || {
+            Session::load("m", &model_of(&p).to_string(), &registry())
+        })
+        .map(|s| s.timeless());
+        let r = simsandbox_session::plugins::test(&p, &registry());
+        (timeless, r["blocks"]["b"]["errors"].to_string())
+    };
+    let time = "(f64.load offset=8 (local.get 0))";
+    let two = "(f64.const 2)";
+    assert_eq!(of(json!(null), time, "time"), (Ok(false), "[]".into()));
+    assert_eq!(of(json!(false), two, "no-time"), (Ok(true), "[]".into()));
+    let (_, errors) = of(json!(false), time, "time-denied");
+    assert!(errors.contains("change with the time"), "{errors}");
+}
+
 /// `quantitative` counts with a test that uses the block (ADR 0123 point
 /// 11), and the labels say whose words they are.
 #[test]
@@ -639,7 +668,7 @@ fn a_manifest_s_mistakes_are_told_where_they_are() {
         e
     };
     type Change<'a> = &'a dyn Fn(&mut Value);
-    let cases: [(Change, &str); 10] = [
+    let cases: [(Change, &str); 11] = [
         (
             &|m| m["blocks"]["b"]["outputs"][0]["unit"] = json!("parsnip"),
             "blocks.b.outputs[0].unit",
@@ -658,6 +687,10 @@ fn a_manifest_s_mistakes_are_told_where_they_are() {
         ),
         (&|m| m["blocks"]["b"]["colour"] = json!("red"), "colour"),
         (&|m| m["code"]["contract"] = json!(2), "code.contract"),
+        (
+            &|m| m["blocks"]["b"]["reads_time"] = json!(false),
+            "only a block without states",
+        ),
         (&|m| m["code"] = json!({"process": "b"}), "not built yet"),
         (
             &|m| m["views"] = json!({"v": {"summary": "s", "slots": []}}),

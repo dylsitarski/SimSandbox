@@ -31,7 +31,8 @@ pub struct Domain {
     /// A model without states used with no clock (ADR 0066 step 3): it is
     /// evaluated at the start and whenever a link into it delivers a
     /// sample, at that time; with a `sample` section, it runs its whole
-    /// sweep then.
+    /// sweep then. One that reads the time and that no link feeds has a
+    /// clock instead (ADR 0124).
     pub on_data: bool,
     /// The outputs its file declares (ADR 0066 step 4b).
     pub declared: Vec<crate::OutputPort>,
@@ -42,6 +43,13 @@ pub struct Domain {
 }
 
 impl Domain {
+    /// Whether a formula in it reads the time.
+    fn reads_t(&self) -> bool {
+        let model = &self.loaded.model;
+        let reads = |id| model.block(id).is_ok_and(|b| b.spec().reads_t());
+        model.block_ids().any(reads)
+    }
+
     /// Its name in results and reports: its path, or `.` at the top level.
     pub fn name(&self) -> &str {
         if self.path.is_empty() {
@@ -713,6 +721,12 @@ fn load_composition_in(
         activations: Vec::new(),
     };
     l.level(&file, "", folder, None, file.run.dt, false)?;
+    // Formulas of the time which no link feeds: no new data would ever
+    // come, so they run at their file's step (ADR 0124).
+    for (k, d) in l.domains.iter_mut().enumerate() {
+        let fed = l.links.iter().any(|link| link.to == k);
+        d.on_data &= fed || !d.times.is_empty() || !d.reads_t();
+    }
     let mut clocks = Vec::new();
     let mut dts = Vec::new();
     for d in &l.domains {
@@ -1593,6 +1607,11 @@ pub fn wired(connections: &[crate::ConnectionEntry], name: &str) -> bool {
     connections
         .iter()
         .any(|c| !c.from.starts_with("probe:") && (below(&c.from, name) || below(&c.to, name)))
+}
+
+/// Whether a wire or a link among `connections` ends in the use `name`.
+pub fn fed(connections: &[crate::ConnectionEntry], name: &str) -> bool {
+    connections.iter().any(|c| below(&c.to, name))
 }
 
 /// A use on its own clock, to load at a model's level: written there, or

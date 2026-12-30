@@ -8,6 +8,7 @@
     {"name": "vanguard", "type": "sat.sgp4", "agent": true}
   ],
   "controls": {
+    "speed": 1800,
     "views": [
       {
         "type": "plot.xy",

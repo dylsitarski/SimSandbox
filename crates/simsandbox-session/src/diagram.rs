@@ -700,8 +700,7 @@ impl Diagram {
             .iter()
             .map(|b| {
                 if b.is_use() {
-                    let wired = simsandbox_file::compose::wired(l.connections, &b.name);
-                    use_node(b, registry, file.folder.as_deref(), 0, wired)
+                    use_node(b, registry, file.folder.as_deref(), 0, l.connections)
                 } else {
                     node(b, registry, file.folder.as_deref(), &file.params)
                 }
@@ -992,9 +991,11 @@ fn use_node(
     registry: &Registry,
     folder: Option<&std::path::Path>,
     depth: usize,
-    wired: bool,
+    connections: &[ConnectionEntry],
 ) -> Node {
-    use simsandbox_file::UseClock;
+    use simsandbox_file::{compose, UseClock};
+    let wired = compose::wired(connections, &b.name);
+    let fed = compose::fed(connections, &b.name);
     let file_name = match (&b.file, &b.model) {
         (Some(f), _) => f.clone(),
         // A plugin's model by its name alone (`sat.tracking`).
@@ -1060,6 +1061,7 @@ fn use_node(
         n.settings.insert("activate".into(), mode.clone());
     }
     let mut has_states = false;
+    let mut reads_t = false;
     // Every input and output it has, by path; the node shows its
     // interface and keeps the rest reachable (ADR 0066 step 4b).
     let mut all_inputs: Vec<Port> = Vec::new();
@@ -1067,8 +1069,8 @@ fn use_node(
     let mut own_inputs: Vec<Port> = Vec::new();
     for e in &model.blocks {
         if e.is_use() {
-            let wired = simsandbox_file::compose::wired(&model.connections, &e.name);
-            let inner = use_node(e, registry, inner_folder.as_deref(), depth + 1, wired);
+            let folder = inner_folder.as_deref();
+            let inner = use_node(e, registry, folder, depth + 1, &model.connections);
             has_states |= !inner.method.contains("new data");
             let prefixed = |p: Port| Port {
                 name: format!("{}/{}", e.name, p.name),
@@ -1101,6 +1103,7 @@ fn use_node(
                 Ok(block) => {
                     let spec = block.spec();
                     has_states |= !spec.states.is_empty() || !spec.tables.is_empty();
+                    reads_t |= spec.reads_t();
                     ports(spec, Causality::Output)
                 }
                 Err(_) => Vec::new(),
@@ -1173,7 +1176,8 @@ fn use_node(
         Some(UseClock::Times(t)) => format!("at {} listed times", t.len()),
         // ADR 0068: wired and with no step of its own, it shares.
         None if wired && !model.run.dt_written => "shared clock".into(),
-        None if has_states => format!("every {} s", model.run.dt),
+        // Formulas of the time nothing feeds (ADR 0124).
+        None if has_states || (reads_t && !fed) => format!("every {} s", model.run.dt),
         None => "on new data".into(),
     };
     // A used model without states (a law, a spring) takes its role from

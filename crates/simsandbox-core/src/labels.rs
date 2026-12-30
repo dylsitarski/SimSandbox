@@ -176,15 +176,7 @@ impl Model {
                     .filter(|c| c.to.block == id)
                     .map(|c| c.from.block)
                     .collect();
-                // An input gives its own parameters, set between steps,
-                // though a pointer does not say whether it reads time.
-                let own = spec.ports.iter().all(|p| {
-                    let params = p.param_feedthrough.as_ref();
-                    params.is_some_and(|l| !l.is_empty())
-                });
-                spec.reads_time == Some(true)
-                    || (spec.reads_time.is_none() && !own)
-                    || fed.iter().any(|&b| self.changes_within_a_step(b, known))
+                spec.reads_t() || fed.iter().any(|&b| self.changes_within_a_step(b, known))
             }
         };
         known[id.0] = Some(changes);

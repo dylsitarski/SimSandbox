@@ -48,6 +48,10 @@ pub struct BlockDef {
     /// with each snapshot (ADR 0123 point 5).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub memory: Option<MemoryUse>,
+    /// `false`: a formula whose outputs do not depend on the time. Absent,
+    /// it is taken to, since its code does not show it (ADR 0124).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reads_time: Option<bool>,
     /// Pictures of it, by name: templates (ADR 0113, ADR 0114).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub pictures: BTreeMap<String, Value>,
@@ -324,6 +328,14 @@ impl BlockDef {
                  is evaluated, not stepped"
                     .into(),
             );
+        }
+        if self.reads_time.is_some() && !self.states.is_empty() {
+            return Err("reads_time: only a block without states says it; one with \
+                        states runs in time as it is"
+                .into());
+        }
+        if self.states.is_empty() {
+            s.reads_time = Some(self.reads_time.unwrap_or(true));
         }
         for (name, template) in &self.pictures {
             crate::templates::Template::read(name, template)

@@ -1,7 +1,7 @@
 //! What a plugin's block may not do and its manifest cannot show (ADR
 //! 0123 points 3 and 5): remember more than its state, and read an input
-//! at an instant without saying so. Found by running it, so what is not
-//! met in these few steps is not found.
+//! at an instant, or the time, against what it says. Found by running it, so
+//! what is not met in these few steps is not found.
 
 use simsandbox_core::block::{Block, Causality, StepContext, StepIo};
 use simsandbox_core::random;
@@ -170,12 +170,26 @@ fn tried(r: &Registry, name: &str, c: &BlockConfig, trial: &Trial) -> Result<Vec
     Ok(found)
 }
 
-/// The outputs that change with an input they do not list.
+/// The outputs that change with an input they do not list, or with the
+/// time though they are said not to.
 fn unlisted(h: &mut Held) -> Result<Vec<String>, String> {
     let spec = h.block.spec().clone();
     let u = h.inputs(0);
     let was = h.outputs(0.0, &u)?;
     let mut found = Vec::new();
+    // Said not to read the time (ADR 0124): the same at any other.
+    if spec.reads_time == Some(false) {
+        for t in [0.7 * h.trial.dt, 1.0, 1234.5] {
+            if h.outputs(t, &u).is_ok_and(|y| bits(&y) != bits(&was)) {
+                found.push(
+                    "its outputs change with the time, which \"reads_time\": false says they \
+                     do not"
+                        .into(),
+                );
+                break;
+            }
+        }
+    }
     let mut at = 0;
     for i in spec
         .ports

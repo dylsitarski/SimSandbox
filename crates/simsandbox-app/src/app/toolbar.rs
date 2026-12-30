@@ -824,7 +824,7 @@ fn timeless_note(ui: &mut egui::Ui) {
     ui.horizontal(|ui| {
         ui.label("Evaluated, not run in time").on_hover_text(
             "Nothing in this model changes with time (no states, data, clocks or \
-             schedule): it is evaluated when opened and again whenever a value it \
+             schedule, and nothing that reads the time): it is evaluated when opened and again whenever a value it \
              reads changes",
         );
     });

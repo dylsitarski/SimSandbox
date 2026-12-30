@@ -8,10 +8,12 @@
 - Plugins listed in a model, their models used by name, described and tested, from the file, the command line, Python and the app ([guide](../guides/plugins.md)).
 - Blocks in WebAssembly, the same ways: `crates/simsandbox-plugins`, three example packages, the checks and limits.
 - Views in WebAssembly, each example with one: a globe turned by dragging (C++), a spring (C), a path (Rust). The spike `spikes/wasm-plugin` and its workflow removed.
+- The owner opened the satellite and it did not move: formulas of the time were taken as having nothing in time, in the app, in studies and as used models. Fixed; the plugins' examples are now also run through the app in its tests.
 
 ## Decided
 
 - [ADR 0123](../decisions/0123-plugin-manifest-and-contract.md) accepted with its four recommendations. Changed while building: a plugin's model is named by `model`, not `type`; the hash covers what is used, not the whole manifest; a test's expected values are in the manifest. What steps 2 and 3 settled is in the ADR's Built section.
+- [ADR 0124](../decisions/0124-formulas-of-time-run-in-time.md): a block that reads the time runs in time.
 
 ## Left open
 

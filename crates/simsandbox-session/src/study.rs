@@ -332,7 +332,7 @@ impl StudyBlock {
                 .ids
                 .get(&b.name)
                 .and_then(|id| loaded.model.block(*id).ok())
-                .is_some_and(|x| x.spec().states.is_empty() && x.spec().tables.is_empty())
+                .is_some_and(|x| !x.spec().follows_time() && x.spec().instants.is_none())
         });
         if plan.keep == simsandbox_file::Keep::Series {
             return Err(invalid(

@@ -123,6 +123,7 @@ void spring_outputs(const call *c) { c->y[0] = c->x[0]; }
 | no `states` | A formula | `outputs` |
 
 - **`method`** is `{"name", "speed", "accuracy"}`: `realtime`, `responsive` or `batch`; `qualitative` or `quantitative`.
+- **`"reads_time": false`** says of a formula that its outputs do not depend on the time. A model with nothing else in time is then evaluated once, not run. Left out, the block is taken to read it ([ADR 0124](../decisions/0124-formulas-of-time-run-in-time.md)).
 - **An output that uses an input at the same instant** lists it: `"reads": ["push"]`. The kernel orders such blocks and solves loops through them.
 - **`size`** makes a port several numbers: `[3]` for a vector, `[64, 64]` for a grid, the first axis varying fastest. A state may be `{"name": "q", "size": 4}`.
 - **Failing:** `simsandbox_fail(c, "the reason")`, then return.

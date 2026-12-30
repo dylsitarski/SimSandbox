@@ -1,6 +1,6 @@
 # 0072 — Models with nothing in time are evaluated, not run
 
-- **Status:** Accepted; amended by [0083](0083-rounds-are-not-seconds.md) (maps that iterate in rounds)
+- **Status:** Accepted; amended by [0083](0083-rounds-are-not-seconds.md) (maps that iterate in rounds) and [0124](0124-formulas-of-time-run-in-time.md) (a block that reads the time runs in time)
 - **Date:** 2026-11-05
 - **Amends:** [ADR 0071](0071-sweeps-are-studies.md) decision 2 (a model with no states and no study runs in time)
 

@@ -742,6 +742,29 @@ fn the_definitions_pane_shows_the_selected_block_where_it_is_defined() {
     assert!(app.definition_picture.is_none());
 }
 
+/// Each of the plugins' examples runs when it is opened, as a person does
+/// it: SGP4 has no states, but it reads the time (ADR 0124).
+#[test]
+fn the_plugins_examples_run_in_the_app() {
+    for name in ["satellite", "spring", "wander"] {
+        let mut app = SimApp::new(None, None, None);
+        app.open_path(&format!(
+            "{}/../../examples/plugins/{name}.ssbx.json",
+            env!("CARGO_MANIFEST_DIR")
+        ));
+        assert!(app.error.is_none(), "{:?}", app.error);
+        let live = app.session.as_ref().unwrap();
+        assert!(!live.model().timeless, "{name}");
+        live.set_running(true);
+        let began = std::time::Instant::now();
+        while live.history().len() < 5 {
+            assert!(began.elapsed().as_secs() < 30, "{name} does not run");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(live.status().time > 0.0);
+    }
+}
+
 /// A plugin's view (ADR 0123): opened with its model, offered with the
 /// others, and still there after the model is edited.
 #[test]

@@ -586,8 +586,8 @@ impl Session {
     }
 
     /// Nothing in it runs in time (ADR 0072): no block has states or
-    /// tables or reads recorded data, there are no clocks and no scheduled
-    /// inputs. The app evaluates such a model and never steps it.
+    /// tables, reads the time (ADR 0124) or recorded data, there are no
+    /// clocks and no scheduled inputs. The app evaluates such a model and never steps it.
     pub fn timeless(&self) -> bool {
         self.timeless
     }
@@ -664,11 +664,9 @@ impl Session {
         model.clocks().0.is_empty()
             && self.track.schedule().is_empty()
             && self.ids.values().all(|&id| {
-                model.block(id).is_ok_and(|b| {
-                    b.spec().states.is_empty()
-                        && b.spec().tables.is_empty()
-                        && b.spec().instants.is_none()
-                })
+                model
+                    .block(id)
+                    .is_ok_and(|b| !b.spec().follows_time() && b.spec().instants.is_none())
             })
     }
 

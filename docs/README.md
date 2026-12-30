@@ -182,6 +182,7 @@ This page is the map of every document in the repository and the rules for keepi
 | [decisions/0121-labels-where-results-are-read.md](decisions/0121-labels-where-results-are-read.md) | ADR | Labels on views and exports, what sets them, and held wires |
 | [decisions/0122-plugins-packages-webassembly-processes.md](decisions/0122-plugins-packages-webassembly-processes.md) | ADR | How plugins run: packages, WebAssembly, separate processes; what the spike showed |
 | [decisions/0123-plugin-manifest-and-contract.md](decisions/0123-plugin-manifest-and-contract.md) | ADR | The plugin manifest, contract and how a model names a plugin |
+| [decisions/0124-formulas-of-time-run-in-time.md](decisions/0124-formulas-of-time-run-in-time.md) | Decision record | Formulas of the time run in time, in the app, studies and used models |
 | [decisions/0088-activation.md](decisions/0088-activation.md) | Decision record | Activation of used models and studies: `activate` modes and `restart` |
 | [decisions/0089-native-code-for-typed-equations.md](decisions/0089-native-code-for-typed-equations.md) | Decision record | Native code for typed equations: generated Rust compiled where a toolchain exists |
 | [decisions/0090-one-engine-for-nested-models.md](decisions/0090-one-engine-for-nested-models.md) | Decision record | One engine for nested models: the merged simulator |

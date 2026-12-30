@@ -349,6 +349,7 @@ All notable user-visible changes are recorded here. The format follows [Keep a C
 
 ### Fixed
 
+- **Formulas of the time run in time** ([ADR 0124](docs/decisions/0124-formulas-of-time-run-in-time.md)): a model without states whose formulas read `t`, such as `y = sin(w*t)`, stayed at t = 0 in the app. **A study of such a model gave its values at t = 0 for every run**, not those of the run; run such studies again. Used in another model with no link feeding it, its values were recorded at t = 0 only; it now runs at its file's step. A plugin's formula runs in time unless its manifest says `"reads_time": false`.
 - After choosing a copy for an edit inside a used model that then did not load, trying again failed looking for the copy; the question is asked again.
 - Opening the same built-in example in two windows at once could fail on a file half written.
 - The Overview of a used model whose file was edited in the app shows it as edited, not as last saved.

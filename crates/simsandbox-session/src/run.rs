@@ -729,7 +729,7 @@ pub(crate) fn end_time(model: &simsandbox_core::graph::Model, given: Option<f64>
 }
 
 /// Whether a model has studies and nothing else that runs in time (no
-/// states or tables anywhere): a separate experiment file, say.
+/// states, tables, recorded data or formulas of `t` anywhere): a separate experiment file, say.
 fn only_studies_in_time(loaded: &simsandbox_file::Loaded) -> bool {
     let mut studies = 0;
     for b in &loaded.flat.blocks {
@@ -740,7 +740,7 @@ fn only_studies_in_time(loaded: &simsandbox_file::Loaded) -> bool {
         else {
             return false;
         };
-        if !(block.spec().states.is_empty() && block.spec().tables.is_empty()) {
+        if block.spec().follows_time() || block.spec().instants.is_some() {
             return false;
         }
         studies += usize::from(b.type_name == crate::study::STUDY);

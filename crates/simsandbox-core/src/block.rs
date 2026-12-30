@@ -610,7 +610,8 @@ pub struct BlockSpec {
     /// its state, inputs and parameters (ADR 0083): `Some(false)` for a
     /// block that never reads `t`, so a model of such blocks with only
     /// maps iterates instead of running in time. `None`: not said, as for
-    /// most blocks.
+    /// most blocks; one without states is then taken to
+    /// ([`BlockSpec::reads_t`]).
     pub reads_time: Option<bool>,
     /// The times its outputs change at, known before the run, such as the
     /// sample times of recorded data (ADR 0067 step 4): a model with no
@@ -637,6 +638,26 @@ impl BlockSpec {
             instants: None,
             summary: String::new(),
         }
+    }
+
+    /// Whether its outputs are to be taken as depending on the time: it
+    /// says so, or says nothing. An input block that says nothing gives its
+    /// own parameters, set between steps (a pointer), and does not.
+    pub fn reads_t(&self) -> bool {
+        self.reads_time.unwrap_or_else(|| {
+            !self.ports.iter().all(|p| {
+                let params = p.param_feedthrough.as_ref();
+                params.is_some_and(|l| !l.is_empty())
+            })
+        })
+    }
+
+    /// Whether it gives other values as time passes, its inputs held: it
+    /// has states or tables, or reads the time (ADR 0124). A model of
+    /// blocks that do not is evaluated, not run (ADR 0072), unless one
+    /// reads recorded data ([`BlockSpec::instants`]).
+    pub fn follows_time(&self) -> bool {
+        !self.states.is_empty() || !self.tables.is_empty() || self.reads_t()
     }
 
     pub fn input(self, name: &str, unit: Unit, shape: Shape) -> Self {

@@ -321,6 +321,57 @@ mod basics {
         ] {
             assert_eq!(example(part).timeless(), timeless, "{part}");
         }
+        // Nor formulas of the time (ADR 0124).
+        for (formula, timeless) in [("y = sin(w*t)", false), ("y = 2*w", true)] {
+            let s = Session::load("m", &formula_of(formula), &registry()).unwrap();
+            assert_eq!(s.timeless(), timeless, "{formula}");
+        }
+    }
+
+    fn formula_of(formula: &str) -> String {
+        let block = serde_json::json!({"name": "f", "type": "eq.equations",
+            "equations": ["param w [1/s] = 1", formula]});
+        serde_json::json!({"format": 1, "run": {"dt": 0.5, "t_end": 2}, "blocks": [block]})
+            .to_string()
+    }
+
+    /// A model of formulas of the time runs in time wherever it is used
+    /// (ADR 0124): to its end at each point of a study, and at its own
+    /// step in another model.
+    #[test]
+    fn formulas_of_the_time_run_in_time_in_studies_and_uses() {
+        let inner: serde_json::Value = serde_json::from_str(&formula_of("y = w*t")).unwrap();
+        let study = serde_json::json!({"format": 1, "models": {"m": inner},
+            "blocks": [{"name": "s", "type": "study", "model": "m", "sample": {
+                "params": [{"param": "f.w", "range": [1, 3], "points": 3}],
+                "reduce": {"last": "final(f.y)", "all": "mean(f.y)"}}}]});
+        let r = crate::run::run(&study.to_string(), &registry(), None, None).unwrap();
+        let of = |name: &str| r.outputs.iter().find(|o| o.name == name).unwrap();
+        assert_eq!(of("s.last").values, [2.0, 4.0, 6.0]);
+        assert_eq!(of("s.all").values, [1.0, 2.0, 3.0]);
+        let mut used = study;
+        used["run"] = serde_json::json!({"dt": 0.25, "t_end": 2});
+        // Alone, and beside a block that steps by itself.
+        let other = serde_json::json!({"name": "o", "type": "eq.equations",
+            "equations": ["param r [1/s] = 1", "state x", "dx/dt = r"]});
+        let u = serde_json::json!({"name": "u", "model": "m"});
+        for blocks in [vec![u.clone()], vec![u, other]] {
+            used["blocks"] = blocks.into();
+            let text = used.to_string();
+            let mut s = Session::load("m", &text, &registry()).unwrap();
+            assert!(!s.timeless());
+            s.run_until(2.0).unwrap();
+            let h = s.signals();
+            let recorded = simsandbox_views::Recorded::single(&h);
+            let (h, y) = recorded.resolve("u/f.y").unwrap();
+            let last = h.values(y).last().copied();
+            assert_eq!(last, Some(2.0));
+            let r = crate::compose::run_composition(&text, &registry(), None).unwrap();
+            assert_eq!(r.values("u/f.y").unwrap(), [0.0, 0.5, 1.0, 1.5, 2.0]);
+            let file = simsandbox_file::ModelFile::from_json(&text).unwrap().0;
+            let d = crate::diagram::Diagram::new(&file, &registry());
+            assert_eq!(d.nodes[0].method, "every 0.5 s");
+        }
     }
 
     #[test]

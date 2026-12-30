@@ -153,6 +153,7 @@
             }
           },
           "memory": { "const": "saved", "description": "It remembers more than its states: its whole memory is saved with each snapshot. Needs a method." },
+          "reads_time": { "type": "boolean", "description": "For a block without states: false if its outputs do not depend on the time, so that a model of such blocks is evaluated, not run. If absent, true." },
           "pictures": {
             "type": "object",
             "description": "Pictures of it, by name: templates, as a model's `templates`.",
