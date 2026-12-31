@@ -45,6 +45,7 @@ pub mod hold;
 pub mod inputs;
 pub mod layout;
 pub mod packages;
+pub mod problems;
 pub mod runs;
 pub mod sampling;
 pub mod schedule;
@@ -2176,45 +2177,6 @@ fn check_marker(marker: &std::path::Path) -> Result<(), FileError> {
     }
 }
 
-/// Every error of a model file that `check` finds cheaply: the first
-/// error loading it stops at, and, when that came from building its
-/// blocks and wires, the errors of every other block and of every wire
-/// between blocks that were built. Empty when the file loads. Errors in
-/// the file's syntax, in flattening, in a subsystem built alone, in fused
-/// groups and in the controls stop at the first; so does each block's
-/// definition (typed equations report their first error).
-pub fn load_errors(text: &str, registry: &Registry) -> Vec<FileError> {
-    let first = match load(text, registry) {
-        Ok(_) => return Vec::new(),
-        Err(e) => e,
-    };
-    let all = (|| -> Option<Vec<FileError>> {
-        let _reports = Reports::begin();
-        let registry = &*packages::types_of_text(registry, text, None);
-        let (text, _) = inputs::wired_parameters(text, registry, None);
-        let (mut file, _) = ModelFile::from_json(&text).ok()?;
-        compose::runs_alone(&file).ok()?;
-        if file.blocks.iter().any(BlockEntry::is_use) {
-            return None;
-        }
-        file.folder = simsandbox_core::reading::current_folder();
-        let flat = file.flatten().ok()?;
-        if !compose::subsystems_checked() {
-            for c in &flat.checks {
-                c.verify(registry, None).ok()?;
-            }
-        }
-        let (_, _, errors) = flat.file.build_collecting(registry, None, true);
-        let o = |e| origin(e, &flat.block_origins, &flat.connection_origins);
-        Some(errors.into_iter().map(o).collect())
-    })();
-    // Only errors found the same way as the load's own, first.
-    match all {
-        Some(all) if all.first().map(ToString::to_string) == Some(first.to_string()) => all,
-        _ => vec![first],
-    }
-}
-
 fn load_in_folder(
     text: &str,
     registry: &Registry,
@@ -2472,6 +2434,44 @@ pub(crate) fn origin(e: FileError, blocks: &[String], connections: &[String]) ->
     }
 }
 
+/// The run settings make sense: times and steps are positive, the loop
+/// method is one.
+fn check_run(run: &RunSettings) -> Result<(), FileError> {
+    let positive = |v: f64| v.is_finite() && v > 0.0;
+    for (k, c) in run.inputs.iter().enumerate() {
+        if !(c.t.is_finite() && c.t >= 0.0) {
+            return Err(invalid(
+                format!("run.inputs[{k}].t"),
+                format!("a time is 0 or more, got {}", c.t),
+            ));
+        }
+        if !c.to.is_finite() {
+            return Err(invalid(
+                format!("run.inputs[{k}].to"),
+                format!("must be a finite number, got {}", c.to),
+            ));
+        }
+    }
+    if !positive(run.dt) {
+        return Err(invalid(
+            "run.dt",
+            format!("must be positive, got {}", run.dt),
+        ));
+    }
+    if let Some(name) = run.loops.as_deref() {
+        if simsandbox_core::loops::LoopMethod::from_name(name).is_none() {
+            return Err(invalid(
+                "run.loops",
+                format!("unknown method '{name}' (expected newton, fixed_point or refuse)"),
+            ));
+        }
+    }
+    if let Some(t) = run.t_end.filter(|&t| !positive(t)) {
+        return Err(invalid("run.t_end", format!("must be positive, got {t}")));
+    }
+    Ok(())
+}
+
 /// What is read from disk: like [`ModelFile`], but `controls` stays raw JSON
 /// so a malformed section can be dropped instead of failing the load.
 #[derive(Deserialize)]
@@ -2544,19 +2544,35 @@ impl ModelFile {
     /// Parse without building. Returns warnings for a malformed `controls`
     /// section, which is replaced by empty controls.
     pub fn from_json(text: &str) -> Result<(Self, Vec<String>), FileError> {
-        let (mut file, warnings) = Self::from_json_unresolved(text)?;
+        let (mut file, warnings) = Self::from_json_unresolved(text, true)?;
         compose::resolve_models(&mut file, &Default::default(), &mut Vec::new())?;
         Ok((file, warnings))
     }
 
-    /// Find again the definitions this file's uses name (ADR 0068), after
-    /// it was changed in memory.
-    pub fn resolve_models(&mut self) -> Result<(), FileError> {
-        compose::resolve_models(self, &Default::default(), &mut Vec::new())
+    /// Read a model as it is written, whether or not it makes sense: what
+    /// an app opens and edits (ADR 0125). Only what is not JSON of a known
+    /// format, or an older form that is not converted, is refused; what
+    /// else is wrong, [`problems::problems`] says. A use whose definition
+    /// cannot be had is left without one.
+    pub fn as_written(text: &str) -> Result<Self, FileError> {
+        let (mut file, _) = Self::from_json_unresolved(text, false)?;
+        file.resolve_models()?;
+        Ok(file)
     }
 
-    /// Parse, leaving uses of definitions unresolved.
-    pub(crate) fn from_json_unresolved(text: &str) -> Result<(Self, Vec<String>), FileError> {
+    /// Find again the definitions this file's uses name (ADR 0068), after
+    /// it was changed in memory; a use of one that is not there or cannot
+    /// be read is left without it ([`Self::as_written`]).
+    pub fn resolve_models(&mut self) -> Result<(), FileError> {
+        compose::resolve_models(self, &compose::Names::as_written(), &mut Vec::new())
+    }
+
+    /// Parse, leaving uses of definitions unresolved; `checked`, refuse
+    /// what cannot be meant.
+    pub(crate) fn from_json_unresolved(
+        text: &str,
+        checked: bool,
+    ) -> Result<(Self, Vec<String>), FileError> {
         // The format number first: a newer file may not parse as this one.
         let mut converted = Vec::new();
         let mut dt_written = false;
@@ -2612,40 +2628,11 @@ impl ModelFile {
                  declared `outputs`, and use it as {\"name\": ..., \"model\": ...}",
             ));
         }
-        let positive = |v: f64| v.is_finite() && v > 0.0;
-        for (k, c) in raw.run.inputs.iter().enumerate() {
-            if !(c.t.is_finite() && c.t >= 0.0) {
-                return Err(invalid(
-                    format!("run.inputs[{k}].t"),
-                    format!("a time is 0 or more, got {}", c.t),
-                ));
-            }
-            if !c.to.is_finite() {
-                return Err(invalid(
-                    format!("run.inputs[{k}].to"),
-                    format!("must be a finite number, got {}", c.to),
-                ));
-            }
+        if checked {
+            check_run(&raw.run)?;
+            compose::check_uses(&raw.blocks, &raw.subsystems)?;
+            packages::check_list(&raw.plugins)?;
         }
-        if !positive(raw.run.dt) {
-            return Err(invalid(
-                "run.dt",
-                format!("must be positive, got {}", raw.run.dt),
-            ));
-        }
-        if let Some(name) = raw.run.loops.as_deref() {
-            if simsandbox_core::loops::LoopMethod::from_name(name).is_none() {
-                return Err(invalid(
-                    "run.loops",
-                    format!("unknown method '{name}' (expected newton, fixed_point or refuse)"),
-                ));
-            }
-        }
-        if let Some(t) = raw.run.t_end.filter(|&t| !positive(t)) {
-            return Err(invalid("run.t_end", format!("must be positive, got {t}")));
-        }
-        compose::check_uses(&raw.blocks, &raw.subsystems)?;
-        packages::check_list(&raw.plugins)?;
         // A mechanism's forces and loads became parameters (ADR 0106): the
         // lists of what had inputs go; wires to them now drive parameters
         // of the same names.
@@ -2664,9 +2651,11 @@ impl ModelFile {
                 }
             }
         }
-        compose::check_outputs(&raw.outputs, &raw.blocks)?;
-        compose::check_inputs(&raw.inputs, &raw.outputs, &raw.blocks)?;
-        compose::check_driven(&raw.params, &raw.inputs, &raw.outputs)?;
+        if checked {
+            compose::check_outputs(&raw.outputs, &raw.blocks)?;
+            compose::check_inputs(&raw.inputs, &raw.outputs, &raw.blocks)?;
+            compose::check_driven(&raw.params, &raw.inputs, &raw.outputs)?;
+        }
         if raw.sample.is_some() {
             return Err(invalid(
                 "sample",
@@ -2778,24 +2767,6 @@ impl ModelFile {
         registry: &Registry,
         folder: Option<&std::path::Path>,
     ) -> Result<(Model, BTreeMap<String, BlockId>), FileError> {
-        let (model, ids, mut errors) = self.build_collecting(registry, folder, false);
-        if errors.is_empty() {
-            Ok((model, ids))
-        } else {
-            Err(errors.swap_remove(0))
-        }
-    }
-
-    /// Build the model: stop at the first error, or with `all` go on to
-    /// find the errors of every block and of every wire between blocks
-    /// that were built (for `check`). The model is usable only when there
-    /// are no errors.
-    pub(crate) fn build_collecting(
-        &self,
-        registry: &Registry,
-        folder: Option<&std::path::Path>,
-        all: bool,
-    ) -> (Model, BTreeMap<String, BlockId>, Vec<FileError>) {
         let mut model = Model::new();
         model.set_seed(
             self.run
@@ -2807,42 +2778,15 @@ impl ModelFile {
             simsandbox_core::loops::LoopMethod::from_name(loops).unwrap_or_default(),
         );
         let mut ids = BTreeMap::new();
-        let mut errors = Vec::new();
-        // Blocks that failed: wires to them are not checked.
-        let mut failed: Vec<&str> = Vec::new();
         for (bi, entry) in self.blocks.iter().enumerate() {
-            if let Err(e) = self.add_block(bi, entry, registry, folder, &mut model, &mut ids) {
-                errors.push(e);
-                if !all {
-                    return (model, ids, errors);
-                }
-                if !ids.contains_key(&entry.name) {
-                    failed.push(&entry.name);
-                }
-            }
+            self.add_block(bi, entry, registry, folder, &mut model, &mut ids)?;
         }
         // Probes feeding the model: a hold per probe signal (ADR 0063).
         let mut holds: BTreeMap<String, BlockId> = BTreeMap::new();
         for (ci, c) in self.connections.iter().enumerate() {
-            let ends = [c.to.as_str(), c.from.as_str()].map(|end| {
-                // `probe:NAME.block.port` names the block after the probe.
-                let end = end
-                    .strip_prefix("probe:")
-                    .and_then(|rest| rest.split_once('.'))
-                    .map_or(end, |(_, signal)| signal);
-                end.split_once('.').map_or(end, |(block, _)| block)
-            });
-            if ends.iter().any(|b| failed.contains(b)) {
-                continue;
-            }
-            if let Err(e) = self.add_connection(ci, c, &mut model, &ids, &mut holds) {
-                errors.push(e);
-                if !all {
-                    return (model, ids, errors);
-                }
-            }
+            self.add_connection(ci, c, &mut model, &ids, &mut holds)?;
         }
-        (model, ids, errors)
+        Ok((model, ids))
     }
 
     /// Build the block `entry` (at `bi`) into `model`, named in `ids`.

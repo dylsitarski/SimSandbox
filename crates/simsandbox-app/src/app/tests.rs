@@ -255,7 +255,7 @@ fn agent_blocks_change_their_update_order() {
     // goes on; it can be undone, as the first change can.
     app.rebuild(|f| f.blocks[1].update = Some("bogus".into()), "changed");
     let problem = app.diagram.problem().unwrap();
-    assert!(problem.contains("blocks[1].update"), "{problem}");
+    assert!(problem.contains("sheep: update"), "{problem}");
     let order = |app: &SimApp| {
         let m = app.session.as_ref().unwrap().model();
         m.file.blocks[1].update.clone()
@@ -992,7 +992,7 @@ fn definitions_shows_the_model_a_view_or_a_draft() {
     app.select(&name);
     let draft = painted(&mut app, |app, ui| app.definitions_tab(ui));
     assert!(
-        draft.contains("Not in the run yet") && draft.contains("As edited"),
+        draft.contains("the run uses the version before") && draft.contains("As edited"),
         "{draft}"
     );
 }
@@ -1064,7 +1064,8 @@ fn the_mechanism_editor_shows_the_selected_joint_or_body_or_itself() {
     canvas_edits(&mut app, vec![weld]);
     let refused = shows(&mut app, None);
     assert!(
-        refused.contains("Not in the run yet") && refused.contains("bodies[0].damping"),
+        refused.contains("the run uses the version before")
+            && refused.contains("bodies[0].damping"),
         "{refused}"
     );
 }
@@ -2040,7 +2041,7 @@ fn equations_left_by_picking_another_block_are_kept() {
     app.select("a");
     let shown = painted(&mut app, |app, ui| app.definitions_tab(ui));
     assert!(
-        shown.contains("dp/dt") && shown.contains("Not in the run yet"),
+        shown.contains("dp/dt") && shown.contains("the run uses the version before"),
         "{shown}"
     );
 }
@@ -3176,4 +3177,147 @@ fn labels_show_where_results_are_read_and_held_wires_on_the_diagram() {
     painted(&mut app, |app, ui| app.diagram_tab(ui));
     let held = &app.diagram.shown().unwrap().held;
     assert!(held.iter().eq(["grass.grazing", "sheep.grass"]), "{held:?}");
+}
+
+#[test]
+fn a_file_that_does_not_run_opens_with_its_problems_and_runs_once_they_are_solved() {
+    // ADR 0125 step 2: saved unfinished, opened again, put right.
+    let dir = std::env::temp_dir().join(format!("simsandbox-unfinished-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("chain.ssbx.json");
+    let mut app = chain();
+    let text = app.saved_text().unwrap();
+    let good: serde_json::Value = serde_json::from_str(&text).unwrap();
+    let mut bad = good.clone();
+    // An output renamed, a mistake, and settings that make no sense.
+    bad["blocks"][0]["equations"] = serde_json::json!([
+        "param k [1/s] = 1",
+        "state pos [m] = 1",
+        "dpos/dt = -k*pos [m/s]"
+    ]);
+    bad["blocks"][0]["params"] = serde_json::json!({"k": 1.0});
+    bad["blocks"][1]["equations"][2] = "y = g*u + [m]".into();
+    bad["outputs"] = serde_json::json!([{"name": "o", "from": "gone.x"}]);
+    std::fs::write(&path, bad.to_string()).unwrap();
+    app.open_path(&path.to_string_lossy());
+    assert!(app.error.is_none(), "{:?}", app.error);
+    let d = app.diagram.document().unwrap();
+    assert!(d.opened);
+    let paths: Vec<&str> = d.problems.iter().map(|p| p.path.as_str()).collect();
+    assert_eq!(
+        paths,
+        ["outputs[0].from", "blocks[1].equations", "connections[0]"]
+    );
+    assert!(!app.has_unsaved());
+    // Nothing runs; saving writes what was opened.
+    let status = app.session.as_ref().unwrap().status();
+    assert!(!status.running && status.time == 0.0);
+    app.save_to(&path);
+    let now: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(now["blocks"], bad["blocks"]);
+    assert_eq!(now["outputs"], bad["outputs"]);
+    // One after another.
+    app.edit_at(Scope::Model, Edit::RemoveOutput { name: "o".into() });
+    let lines = good["blocks"][1]["equations"].as_array().unwrap();
+    app.edit_at(
+        Scope::Model,
+        Edit::SetEquations {
+            block: "b".into(),
+            equations: lines.iter().map(|l| l.as_str().unwrap().into()).collect(),
+        },
+    );
+    let d = app.diagram.document().unwrap();
+    assert_eq!(d.problems.len(), 1, "{:?}", d.problems);
+    assert_eq!(d.problems[0].place(), "a.x -> b.u");
+    // A click on it selects the wire.
+    let p = d.problems[0].clone();
+    app.go_to_problem(&p);
+    assert_eq!(
+        app.diagram.canvas.selected,
+        Some(crate::canvas::Selection::Wire("b.u".into()))
+    );
+    app.edit_at(
+        Scope::Model,
+        Edit::Connect {
+            from: "a.pos".into(),
+            to: "b.u".into(),
+        },
+    );
+    assert!(app.diagram.problem().is_none() && app.error.is_none());
+    let live = app.session.as_ref().unwrap();
+    assert!(live.status().running, "it starts, as when opened working");
+    assert_eq!(live.model().file.blocks.len(), 3);
+    // Undone, it is again what was opened, and the run stays.
+    app.undo_step(true);
+    assert!(app.diagram.problem().is_some());
+    // What is not a model at all is refused, and the model open stays.
+    let other = dir.join("other.ssbx.json");
+    std::fs::write(&other, r#"{"format": 1, "blox": []}"#).unwrap();
+    app.saved_text().unwrap();
+    app.mark_saved();
+    app.open_path(&other.to_string_lossy());
+    assert!(app.error.as_ref().unwrap().contains("blox"));
+    assert!(app.diagram.problem().is_some());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_wire_to_a_missing_port_stays_and_a_broken_block_keeps_its_ports() {
+    let mut app = chain();
+    let show = |app: &mut SimApp| {
+        painted(app, |app, ui| app.diagram_tab(ui));
+        app.diagram.shown().unwrap().clone()
+    };
+    show(&mut app);
+    let set = |app: &mut SimApp, block: &str, lines: &[&str]| {
+        app.edit_at(
+            Scope::Model,
+            Edit::SetEquations {
+                block: block.into(),
+                equations: lines.iter().map(|l| l.to_string()).collect(),
+            },
+        );
+    };
+    set(
+        &mut app,
+        "a",
+        &[
+            "param k [1/s] = 1",
+            "state pos [m] = 1",
+            "dpos/dt = -k*pos [m/s]",
+        ],
+    );
+    let d = show(&mut app);
+    assert_eq!(d.wires.len(), 2);
+    assert!(d.broken.contains_key("b.u"), "{:?}", d.broken);
+    let a = &d.nodes[d.node("a").unwrap()];
+    assert!(a.outputs.iter().any(|p| p.name == "x") && a.missing.len() == 1);
+    // A mistake in b: it cannot be built, its ports and wires are there.
+    set(&mut app, "b", &["input u [m]", "y = u + [m]"]);
+    let d = show(&mut app);
+    let b = &d.nodes[d.node("b").unwrap()];
+    assert!(b.error.is_some());
+    let names = |p: &[simsandbox_session::diagram::Port]| -> Vec<String> {
+        p.iter().map(|p| p.name.clone()).collect()
+    };
+    assert!(
+        names(&b.inputs).contains(&"u".to_string()),
+        "{:?}",
+        b.inputs
+    );
+    assert_eq!(names(&b.outputs), ["y"]);
+    assert_eq!(d.wires.len(), 2);
+    // Dropped on the port there is now, and the mistake undone: it runs.
+    app.undo_step(true);
+    app.edit_at(
+        Scope::Model,
+        Edit::Connect {
+            from: "a.pos".into(),
+            to: "b.u".into(),
+        },
+    );
+    assert!(app.diagram.problem().is_none());
+    let d = show(&mut app);
+    assert!(d.broken.is_empty() && d.nodes.iter().all(|n| n.wrong().is_none()));
 }

@@ -350,8 +350,8 @@ fn container(
                         .map_err(|_| format!("{}: not a text file", p.display()))?
                 }
             };
-            let (mut m, _) =
-                ModelFile::from_json(&text).map_err(|e| format!("{}: {e}", p.display()))?;
+            let mut m =
+                ModelFile::as_written(&text).map_err(|e| format!("{}: {e}", p.display()))?;
             m.folder = p.parent().map(Path::to_path_buf);
             Ok(m)
         }

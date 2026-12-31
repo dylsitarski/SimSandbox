@@ -530,8 +530,8 @@ fn render_diagram<'py>(
 ) -> PyResult<Bound<'py, PyBytes>> {
     let image = py
         .detach(|| -> Result<_, String> {
-            let (file, _) =
-                simsandbox_session::ModelFile::from_json(text).map_err(|e| e.to_string())?;
+            let file =
+                simsandbox_session::ModelFile::as_written(text).map_err(|e| e.to_string())?;
             let o = RenderOptions {
                 width,
                 height,

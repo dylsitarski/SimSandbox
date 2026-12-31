@@ -1088,7 +1088,7 @@ fn render_file(args: &[String]) -> Result<()> {
     };
     if flags.has("--diagram") {
         // The diagram is drawn even if the model cannot run.
-        let (file, _) = simsandbox_file::ModelFile::from_json(&text)
+        let file = simsandbox_file::ModelFile::as_written(&text)
             .map_err(|e| Failure::model(format!("{path}: {e}"), path))?;
         let o = RenderOptions {
             width: size("--width", defaults.width)?,

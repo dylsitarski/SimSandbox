@@ -109,6 +109,12 @@ pub struct Node {
     /// point 5): its `show`, else its type's suggestion, and every wired
     /// one. Empty is every port (data-layer nodes, uses).
     pub shown: [Vec<bool>; 2],
+    /// What is wrong with it (ADR 0125), and at which of its ports or
+    /// parameters; `error` is why it cannot be built.
+    pub problems: Vec<(Option<String>, String)>,
+    /// Ports a wire names that it does not have, kept so the wire can be
+    /// seen and dropped elsewhere.
+    pub missing: Vec<(Causality, String)>,
 }
 
 /// A parameter value shown on a node.
@@ -138,14 +144,16 @@ pub struct NodeValue {
 
 impl Node {
     /// Whether port `k` on this side is drawn: all are unless folded, then
-    /// only the wired ones.
+    /// only the wired ones and those something is wrong at.
     pub fn shows(&self, causality: Causality, k: usize) -> bool {
         let side = match causality {
             Causality::Input => 0,
             Causality::Output => 1,
         };
         let shown = self.shown[side].get(k).copied().unwrap_or(true);
-        shown && (!self.folded || self.wired[side].get(k).copied().unwrap_or(false))
+        // Where something is wrong, and what a broken wire could go to.
+        let needed = || !self.missing.is_empty() || self.wrong_at(causality, k);
+        shown && (!self.folded || self.wired[side].get(k).copied().unwrap_or(false) || needed())
     }
 
     /// The row port `k` is drawn in, among the ports drawn on its side.
@@ -235,6 +243,45 @@ impl Node {
         }
     }
 
+    pub fn ports_on(&self, c: Causality) -> &[Port] {
+        match c {
+            Causality::Input => &self.inputs,
+            Causality::Output => &self.outputs,
+        }
+    }
+
+    /// Whether it stands for a block that wires name and the model does
+    /// not have ([`Diagram::keep_broken`]).
+    pub fn gone(&self) -> bool {
+        self.type_name == GONE
+    }
+
+    /// Whether something is wrong at port `k` of this side.
+    pub fn wrong_at(&self, c: Causality, k: usize) -> bool {
+        let name = &self.ports_on(c)[k].name;
+        self.problems
+            .iter()
+            .any(|(item, _)| item.as_ref() == Some(name))
+            || (self.error.is_none() && self.missing.iter().any(|(mc, m)| *mc == c && m == name))
+    }
+
+    /// Why it cannot be built and what else is wrong with it, for its
+    /// hover; `None` if nothing is.
+    pub fn wrong(&self) -> Option<String> {
+        let mut all: Vec<String> = self.error.iter().cloned().collect();
+        for (item, m) in &self.problems {
+            // Building it says the same, without where.
+            if self.error.as_ref().is_some_and(|e| m.contains(e.as_str())) {
+                continue;
+            }
+            all.push(match item {
+                Some(i) if !m.contains(i.as_str()) => format!("{i}: {m}"),
+                _ => m.clone(),
+            });
+        }
+        (!all.is_empty()).then(|| all.join("\n"))
+    }
+
     /// Whether it is one of the model's blocks or instances (not a port
     /// node), so it can be grouped.
     pub fn is_block(&self) -> bool {
@@ -249,6 +296,9 @@ impl Node {
         )
     }
 }
+
+/// The type a node has that stands for a block that is not there.
+const GONE: &str = "missing";
 
 /// A connection, by node and port index.
 #[derive(Clone, Debug, PartialEq)]
@@ -289,8 +339,11 @@ pub struct Diagram {
     pub scope: Scope,
     pub nodes: Vec<Node>,
     pub wires: Vec<Wire>,
-    /// Connections that name a block or port that does not exist.
-    pub dangling: Vec<String>,
+    /// Connections that name a block or port that does not exist, from and
+    /// to; drawn once [`Diagram::keep_broken`] has given them ends.
+    pub dangling: Vec<(String, String)>,
+    /// The wires that do not work and why, by [`Wire::key`].
+    pub broken: BTreeMap<String, String>,
     /// The inputs whose wires are held over each step, by name
     /// ([`Diagram::mark_held`]).
     pub held: std::collections::BTreeSet<String>,
@@ -764,9 +817,9 @@ impl Diagram {
                         signal: String::new(),
                         param: true,
                     }),
-                    None => dangling.push(format!("{from} -> {to}")),
+                    None => dangling.push((from, to)),
                 },
-                _ => dangling.push(format!("{from} -> {to}")),
+                _ => dangling.push((from, to)),
             }
         }
         drive_values(&mut nodes, &mut wires);
@@ -797,6 +850,199 @@ impl Diagram {
                 .collect(),
             exposed: exposed(file),
             ..Self::default()
+        }
+    }
+
+    /// Draw the wires that name a port or block that is not there, marked
+    /// broken (ADR 0125 point 3): a missing port is added to its node, a
+    /// missing block stands beside what it was wired to.
+    pub fn keep_broken(&mut self) {
+        for (from, to) in std::mem::take(&mut self.dangling) {
+            let (Some(a), Some(b)) = (
+                self.end(&from, Causality::Output),
+                self.end(&to, Causality::Input),
+            ) else {
+                continue;
+            };
+            let at = |d: &Self, i: usize, dx: f64| {
+                let [x, y] = d.nodes[i].at;
+                [x + dx, y]
+            };
+            let aside = NODE_WIDTH + GAP_X;
+            // New ones go beside the other end.
+            for (gone, other, dx) in [(a.0, b.0, -aside), (b.0, a.0, aside)] {
+                if self.nodes[gone].at == [f64::MAX; 2] {
+                    let mut p = match self.nodes[other].at == [f64::MAX; 2] {
+                        true => [0.0, 0.0],
+                        false => at(self, other, dx),
+                    };
+                    // Below what stands there.
+                    let on = |p: [f64; 2]| {
+                        self.nodes.iter().find_map(|n| {
+                            let near = (n.at[0] - p[0]).abs() < NODE_WIDTH
+                                && n.at[1] < p[1] + 80.0
+                                && p[1] < n.at[1] + n.height();
+                            near.then(|| n.at[1] + n.height() + GAP_Y)
+                        })
+                    };
+                    while let Some(y) = on(p) {
+                        p[1] = y;
+                    }
+                    self.nodes[gone].at = p;
+                }
+            }
+            let why = [(&from, a, Causality::Output), (&to, b, Causality::Input)]
+                .into_iter()
+                .filter_map(|(end, (n, k), c)| {
+                    let n = &self.nodes[n];
+                    let name = &n.ports_on(c)[k].name;
+                    let gone = n.missing.iter().any(|(mc, m)| *mc == c && m == name);
+                    // Of a block that cannot be built nothing is known.
+                    let unknown = n.error.is_some() && !n.gone();
+                    (gone && !unknown).then(|| match c {
+                        Causality::Output => format!("there is no output {end}"),
+                        Causality::Input => format!("there is no input {end}"),
+                    })
+                })
+                .collect::<Vec<_>>();
+            let wire = Wire {
+                from: a,
+                to: b,
+                from_name: from,
+                to_name: to,
+                signal: String::new(),
+                param: false,
+            };
+            if !why.is_empty() {
+                self.broken.insert(wire.key(), why.join("; "));
+            }
+            self.wires.push(wire);
+        }
+        show_wired(&mut self.nodes, &self.wires);
+        // What a wire of it could go to instead.
+        for n in self.nodes.iter_mut().filter(|n| !n.missing.is_empty()) {
+            n.shown.iter_mut().flatten().for_each(|s| *s = true);
+        }
+    }
+
+    /// The node and port `key` names, added if they are not there.
+    fn end(&mut self, key: &str, c: Causality) -> Option<(usize, usize)> {
+        let used = key.split_once('/').and_then(|(u, rest)| {
+            let n = self
+                .node(u)
+                .filter(|&n| self.nodes[n].kind == NodeKind::Use);
+            n.map(|n| (n, rest))
+        });
+        let (n, port) = match used {
+            Some(end) => end,
+            None => {
+                let (b, p) = key.split_once(['.', '/'])?;
+                let n = self.node(b).unwrap_or_else(|| {
+                    self.nodes.push(Node {
+                        name: b.to_string(),
+                        type_name: GONE.into(),
+                        error: Some(format!(
+                            "There is no block '{b}': wires name it. Drop them on another \
+                             block, or delete this to remove them"
+                        )),
+                        at: [f64::MAX; 2],
+                        ..Default::default()
+                    });
+                    self.nodes.len() - 1
+                });
+                (n, p)
+            }
+        };
+        let node = &mut self.nodes[n];
+        if let Some(k) = node.ports_on(c).iter().position(|p| p.name == port) {
+            return Some((n, k));
+        }
+        node.missing.push((c, port.to_string()));
+        let (ports, shown) = match c {
+            Causality::Input => (&mut node.inputs, &mut node.shown[0]),
+            Causality::Output => (&mut node.outputs, &mut node.shown[1]),
+        };
+        ports.push(Port {
+            name: port.to_string(),
+            unit: String::new(),
+            shape: Shape::Scalar,
+            group: None,
+        });
+        if !shown.is_empty() {
+            shown.push(true);
+        }
+        Some((n, ports.len() - 1))
+    }
+
+    /// Give blocks that cannot be built the ports `last` says they had, by
+    /// name: inputs and outputs. Call it before [`Diagram::keep_broken`].
+    pub fn keep_ports(&mut self, last: &dyn Fn(&str) -> Option<[Vec<Port>; 2]>) {
+        for n in &mut self.nodes {
+            if n.error.is_none() || !n.inputs.is_empty() || !n.outputs.is_empty() {
+                continue;
+            }
+            if let Some([inputs, outputs]) = last(&n.name) {
+                n.shown = [vec![true; inputs.len()], vec![true; outputs.len()]];
+                (n.inputs, n.outputs) = (inputs, outputs);
+            }
+        }
+    }
+
+    /// Mark `problems` where they are, seen from the model at `path`
+    /// (empty for the model itself): on their node, port or wire; one
+    /// inside a used model on its use.
+    pub fn mark_problems(&mut self, path: &[String], problems: &[crate::problems::Problem]) {
+        use crate::problems::At;
+        for p in problems {
+            let Some(rest) = p.inside.strip_prefix(path) else {
+                continue;
+            };
+            // Inside a use drawn as a node: marked there; drawn expanded in
+            // place, its nodes and wires are named by path.
+            let closed = (1..=rest.len()).find_map(|k| Some((k, self.node(&rest[..k].join("/"))?)));
+            if let Some((k, n)) = closed {
+                let said = format!("Inside: {}", p.within(path.len() + k));
+                self.nodes[n].problems.push((None, said));
+                continue;
+            }
+            let full = |name: &str| match rest {
+                [] => name.to_string(),
+                _ => format!("{}/{name}", rest.join("/")),
+            };
+            match &p.at {
+                At::Model => {}
+                At::Block { name, item } => {
+                    if let Some(n) = self.node(&full(name)) {
+                        self.nodes[n]
+                            .problems
+                            .push((item.clone(), p.message.clone()));
+                    }
+                }
+                At::Wire { from, to } => {
+                    let same =
+                        |a: &str, b: &str| a.replacen('/', ".", 1) == b.replacen('/', ".", 1);
+                    let keys: Vec<String> = self
+                        .wires
+                        .iter()
+                        .filter(|w| same(&w.from_name, from) && same(&w.to_name, to))
+                        .map(Wire::key)
+                        .collect();
+                    for key in keys {
+                        self.broken.insert(key, p.message.clone());
+                    }
+                }
+            }
+        }
+        for n in &mut self.nodes {
+            for (item, _) in &n.problems {
+                let side = [(0, &n.inputs), (1, &n.outputs)];
+                for (s, ports) in side {
+                    let k = ports.iter().position(|p| Some(&p.name) == item.as_ref());
+                    if let Some(shown) = k.and_then(|k| n.shown[s].get_mut(k)) {
+                        *shown = true;
+                    }
+                }
+            }
         }
     }
 
@@ -2710,10 +2956,12 @@ fn edit_level(
                     if input { "input" } else { "output" }
                 ));
             }
-            if !has(l, block) {
+            let mine = |key: &str| key.split_once('.').is_some_and(|(b, _)| b == block);
+            // One that is gone already, but which wires still name.
+            let named = l.connections.iter().any(|c| mine(&c.from) || mine(&c.to));
+            if !has(l, block) && !named {
                 return Err(format!("no block '{block}'"));
             }
-            let mine = |key: &str| key.split_once('.').is_some_and(|(b, _)| b == block);
             l.blocks.retain(|b| &b.name != block);
             l.connections.retain(|c| !mine(&c.from) && !mine(&c.to));
             for q in &mut l.inputs {
@@ -3177,7 +3425,7 @@ fn rename_refs_in_file(file: &mut ModelFile, from: &str, to: &str) -> Result<(),
             rename_in(v, from, to);
         }
     }
-    let (mut renamed, _) = ModelFile::from_json(&value.to_string()).map_err(|e| e.to_string())?;
+    let mut renamed = ModelFile::as_written(&value.to_string()).map_err(|e| e.to_string())?;
     // Where a block is named alone, not as the start of `old.port`: the
     // keys and views driving input blocks (ADR 0058), the blocks a
     // scene's layers grab with (ADR 0093), and groups' members.
@@ -3303,7 +3551,7 @@ fn rename_keys_in_file(
             rename_whole_keys(v, names);
         }
     }
-    let (renamed, _) = ModelFile::from_json(&value.to_string()).map_err(|e| e.to_string())?;
+    let renamed = ModelFile::as_written(&value.to_string()).map_err(|e| e.to_string())?;
     *file = renamed;
     Ok(())
 }
@@ -3479,7 +3727,7 @@ fn offer_as_output(file: &mut ModelFile, signal: &str) -> Result<String, String>
     let folder = file.folder.clone();
     let (text, name) =
         simsandbox_file::encapsulate::offer_output(&file.to_json(), Some(&model), rest, None)?;
-    let (mut changed, _) = ModelFile::from_json(&text).map_err(|e| e.to_string())?;
+    let mut changed = ModelFile::as_written(&text).map_err(|e| e.to_string())?;
     changed.folder = folder;
     let new = format!("{u}/{name}");
     let mut controls = serde_json::to_value(&changed.controls).map_err(|e| e.to_string())?;
@@ -3528,7 +3776,7 @@ fn expose_inside(file: &mut ModelFile, registry: &Registry, key: &str) -> Result
         rest,
         None,
     )?;
-    let (mut changed, _) = ModelFile::from_json(&text).map_err(|e| e.to_string())?;
+    let mut changed = ModelFile::as_written(&text).map_err(|e| e.to_string())?;
     changed.folder = folder;
     // What set it by path in any use of that model sets it by name.
     let uses: Vec<String> = changed
@@ -3559,7 +3807,7 @@ fn add_views(file: &mut ModelFile, text: &str) -> Result<String, String> {
     let views = simsandbox_file::templates::read_view_file(text)?;
     let folder = file.folder.clone();
     let merged = simsandbox_file::templates::apply_views(&file.to_json(), &views, false)?;
-    let (mut changed, _) = ModelFile::from_json(&merged).map_err(|e| e.to_string())?;
+    let mut changed = ModelFile::as_written(&merged).map_err(|e| e.to_string())?;
     changed.folder = folder;
     *file = changed;
     Ok(format!(
@@ -3574,7 +3822,7 @@ fn set_inside(file: &mut ModelFile, key: &str, value: f64) -> Result<String, Str
     let (_, model, rest) = inside_of(file, key)?;
     let folder = file.folder.clone();
     let text = simsandbox_file::encapsulate::set_inside(&file.to_json(), &model, rest, value)?;
-    let (mut changed, _) = ModelFile::from_json(&text).map_err(|e| e.to_string())?;
+    let mut changed = ModelFile::as_written(&text).map_err(|e| e.to_string())?;
     changed.folder = folder;
     *file = changed;
     Ok(format!(

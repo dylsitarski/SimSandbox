@@ -14,6 +14,8 @@
 //! - [`render`]: the views drawn to an image without a window.
 //! - [`diagram`]: the model graph for the node canvas, its layout and edits.
 //! - [`diagram_paint`]: the node canvas drawn with egui; the app edits it.
+//! - [`problems`]: what keeps a model from running, each at its place
+//!   (ADR 0125).
 //! - [`describe`]: the catalogue of types and model checks, as JSON
 //!   (ADR 0039).
 //! - [`examples`]: the built-in example models and the registries of every
@@ -33,6 +35,7 @@ pub mod labels;
 pub mod observers;
 pub mod plugins;
 pub mod probe;
+pub mod problems;
 pub mod raster;
 pub mod reduce;
 pub mod render;

@@ -227,14 +227,14 @@ impl Canvas {
             if let Some(p) = pointer.filter(|p| r.expand(REACH).contains(*p)) {
                 let value = self.value_under(d, origin, p).filter(|&(k, _)| k == i);
                 let unit = self.unit_under(d, origin, p).filter(|&(k, _)| k == i);
-                let tip = if let Some(e) = &n.error {
+                let tip = if let Some(e) = n.wrong() {
                     Some(match n.kind {
                         // A view draws nothing: a scene that does not
                         // check (ADR 0093).
                         NodeKind::View => format!(
                             "Not drawn: {e}\nFix it in Definitions (select it there; double-click to show the tile)"
                         ),
-                        _ => e.clone(),
+                        _ => e,
                     })
                 } else if self.view.expander(origin, n).is_some_and(|r| r.contains(p)) {
                     Some(if n.open {
@@ -332,7 +332,13 @@ impl Canvas {
             .filter(|&p| self.node_under(d, origin, p).is_none())
             .and_then(|p| self.wire_under(d, origin, p))
             .and_then(|k| d.wires.iter().find(|w| w.key() == k));
-        if let Some(w) = over.filter(|w| d.is_held(w)) {
+        if let Some((w, why)) = over.and_then(|w| Some((w, d.broken.get(&w.key())?))) {
+            response.clone().on_hover_text_at_pointer(format!(
+                "{} to {}\n{why}\nDrag it off its input to drop it on another, or draw a new \
+                 wire to that input",
+                w.from_name, w.to_name
+            ));
+        } else if let Some(w) = over.filter(|w| d.is_held(w)) {
             response.clone().on_hover_text_at_pointer(format!(
                 "{} to {}\n{}",
                 w.from_name,
@@ -732,6 +738,9 @@ impl Canvas {
         }
         if response.drag_stopped() {
             for (i, _) in std::mem::take(&mut self.moving) {
+                if d.nodes[i].gone() {
+                    continue; // Nothing in the model to place.
+                }
                 d.nodes[i].placed = true;
                 edits.push(Edit::Move {
                     block: d.nodes[i].name.clone(),

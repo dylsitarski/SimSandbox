@@ -75,9 +75,7 @@ impl Composed {
 pub fn check(text: &str, registry: &Registry) -> Value {
     let c = match load_composition(text, registry, None) {
         Ok(c) => c,
-        Err(e) => {
-            return json!({"ok": false, "errors": [crate::describe::file_error(&e)], "warnings": []})
-        }
+        Err(e) => return crate::describe::failed(text, registry, e.to_string()),
     };
     let models: Vec<Value> = c
         .domains
@@ -160,7 +158,7 @@ pub fn check(text: &str, registry: &Registry) -> Value {
         // What building it alone finds, such as an input left unwired.
         Err(e) => {
             out["ok"] = json!(false);
-            out["errors"] = json!([{ "message": e }]);
+            out["errors"] = crate::describe::failed(text, registry, e)["errors"].take();
             return out;
         }
     };

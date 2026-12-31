@@ -15,7 +15,9 @@ All notable user-visible changes are recorded here. The format follows [Keep a C
 
 - **Edits in the app are kept, also when the model does not work with them yet** ([ADR 0125](docs/decisions/0125-edits-are-kept-the-run-follows.md)): a change that needs several blocks is made one edit after another, in any order. The run goes on with the last version that worked and takes the edits once they work together. Before, equations, formulas and edits inside used models were refused one by one.
 - Equations enter the model when you leave their text or press Ctrl+Enter, mistakes included; Apply and Cancel are gone. Undo takes back equations, the update order, fusion and schedules too, and going back to what runs does not restart the run.
-- Save writes unfinished edits, and says that the model does not run. The app cannot open such a file again yet.
+- Save writes unfinished edits, and says that the model does not run. Such a file opens again, with nothing running until its problems are solved; before, the app refused any file that did not run.
+- **Every problem of a model is shown, where it is:** a list above the diagram and in Definitions, each a link to its block or wire. A wire whose port or block is gone stays, dashed, to be dropped on another port. Before, one problem was shown at a time and such wires were not drawn.
+- `check` lists every problem also in models that use models, with paths into the models they define (`models.car.blocks[0]`), and inputs nothing is wired to; what only follows from another problem is left out. `render --diagram` marks the problems, and draws files that could not be read as a working model before.
 - After an edit the pane you are in stays in front, instead of the Overview.
 - `check` says so when an input is left unwired in a model that also uses other models; it said ok, and `run` refused the model.
 - `render` warns of a view that found something wrong while drawing.

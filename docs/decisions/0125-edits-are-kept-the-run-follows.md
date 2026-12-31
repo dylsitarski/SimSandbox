@@ -1,6 +1,6 @@
 # 0125 — Edits are always kept; the run follows when the model works
 
-- **Status:** Accepted (the owner, 2026-12-31, with the three recommendations at the [end](#decided-by-the-owner)); step 1 [built](#built) 2026-12-31
+- **Status:** Accepted (the owner, 2026-12-31, with the three recommendations at the [end](#decided-by-the-owner)); steps 1 and 2 [built](#built) 2026-12-31
 - **Date:** 2026-12-31
 - **Amends:** [ADR 0042](0042-node-canvas.md) (edits and drafts), [ADR 0050](0050-data-layer-and-canvas-undo.md) (undo), [ADR 0056](0056-formulas-and-parameters-in-the-app.md) and [ADR 0066](0066-models-nest-as-blocks.md) step 4c (failing edits refused), [ADR 0059](0059-run-files.md) (what a run starts from)
 
@@ -98,10 +98,20 @@ A file is a document already: an agent or a script writes several changes at onc
 - **Values** set while they differ go into both (point 5), and are no undo step, as before.
 - **Undo** covers all of it. Undoing back to what runs does not restart the run. **Back to the running version** can be undone.
 - **Equations** enter the document when the text is left or with Ctrl+Enter, a mistake included; Save takes what is being typed.
-- **Save** writes the document and says if it does not run. Such a file **cannot be opened in the app again until step 2**, and Save says that too.
-- **Shown:** the reason on the Diagram, in Definitions and once in the log; Definitions shows blocks as edited; the Overview says that it shows the running version.
+- **Save** writes the document and says if it does not run. Such a file opens again since step 2.
+- **Shown** (its place since step 2): the reason on the Diagram, in Definitions and once in the log; Definitions shows blocks as edited; the Overview says that it shows the running version.
 
 Left out of it: the forms of filters, probes, the recorder and scenes still apply or refuse by themselves, keeping what is typed; a slider moved on a block that a waiting edit has renamed does not follow the new name.
+
+**Step 2, problems at their places (2026-12-31).**
+
+- **What is wrong is decided only by the loader** (`simsandbox-file`'s `problems.rs`): it loads the model, notes the problem, sets aside the part that has it (a value, a wire, an output, else the block) and loads the rest again, until the rest works. So there is no second set of rules, and what only follows from another problem is not listed: an input whose wire is broken is not also "not connected". Each used model is looked through once on its own.
+- What shows only once everything is built (an algebraic loop, a schedule) is said when nothing else is wrong, and has no place.
+- **`ModelFile::as_written`** reads a file whether or not it makes sense. The app, `render --diagram` and edits use it; running still reads strictly.
+- **On the diagram** (`Diagram::keep_broken`, `mark_problems`): a missing port stays on its node in red, a missing block is drawn beside what it was wired to, their wires dashed. Dropping such a wire on another port, or a new wire on its input, puts it right; deleting the missing block removes its wires. A block that cannot be built keeps the ports it had when it last could be, as long as the model stays open.
+- **The list** stands above the diagram and in Definitions; a click opens the used model the problem is in and selects the block or wire. Point 3's "line of equations" is given in the text; the mark in the text itself is that of the equation editor.
+- **A file that does not run opens** with nothing running, and starts when it first works. If it names files it may not read, that is asked first ([ADR 0092](0092-what-a-model-file-may-read.md)); a no leaves the model open before.
+- **Checking is still on the window's thread.** Measured in the test build (optimized) on the 28 examples: under 25 ms each, except 108 ms for Gray–Scott and 58 ms for the cart-pole with four problems. Point 2's thread for it is left to step 3, which changes the same path.
 
 ## Order of building
 

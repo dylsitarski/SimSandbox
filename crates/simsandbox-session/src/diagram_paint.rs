@@ -191,12 +191,25 @@ impl View {
             let selected = marks.wire == Some(w.key().as_str());
             let field = d.nodes[w.from.0].outputs[w.from.1].shape != Shape::Scalar;
             let width = if field { 3.5 } else { 2.0 } * self.zoom.sqrt();
+            let broken = d.broken.contains_key(&w.key());
             let colour = if selected {
                 visuals.selection.stroke.color
+            } else if broken {
+                visuals.error_fg_color
             } else {
                 visuals.widgets.inactive.fg_stroke.color
             };
             let path = self.wire_path(d, origin, w);
+            if broken {
+                // Kept, though it does not work (ADR 0125).
+                painter.extend(egui::Shape::dashed_line(
+                    &path,
+                    Stroke::new(width, colour),
+                    10.0 * self.zoom,
+                    7.0 * self.zoom,
+                ));
+                continue;
+            }
             if w.is_data() {
                 // Recorded data, read after each step (ADR 0050).
                 let colour = if selected {
@@ -419,7 +432,8 @@ impl View {
             },
             header_fill,
         );
-        let border = if n.error.is_some() {
+        let wrong = n.wrong().is_some() || !n.missing.is_empty();
+        let border = if wrong {
             Stroke::new(2.0, visuals.error_fg_color)
         } else if selected {
             Stroke::new(2.0, visuals.selection.stroke.color)
@@ -429,7 +443,7 @@ impl View {
         // A probe feeding a block is part of the model: drawn solid.
         if n.is_observer() && !n.settings.contains_key("feeds") {
             // Dashed: on the data layer, not part of the model.
-            let colour = if n.error.is_some() || selected {
+            let colour = if wrong || selected {
                 border.color
             } else {
                 visuals.hyperlink_color
@@ -472,6 +486,8 @@ impl View {
         );
         let kind = if n.error.is_some() && n.kind == NodeKind::View {
             "not drawn (hover)".to_string()
+        } else if n.gone() {
+            "not in the model (hover)".to_string()
         } else if n.error.is_some() {
             "cannot be built (hover)".to_string()
         } else {
@@ -507,7 +523,7 @@ impl View {
             return;
         }
         // A view's input its error is at (a scene's binding, ADR 0093).
-        let wrong = crate::observers::view_problem_input(n);
+        let of_view = crate::observers::view_problem_input(n);
         for (c, ports) in [
             (Causality::Input, &n.inputs),
             (Causality::Output, &n.outputs),
@@ -515,7 +531,7 @@ impl View {
             for (k, p) in ports.iter().enumerate().filter(|(k, _)| n.shows(c, *k)) {
                 let at = self.to_screen(origin, n.port_at(c, k));
                 let field = p.shape != Shape::Scalar;
-                let wrong = c == Causality::Input && wrong == Some(k);
+                let wrong = (c == Causality::Input && of_view == Some(k)) || n.wrong_at(c, k);
                 let colour = if wrong {
                     visuals.error_fg_color
                 } else if field {

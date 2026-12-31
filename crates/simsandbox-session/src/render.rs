@@ -232,6 +232,7 @@ pub fn render_diagram(
         }
     };
     let mut d = crate::diagram::Diagram::new(file, registry);
+    d.keep_broken();
     // Inside a used model its ports and parameters can be exposed
     // (ADR 0074).
     d.inside = o.inside.is_some();
@@ -254,13 +255,16 @@ pub fn render_diagram(
     if o.data && o.inside.is_none() {
         d.mark_views(&scene_problems(file, registry));
     }
-    if !expanded.is_empty() {
-        d.expand(file, registry, &expanded);
-    }
     let path: Vec<String> = match &o.inside {
         None => Vec::new(),
         Some(p) => p.split('/').map(str::to_string).collect(),
     };
+    // What keeps the model from running, at its place (ADR 0125).
+    let problems = crate::problems::problems(top, registry, top.folder.as_deref());
+    if !expanded.is_empty() {
+        d.expand(file, registry, &expanded);
+    }
+    d.mark_problems(&path, &problems);
     let held = crate::labels::held_inside(&held_wires(top, registry), &path);
     let folder = file
         .folder

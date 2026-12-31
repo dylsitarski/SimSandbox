@@ -471,16 +471,26 @@ fn check_file(text: &str, r: &Registry) -> Value {
     if simsandbox_file::compose::is_composition(text) {
         return crate::compose::check(text, r);
     }
-    // File errors carry where they are; every block's and wire's.
-    let errors = simsandbox_file::load_errors(text, r);
-    if !errors.is_empty() {
-        let errors: Vec<Value> = errors.iter().map(file_error).collect();
-        return json!({"ok": false, "errors": errors, "warnings": []});
-    }
     match Session::load("check", text, r) {
-        Err(e) => json!({"ok": false, "errors": [{"message": e}], "warnings": []}),
+        Err(e) => failed(text, r, e),
         Ok(s) => session_report(&s),
     }
+}
+
+/// What `check` reports of a model that does not load for the reason `e`:
+/// every problem, at its path (ADR 0125 point 8).
+pub(crate) fn failed(text: &str, r: &Registry, e: String) -> Value {
+    let errors: Vec<Value> = match simsandbox_file::ModelFile::as_written(text) {
+        Err(e) => vec![file_error(&e)],
+        Ok(file) => crate::problems::of_failed(&file, r, None, e)
+            .iter()
+            .map(|p| match p.path.is_empty() {
+                true => json!({"message": p.message}),
+                false => json!({"path": p.path, "message": p.message}),
+            })
+            .collect(),
+    };
+    json!({"ok": false, "errors": errors, "warnings": []})
 }
 
 /// What `check` reports of a model that loads: its views and templates,

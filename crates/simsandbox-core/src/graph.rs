@@ -375,6 +375,23 @@ impl Model {
         (0..self.blocks.len()).map(BlockId)
     }
 
+    /// The input ports nothing is connected to: a model is run only when
+    /// there are none.
+    pub fn unconnected(&self) -> Vec<(BlockId, String)> {
+        let fed = |b: usize, port: &str| {
+            self.connections
+                .iter()
+                .any(|c| c.to.block.0 == b && c.to.port == port)
+        };
+        self.blocks
+            .iter()
+            .enumerate()
+            .flat_map(|(b, block)| block.spec().inputs().map(move |p| (b, &p.name)))
+            .filter(|(b, port)| !fed(*b, port))
+            .map(|(b, port)| (BlockId(b), port.clone()))
+            .collect()
+    }
+
     /// Connect an output port to an input port, checking direction, shape and
     /// unit: the units must be the same, scale included (ADR 0045).
     pub fn connect(&mut self, from: (BlockId, &str), to: (BlockId, &str)) -> Result<()> {

@@ -361,7 +361,7 @@ mod tests {
         assert!(app.diagram.problem().is_some() && app.editor.is_none());
         let shown = definitions(&mut app);
         assert!(
-            shown.contains("input G [N]") && shown.contains("Not in the run yet"),
+            shown.contains("input G [N]") && shown.contains("the run uses the version before"),
             "{shown}"
         );
         app.undo_step(true);

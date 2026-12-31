@@ -69,6 +69,8 @@ A failure has `kind` and `message`, and where they exist `file`, `errors` (as in
 
 ### `check` report
 
+`errors` lists every problem of the model at once, each with its `path` (`blocks[2].params.k`, `connections[1]`, inside a model defined in the file `models.car.blocks[0]`; in a separate model file, the path of the use, and the message names the file and the path there). What only follows from another problem is left out; an algebraic loop or a schedule is checked once the rest works. `render FILE --diagram` draws such a model too, its problems in red and broken wires dashed.
+
 | Key | Meaning |
 | --- | --- |
 | `ok` | The model loads and can run |

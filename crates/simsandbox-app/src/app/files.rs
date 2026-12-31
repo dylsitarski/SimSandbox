@@ -29,6 +29,13 @@ impl SimApp {
                 let example = self.example_folder.take();
                 self.diagram.forget_files();
                 self.open_text(&title, &text);
+                if self.error.is_some() && !self.reads_refused() {
+                    // One that does not run opens all the same (ADR 0125);
+                    // what it may read is asked first (ADR 0092).
+                    if let Ok(file) = simsandbox_file::ModelFile::as_written(&text) {
+                        self.open_unworking(&title, file);
+                    }
+                }
                 if self.error.is_none() {
                     self.mark_saved();
                 } else {
@@ -37,6 +44,25 @@ impl SimApp {
                 }
             }
             Err(e) => self.error = Some(format!("{path}: {e}")),
+        }
+    }
+
+    /// Open a model that does not run: nothing runs, and it is shown to be
+    /// edited until it does.
+    fn open_unworking(&mut self, title: &str, file: simsandbox_file::ModelFile) {
+        let empty = simsandbox_file::ModelFile::new().to_json();
+        self.open_text_with(title, &empty, false);
+        self.through_diagram(|d, registry, current| d.open_unworking(file, registry, current));
+        self.diagram.canvas.refit();
+        self.focus = Some(Focus::Pane(crate::dock::Pane::Diagram));
+        if let Some(d) = self.diagram.document() {
+            self.log.warn(match d.problems.as_slice() {
+                [p] => format!("{title} does not run yet: {p}"),
+                [p, more @ ..] => {
+                    format!("{title} does not run yet: {p} (and {} more)", more.len())
+                }
+                [] => String::new(),
+            });
         }
     }
 
@@ -533,9 +559,8 @@ impl SimApp {
                 self.diagram.saved(used);
                 self.log.info(format!("Saved to {}", path.display()));
                 if let Some(p) = self.diagram.problem() {
-                    self.log.warn(format!(
-                        "Saved as it is, which does not run yet, nor open here again until it does: {p}"
-                    ));
+                    self.log
+                        .warn(format!("Saved as it is, which does not run yet: {p}"));
                 }
                 self.path = Some(path.to_path_buf());
                 self.example_folder = None;

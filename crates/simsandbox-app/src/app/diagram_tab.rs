@@ -63,12 +63,25 @@ impl SimApp {
         self.diagram_outcomes(&m, outcomes);
     }
 
+    /// Show where a problem of the document is: a block in Definitions, a
+    /// wire on the diagram.
+    pub(super) fn go_to_problem(&mut self, p: &simsandbox_session::problems::Problem) {
+        use simsandbox_session::problems::At;
+        self.inspected_view = None;
+        self.diagram.go_to(p);
+        self.focus = Some(Focus::Pane(match &p.at {
+            At::Wire { .. } => crate::dock::Pane::Diagram,
+            _ => crate::dock::Pane::Definitions,
+        }));
+    }
+
     /// Carry out what the canvas asked for.
     pub(super) fn diagram_outcomes(&mut self, m: &crate::live::Model, outcomes: Vec<Outcome>) {
         // Said once, whatever pane the edit was made in.
         let problem = self.diagram.problem().map(str::to_string);
         if problem != self.waits_for {
-            if let (Some(p), None) = (&problem, &self.waits_for) {
+            let opened = self.diagram.document().is_some_and(|d| d.opened);
+            if let (Some(p), None, false) = (&problem, &self.waits_for, opened) {
                 self.log.warn(format!(
                     "The edits are kept; the run goes on without them until the model works: {p}"
                 ));
@@ -93,17 +106,25 @@ impl SimApp {
                     }
                 }
                 Outcome::Apply { text, notes } => {
-                    let running = self.session.as_ref().is_some_and(|l| l.status().running);
+                    let starts = std::mem::take(&mut self.diagram.starts);
+                    let running =
+                        starts || self.session.as_ref().is_some_and(|l| l.status().running);
                     let path = self.path.clone();
                     let canvas = self.diagram.canvas.clone();
                     self.open_inner(&m.title, &text, running, false);
                     self.path = path;
                     self.diagram.canvas = canvas;
                     for n in notes.iter().filter(|n| !n.is_empty()) {
-                        self.log.info(format!("{n}; restarted"));
+                        let then = if starts {
+                            "the model works"
+                        } else {
+                            "restarted"
+                        };
+                        self.log.info(format!("{n}; {then}"));
                     }
                     ran = true;
                 }
+                Outcome::Problem(p) => self.go_to_problem(&p),
                 Outcome::Open(name) => {
                     self.show_definition(&name);
                 }

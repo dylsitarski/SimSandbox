@@ -16,11 +16,11 @@ use crate::live::Model;
 use eframe::egui;
 use simsandbox_core::registry::Registry;
 use simsandbox_file::{FilterEntry, ModelFile, ParamValue, ProbeEntry, ViewEntry};
-use simsandbox_session::diagram::{apply_in, Diagram, Edit, NodeKind, Scope};
+use simsandbox_session::diagram::{apply_in, Diagram, Edit, NodeKind, Port, Scope};
 use simsandbox_session::diagram_paint::Detail;
 use simsandbox_session::edit_use::{self, Edited, How, Target};
+use simsandbox_session::problems::{problems, At, Problem};
 use simsandbox_session::undo::{canvas_state, change, follow, same_unit, Change};
-use simsandbox_session::Session;
 use simsandbox_views::ViewRegistry;
 
 /// How many canvas edits can be undone.
@@ -70,6 +70,8 @@ pub enum Outcome {
         key: String,
         value: f64,
     },
+    /// Go to this problem of the document.
+    Problem(Problem),
     /// Open a block's definition, by its path (`car1/car` inside a use).
     Open(String),
     Error(String),
@@ -89,8 +91,13 @@ struct Snapshot {
 pub struct Document {
     /// The model as edited.
     pub file: ModelFile,
-    /// Why it does not run.
-    pub problem: String,
+    /// Why it does not run: every problem, never none.
+    pub problems: Vec<Problem>,
+    /// The first of them, as it is said.
+    problem: String,
+    /// It was opened so (ADR 0125 point 6): nothing runs yet, only an empty
+    /// model stands in for it.
+    pub opened: bool,
     /// The running model when they were last brought together: what
     /// changed on it since is brought into `file`.
     run: ModelFile,
@@ -99,7 +106,12 @@ pub struct Document {
 impl Document {
     /// The document with what changed on the running model, `now`.
     fn followed(&self, now: &ModelFile) -> ModelFile {
-        follow(&self.file, &self.run, now)
+        let mut file = follow(&self.file, &self.run, now);
+        if self.opened {
+            // The window as arranged for an empty model is not its.
+            file.controls.layout.clone_from(&self.file.controls.layout);
+        }
+        file
     }
 
     /// The document's text, `run` being the running model's.
@@ -125,6 +137,11 @@ pub struct DiagramTab {
     rename: String,
     /// The model as edited, while it is not the one running.
     document: Option<Document>,
+    /// What each block had for ports when it could last be built, by the
+    /// uses leading to it and its name.
+    last_ports: BTreeMap<(Vec<String>, String), [Vec<Port>; 2]>,
+    /// The document that was opened without running now works: it starts.
+    pub starts: bool,
     /// The running model as an edit last read it, and the used files as it
     /// was opened with them.
     run: Option<ModelFile>,
@@ -286,6 +303,19 @@ impl DiagramTab {
             match used_file(top, self.folder.as_deref(), &self.inside) {
                 Ok(file) => {
                     let mut d = Diagram::new(&file, registry);
+                    if self.document.is_some() {
+                        let run = || {
+                            let folder = self.folder.as_deref();
+                            used_file(&model.file, folder, &self.inside)
+                                .map(|f| Diagram::new(&f, registry))
+                                .ok()
+                        };
+                        keep_ports(&mut self.last_ports, &self.inside, &mut d, &run);
+                    }
+                    d.keep_broken();
+                    if let Some(doc) = &self.document {
+                        d.mark_problems(&self.inside, &doc.problems);
+                    }
                     d.observe(
                         &file,
                         &simsandbox_session::plugins::view_types(views, &file),
@@ -880,6 +910,7 @@ impl DiagramTab {
     pub fn forget_files(&mut self) {
         self.edited.clear();
         self.choices.clear();
+        self.last_ports.clear();
         simsandbox_file::compose::set_edited(Edited::new());
     }
 
@@ -896,21 +927,20 @@ impl DiagramTab {
     ) -> Vec<Outcome> {
         let mut out = Vec::new();
         let mut edits = Vec::new();
-        if let Some(Document { problem, .. }) = &self.document {
+        if let Some(d) = &self.document {
             let mut revert = false;
             egui::Frame::new()
                 .fill(ui.visuals().warn_fg_color.gamma_multiply(0.15))
                 .inner_margin(6.0)
                 .show(ui, |ui| {
-                    ui.horizontal_wrapped(|ui| {
-                        ui.colored_label(ui.visuals().warn_fg_color, "Not in the run yet:");
-                        ui.label(problem);
-                        ui.weak("The run goes on with the last version that worked.");
-                        revert = ui
+                    if let Some(p) = problem_list(ui, d) {
+                        out.push(Outcome::Problem(p));
+                    }
+                    revert = !d.opened
+                        && ui
                             .button("Back to the running version")
                             .on_hover_text("Drop the edits since then; Undo brings them back")
                             .clicked();
-                    });
                 });
             if revert {
                 if let Err(e) = self.back_to_run(current) {
@@ -919,7 +949,8 @@ impl DiagramTab {
             }
         }
         if !self.inside.is_empty() {
-            return self.show_inside(ui, model, registry, views.1, current);
+            out.extend(self.show_inside(ui, model, registry, views.1, current));
+            return out;
         }
         let source = match &self.document {
             Some(d) => &d.file,
@@ -950,8 +981,13 @@ impl DiagramTab {
         let expanded = self.expanded.clone();
         let folder = self.folder.clone();
         let problems = self.view_problems.clone();
+        let document = self.document.as_ref();
+        let last_ports = &mut self.last_ports;
         let built = self.cache.get_or_insert_with(|| {
             let mut d = Diagram::of(source, &scope, registry);
+            let run = || waits.then(|| Diagram::of(&model.file, &scope, registry));
+            keep_ports(last_ports, &[], &mut d, &run);
+            d.keep_broken();
             let mut f = source.clone();
             if !waits {
                 // The running model's filters and the open tiles.
@@ -976,6 +1012,9 @@ impl DiagramTab {
                     top.folder.clone_from(&folder);
                 }
                 d.expand(&top, registry, &expanded);
+            }
+            if let Some(doc) = document {
+                d.mark_problems(&[], &doc.problems);
             }
             // Wires held over each step (ADR 0002), of the running model.
             if let Some(l) = model.labels.as_ref().filter(|_| !waits) {
@@ -1634,17 +1673,60 @@ impl DiagramTab {
             });
             return;
         }
-        let text = file.to_json();
-        match check(&text, registry, self.folder.as_deref()) {
-            Ok(_) => {
-                self.document = None;
-                out.push(Outcome::Apply { text, notes });
-            }
-            Err(problem) => {
-                file.folder.clone_from(&self.folder);
-                self.document = Some(Document { file, problem, run });
-            }
+        let problems = problems(&file, registry, self.folder.as_deref());
+        let opened = self.document.as_ref().is_some_and(|d| d.opened);
+        let Some(first) = problems.first() else {
+            self.document = None;
+            self.starts = opened;
+            let text = file.to_json();
+            out.push(Outcome::Apply { text, notes });
+            return;
+        };
+        file.folder.clone_from(&self.folder);
+        self.document = Some(Document {
+            problem: first.to_string(),
+            problems,
+            file,
+            run,
+            opened,
+        });
+    }
+
+    /// Open `file`, a model that does not run (ADR 0125 point 6), as the
+    /// document, the empty model just opened standing in for the run.
+    pub fn open_unworking(
+        &mut self,
+        file: ModelFile,
+        registry: &Registry,
+        current: &dyn Fn() -> Result<String, String>,
+    ) -> Vec<Outcome> {
+        let run = match self.base(current) {
+            Ok(run) => run,
+            Err(e) => return vec![Outcome::Error(e)],
+        };
+        self.document = Some(Document {
+            file: file.clone(),
+            problems: Vec::new(),
+            problem: String::new(),
+            run,
+            opened: true,
+        });
+        let mut out = Vec::new();
+        self.settle(file, Vec::new(), registry, &mut out);
+        out
+    }
+
+    /// Show where a problem is: the model it is in, with its block or wire
+    /// selected.
+    pub fn go_to(&mut self, p: &Problem) {
+        if self.inside != p.inside {
+            self.enter(p.inside.clone());
         }
+        self.canvas.selected = match &p.at {
+            At::Model => None,
+            At::Block { name, .. } => Some(Selection::Block(name.clone())),
+            At::Wire { to, .. } => Some(Selection::Wire(to.clone())),
+        };
     }
 }
 
@@ -1662,11 +1744,68 @@ fn same_model(run: &ModelFile, file: &ModelFile) -> bool {
     change(run, &f) != Change::Model
 }
 
-/// Whether an edited model builds, as opening it would (ADR 0071): its
-/// studies are built and checked but not run, so a slow study does not hold
-/// the window.
-fn check(text: &str, registry: &Registry, folder: Option<&std::path::Path>) -> Result<(), String> {
-    simsandbox_session::study::without_running_studies(|| {
-        Session::load_in("check", text, registry, folder).map(drop)
-    })
+/// What is wrong with the document, each a link to its place: the one
+/// clicked.
+pub fn problem_list(ui: &mut egui::Ui, d: &Document) -> Option<Problem> {
+    const SHOWN: usize = 4;
+    let mut clicked = None;
+    let mut line = |ui: &mut egui::Ui, p: &Problem| {
+        ui.horizontal_wrapped(|ui| {
+            let place = p.place();
+            if place.is_empty() {
+                ui.label(p.to_string());
+            } else {
+                if ui.link(place).on_hover_text("Go to it").clicked() {
+                    clicked = Some(p.clone());
+                }
+                ui.label(&p.message);
+            }
+        });
+    };
+    let count = match d.problems.len() {
+        1 => "1 problem".to_string(),
+        n => format!("{n} problems"),
+    };
+    ui.horizontal_wrapped(|ui| {
+        ui.colored_label(ui.visuals().warn_fg_color, count);
+        ui.weak(match d.opened {
+            true => "· nothing runs until the model works",
+            false => "· the run uses the version before these edits",
+        });
+    });
+    for p in d.problems.iter().take(SHOWN) {
+        line(ui, p);
+    }
+    if let Some(more) = d.problems.get(SHOWN..).filter(|m| !m.is_empty()) {
+        egui::CollapsingHeader::new(format!("{} more", more.len()))
+            .id_salt("more problems")
+            .show(ui, |ui| more.iter().for_each(|p| line(ui, p)));
+    }
+    clicked
+}
+
+/// Give the blocks of `d`, inside `path`, that cannot be built the ports
+/// they last had, here or in the model running, and note those of the
+/// others.
+fn keep_ports(
+    last: &mut BTreeMap<(Vec<String>, String), [Vec<Port>; 2]>,
+    path: &[String],
+    d: &mut Diagram,
+    run: &dyn Fn() -> Option<Diagram>,
+) {
+    let key = |name: &str| (path.to_vec(), name.to_string());
+    for n in d.nodes.iter().filter(|n| n.error.is_none()) {
+        last.insert(key(&n.name), [n.inputs.clone(), n.outputs.clone()]);
+    }
+    if d.nodes.iter().all(|n| n.error.is_none()) {
+        return;
+    }
+    let running = run();
+    d.keep_ports(&|name| {
+        last.get(&key(name)).cloned().or_else(|| {
+            let r = running.as_ref()?;
+            let n = &r.nodes[r.node(name)?];
+            Some([n.inputs.clone(), n.outputs.clone()])
+        })
+    });
 }

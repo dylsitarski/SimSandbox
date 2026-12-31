@@ -15,7 +15,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 /// The block type a link drives (ADR 0058's `input.value`).
-const INPUT_VALUE: &str = "input.value";
+pub(crate) const INPUT_VALUE: &str = "input.value";
 
 /// A model on its own clock: the blocks of one model file (or of the
 /// top level), built.
@@ -465,15 +465,23 @@ pub fn expose_inputs(model: &mut ModelFile) -> Vec<String> {
     names
 }
 
-/// The first of `inputs` (exposed by the model a use `name` uses) that
+/// What a use says of its input `i` that nothing feeds.
+pub(crate) fn not_wired(name: &str, i: &str) -> String {
+    format!(
+        "its input '{i}' is not wired: an input is a signal, with no default \
+         (ADR 0074); wire one to {name}.{i}"
+    )
+}
+
+/// Those of `inputs` (exposed by the model a use `name` uses) that
 /// nothing in `connections` feeds: wired (`name.input`) or linked
 /// (`name/input`). Inputs have no default (ADR 0074).
-fn unwired<'a>(
+pub(crate) fn unwired<'a>(
     inputs: &'a [String],
-    name: &str,
-    connections: &[crate::ConnectionEntry],
-) -> Option<&'a String> {
-    inputs.iter().find(|i| {
+    name: &'a str,
+    connections: &'a [crate::ConnectionEntry],
+) -> impl Iterator<Item = &'a String> {
+    inputs.iter().filter(move |i| {
         !connections.iter().any(|c| {
             c.to == format!("{name}.{i}")
                 || c.to == format!("{name}/{i}")
@@ -1091,8 +1099,7 @@ pub fn used_model(
             let bytes = read_model(&at).map_err(|e| format!("{}: {e}", at.display()))?;
             let text = String::from_utf8(bytes)
                 .map_err(|_| format!("{}: not a text file", at.display()))?;
-            let (m, _) =
-                ModelFile::from_json(&text).map_err(|e| format!("{}: {e}", at.display()))?;
+            let m = ModelFile::as_written(&text).map_err(|e| format!("{}: {e}", at.display()))?;
             (m, Some(at))
         }
         (None, None) => return Err(format!("'{}' uses no model", u.name)),
@@ -1239,6 +1246,18 @@ pub fn runs_shared(u: &BlockEntry, folder: Option<&Path>, wired: bool) -> bool {
 pub(crate) struct Names {
     models: BTreeMap<String, serde_json::Value>,
     plugins: BTreeMap<String, String>,
+    /// Read what is written, whether or not it makes sense (ADR 0125): a
+    /// use whose definition cannot be had is left without one.
+    as_written: bool,
+}
+
+impl Names {
+    pub(crate) fn as_written() -> Self {
+        Self {
+            as_written: true,
+            ..Self::default()
+        }
+    }
 }
 
 /// Find the definitions the uses in `file` name (ADR 0068): in its own
@@ -1257,18 +1276,20 @@ pub(crate) fn resolve_models(
     let Names {
         models: known,
         plugins,
+        as_written,
     } = &mut scope;
+    let as_written = *as_written;
     known.extend(file.models.iter().map(|(k, v)| (k.clone(), v.clone())));
     plugins.extend(file.plugins.clone());
     // Every definition is read, used or not, so a mistake shows.
-    for (name, v) in &file.models {
+    for (name, v) in file.models.iter().filter(|_| !as_written) {
         if !crate::subsystems::valid_name(name) {
             return Err(invalid(
                 format!("models.{name}"),
                 "a model's name is letters, digits and '_'",
             ));
         }
-        definition(name, v)?;
+        definition(name, v, true)?;
     }
     let folder = file.folder.clone();
     let blocks = file
@@ -1284,9 +1305,9 @@ pub(crate) fn resolve_models(
             .filter(|(_, b)| b.type_name == crate::STUDY)
             .map(move |(k, b)| (format!("subsystems.{n}.blocks[{k}].model"), b))
     });
-    for (at, b) in blocks.chain(inner) {
+    let resolve = |at: String, b: &mut BlockEntry, stack: &mut Vec<String>| {
         let Some(name) = b.model.clone() else {
-            continue;
+            return Ok(());
         };
         if let Some((alias, _)) = crate::packages::split(&name) {
             b.package = Some(scope.plugins.get(alias).cloned().ok_or_else(|| {
@@ -1297,7 +1318,7 @@ pub(crate) fn resolve_models(
             })?);
             b.resolved = None;
             b.study_model = None;
-            continue;
+            return Ok(());
         }
         b.package = None;
         let v = scope.models.get(&name).ok_or_else(|| {
@@ -1312,7 +1333,7 @@ pub(crate) fn resolve_models(
                 format!("a model uses itself: {} → {name}", stack.join(" → ")),
             ));
         }
-        let mut m = definition(&name, v)?;
+        let mut m = definition(&name, v, !as_written)?;
         m.folder.clone_from(&folder);
         stack.push(name.clone());
         let inner = resolve_models(&mut m, &scope, stack);
@@ -1349,6 +1370,13 @@ pub(crate) fn resolve_models(
             b.study_model = Some(text.to_string());
         }
         b.resolved = Some(Box::new(m));
+        Ok(())
+    };
+    for (at, b) in blocks.chain(inner) {
+        match resolve(at, b, stack) {
+            Err(_) if as_written => (b.resolved, b.study_model) = (None, None),
+            r => r?,
+        }
     }
     Ok(())
 }
@@ -1442,10 +1470,10 @@ pub fn convert_some_subsystems(file: &mut ModelFile, names: &[String]) -> bool {
     true
 }
 
-/// A definition of a `models` section read as a model, its own uses not
-/// yet resolved (ADR 0068).
+/// A definition of a `models` section read as a model, as it is written
+/// ([`ModelFile::as_written`]), its own uses not yet resolved (ADR 0068).
 pub fn read_definition(name: &str, v: &serde_json::Value) -> Result<ModelFile, String> {
-    definition(name, v).map_err(|e| e.to_string())
+    definition(name, v, false).map_err(|e| e.to_string())
 }
 
 /// `model` as a definition of a `models` section: written like a model
@@ -1460,7 +1488,7 @@ pub fn as_definition(model: &ModelFile) -> serde_json::Value {
 }
 
 /// The definition `name` of a `models` section, read.
-fn definition(name: &str, v: &serde_json::Value) -> Result<ModelFile, FileError> {
+fn definition(name: &str, v: &serde_json::Value, checked: bool) -> Result<ModelFile, FileError> {
     let at = format!("models.{name}");
     let mut v = v.clone();
     let obj = v
@@ -1476,7 +1504,7 @@ fn definition(name: &str, v: &serde_json::Value) -> Result<ModelFile, FileError>
             ));
         }
     }
-    ModelFile::from_json_unresolved(&v.to_string())
+    ModelFile::from_json_unresolved(&v.to_string(), checked)
         .map(|(m, _)| m)
         .map_err(|e| nest(&at, e))
 }
@@ -2164,15 +2192,8 @@ impl Loader<'_> {
             self.activations
                 .push((path.to_string(), u.activate.clone(), u.restart));
         }
-        if let Some(i) = unwired(&inputs, &u.name, parent) {
-            return Err(invalid(
-                "",
-                format!(
-                    "its input '{i}' is not wired: an input is a signal, with no default \
-                     (ADR 0074); wire one to {}.{i}",
-                    u.name
-                ),
-            ));
+        if let Some(i) = unwired(&inputs, &u.name, parent).next() {
+            return Err(invalid("", not_wired(&u.name, i)));
         }
         Ok((model, found, canonical))
     }

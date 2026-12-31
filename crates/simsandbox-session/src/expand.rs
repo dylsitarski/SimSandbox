@@ -53,7 +53,9 @@ fn expand_in(
     loop {
         // One use at a time: indices change as each is spliced in.
         let Some(i) = d.nodes.iter().position(|n| {
-            n.kind == NodeKind::Use && {
+            // One with a wire to a port it does not have stays a node, where
+            // that shows.
+            n.kind == NodeKind::Use && n.missing.is_empty() && {
                 let mut p = chain.to_vec();
                 p.push(n.name.clone());
                 paths.contains(&p.join("/"))
@@ -69,6 +71,7 @@ fn expand_in(
             return;
         };
         let mut sub = Diagram::new(&inner, registry);
+        sub.keep_broken();
         expand_in(&mut sub, top, folder, registry, paths, &path);
         splice(d, i, sub, &path.join("/"));
     }
@@ -147,6 +150,9 @@ fn splice(d: &mut Diagram, i: usize, mut sub: Diagram, full: &str) {
             signal: w0.signal,
             param: w0.param,
         });
+    }
+    for (key, why) in std::mem::take(&mut sub.broken) {
+        d.broken.insert(prefix(&key), why);
     }
     // Outlines inside it carry their full paths already.
     for mut o in std::mem::take(&mut sub.outlines) {

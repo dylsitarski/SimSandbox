@@ -52,12 +52,12 @@ impl SimApp {
             self.leave_equations();
         }
         // The model as edited is not the one running: why.
-        if let Some(p) = self.diagram.problem() {
-            ui.horizontal_wrapped(|ui| {
-                ui.colored_label(ui.visuals().warn_fg_color, "Not in the run yet:");
-                ui.label(p);
-            });
+        if let Some(d) = self.diagram.document() {
+            let clicked = crate::diagram::problem_list(ui, d);
             ui.separator();
+            if let Some(p) = clicked {
+                self.go_to_problem(&p);
+            }
         }
         let top = self.diagram.inside.is_empty();
         let selected = self.diagram.canvas.selected.clone();

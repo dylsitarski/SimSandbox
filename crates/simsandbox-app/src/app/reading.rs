@@ -86,6 +86,13 @@ impl SimApp {
         self.refused = simsandbox_session::describe::files_read(text, &self.registry);
     }
 
+    /// Whether the model that did not load names files it may not read.
+    pub(super) fn reads_refused(&self) -> bool {
+        let refused =
+            |(f, place): (&PathBuf, &Place)| *place == Place::Refused && !self.is_allowed(f);
+        self.refused.iter().any(refused)
+    }
+
     /// Ask about what the model just opened from `path` may not read.
     pub(super) fn ask_after_opening(&mut self, path: &str) {
         let refused = std::mem::take(&mut self.refused);

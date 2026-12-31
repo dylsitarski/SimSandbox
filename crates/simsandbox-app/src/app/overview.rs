@@ -75,6 +75,10 @@ impl SimApp {
 
     /// The Overview tab.
     pub(super) fn overview_tab(&mut self, ui: &mut egui::Ui) {
+        if self.diagram.document().is_some_and(|d| d.opened) {
+            ui.weak("Nothing runs yet: what keeps the model from running is on the Diagram and in Definitions");
+            return;
+        }
         if self.diagram.problem().is_some() {
             ui.weak("The model as it runs: the edits not in the run yet are on the Diagram and in Definitions");
             ui.separator();

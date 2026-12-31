@@ -307,7 +307,7 @@ pub fn types_of_text<'a>(
     if !text.contains("\"plugins\"") {
         return Cow::Borrowed(registry);
     }
-    match ModelFile::from_json_unresolved(text) {
+    match ModelFile::from_json_unresolved(text, false) {
         Ok((mut f, _)) => {
             f.folder = folder.map(Path::to_path_buf);
             types_of(registry, &f)

@@ -140,8 +140,8 @@ pub fn follow(document: &ModelFile, run: &ModelFile, now: &ModelFile) -> ModelFi
     let value = |f: &ModelFile| serde_json::from_str::<Value>(&f.to_json()).unwrap_or(Value::Null);
     let mut out = value(document);
     merge(&mut out, &value(run), &value(&now));
-    match ModelFile::from_json(&out.to_string()) {
-        Ok((mut f, _)) => {
+    match ModelFile::as_written(&out.to_string()) {
+        Ok(mut f) => {
             f.folder.clone_from(&document.folder);
             f
         }

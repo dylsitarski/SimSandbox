@@ -25,7 +25,10 @@ impl SimApp {
                 ui.add(egui::Label::new(d.as_str()).truncate());
             }
         });
-        if m.timeless {
+        if self.diagram.document().is_some_and(|d| d.opened) {
+            ui.label("Not running: the model does not work yet")
+                .on_hover_text("Its problems are listed on the Diagram and in Definitions; it starts once they are solved");
+        } else if m.timeless {
             timeless_note(ui);
         } else if m.iterates {
             rounds_note(ui, &st);

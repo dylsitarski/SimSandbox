@@ -428,6 +428,43 @@ fn errors_json_writes_one_object_per_line() {
 }
 
 #[test]
+fn a_model_using_models_that_does_not_work_is_checked_and_drawn() {
+    // ADR 0125 point 8: every problem at its path, and marked in the image.
+    let model = |inner: &str, from: &str| {
+        format!(
+            r#"{{"format": 1, "models": {{"car": {{
+                "inputs": [{{"name": "push", "to": ["body.f"]}}],
+                "outputs": [{{"name": "v", "from": "body.v"}}],
+                "blocks": [{{"name": "body", "type": "eq.equations",
+                    "equations": ["input f", {inner} "dv/dt = f - v"]}}]}}}},
+              "blocks": [
+                {{"name": "s", "type": "eq.equations", "equations": ["dx/dt = -x"]}},
+                {{"name": "car1", "model": "car"}}],
+              "connections": [{{"from": "{from}", "to": "car1.push"}}]}}"#
+        )
+    };
+    let bad = scratch("broken-use.json", &model(r#""input drag","#, "motor.w"));
+    let report = json(&simsandbox(&["check", &bad]));
+    let paths: Vec<&str> = report["errors"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["path"].as_str().unwrap())
+        .collect();
+    assert_eq!(paths, ["models.car.blocks[0]", "connections[0].from"]);
+    let good = scratch("working-use.json", &model("", "s.x"));
+    let draw = |file: &str, png: &str| {
+        let out = std::env::temp_dir().join(format!("{}-{png}", std::process::id()));
+        let shown = simsandbox(&["render", file, "--diagram", "--out", out.to_str().unwrap()]);
+        assert!(shown.status.success(), "{shown:?}");
+        let bytes = std::fs::read(&out).unwrap();
+        std::fs::remove_file(&out).unwrap();
+        bytes
+    };
+    assert_ne!(draw(&bad, "bad.png"), draw(&good, "good.png"));
+}
+
+#[test]
 fn check_reports_every_block_and_wire_error() {
     let bad = scratch(
         "several-errors.json",
