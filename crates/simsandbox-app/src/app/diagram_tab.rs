@@ -105,23 +105,45 @@ impl SimApp {
                         });
                     }
                 }
-                Outcome::Apply { text, notes } => {
+                Outcome::Apply {
+                    session,
+                    seen,
+                    renames,
+                    notes,
+                } => {
                     let starts = std::mem::take(&mut self.diagram.starts);
                     let running =
                         starts || self.session.as_ref().is_some_and(|l| l.status().running);
                     let path = self.path.clone();
                     let canvas = self.diagram.canvas.clone();
-                    self.open_inner(&m.title, &text, running, false);
+                    let notes: Vec<String> = notes.into_iter().filter(|n| !n.is_empty()).collect();
+                    // The run before hands over where it is.
+                    let passed = match &self.session {
+                        Some(live) if !starts => live
+                            .call(move |s, _| s.pass_on(&seen, renames))
+                            .and_then(|p| p),
+                        _ => Err(String::new()),
+                    };
+                    let from = match passed {
+                        Ok(p) => Some((p, notes)),
+                        Err(e) => {
+                            let then = match starts {
+                                true => "the model works".to_string(),
+                                false => format!("restarted: {e}"),
+                            };
+                            for n in notes {
+                                self.log.info(format!("{n}; {then}"));
+                            }
+                            None
+                        }
+                    };
+                    let mut session = *session;
+                    session.title.clone_from(&m.title);
+                    let folder = self.model_folder();
+                    simsandbox_core::reading::set(self.reading_from(folder.as_deref()));
+                    self.show_session(session, running, false, from);
                     self.path = path;
                     self.diagram.canvas = canvas;
-                    for n in notes.iter().filter(|n| !n.is_empty()) {
-                        let then = if starts {
-                            "the model works"
-                        } else {
-                            "restarted"
-                        };
-                        self.log.info(format!("{n}; {then}"));
-                    }
                     ran = true;
                 }
                 Outcome::Problem(p) => self.go_to_problem(&p),

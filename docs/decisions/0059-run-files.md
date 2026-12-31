@@ -1,6 +1,6 @@
 # 0059 — Run files: recordings and scenarios beside the model
 
-- **Status:** Accepted; what replay keeps amended by [0082](0082-exactness-is-labelled.md)
+- **Status:** Accepted; what replay keeps amended by [0082](0082-exactness-is-labelled.md), `from` added by [0125](0125-edits-are-kept-the-run-follows.md)
 - **Date:** 2026-10-26
 - **Amends:** [ADR 0058](0058-inputs-live-scheduled-replayed.md) (where schedules and recordings are kept; the rest stands)
 
@@ -54,6 +54,7 @@ A run file sits beside its model and is named `<model>.<run>.run.json`, e.g. `ca
 - **`model_hash`** is a SHA-256 of the model as saved, leaving out `controls`. Controls never change results ([ADR 0012](0012-controls-in-model-files.md)), so rearranging panes or pinning values does not make a run stale. As built (2026-10-26) it also leaves out the seed, `dt`, `t_end` and the schedule, which the run records itself, and is taken over the model with every parameter written out, so a file that leaves defaults implicit and the same model saved by the app hash alike.
 - **`inputs` and `track`** hold everything applied in the run: the schedule in effect (copied, so later edits to the model's default schedule do not change the run) and the recorded live input. Both are events of ADR 0058, applied at step boundaries.
 - **`seed` and `run`** hold the seed and the run settings that were used, overriding the model's.
+- **`from`**, only in a run that went on through an edit in the app ([ADR 0125](0125-edits-are-kept-the-run-follows.md), 2026-12-31): the time and steps then, and by block its state, tables, outputs and memory. The run is replayed from there; what came before is not in the file.
 - **`name`, `note` and `created`** describe the run; they do not affect results.
 
 Results are not stored. A run is reproduced by replaying it: the same model, events and seed give the same run bit for bit. Links to saved results can come with Phase 3's provenance work.

@@ -13,6 +13,10 @@ All notable user-visible changes are recorded here. The format follows [Keep a C
 
 ### Changed
 
+- **A running model goes on through an edit** ([ADR 0125](docs/decisions/0125-edits-are-kept-the-run-follows.md)): the time stays, and every state that is still there keeps its value, renamed ones too; new ones start. The curves so far stay, with a dashed line at the edit. Before, each edit restarted the run at t = 0. Where a run cannot go on (its clocks or a state's size changed) it restarts and the log says why. Restart starts the new version from its beginning.
+- **Hold changes**, beside Run: edits and values are collected, and the run gets them together with Apply.
+- A run saved after an edit replays from that edit, in the app, `simsandbox run` and Python (`Run.went_on`); run files have a new part for it, `from`.
+- Edits are checked in the background: the window no longer waits for large models.
 - **Edits in the app are kept, also when the model does not work with them yet** ([ADR 0125](docs/decisions/0125-edits-are-kept-the-run-follows.md)): a change that needs several blocks is made one edit after another, in any order. The run goes on with the last version that worked and takes the edits once they work together. Before, equations, formulas and edits inside used models were refused one by one.
 - Equations enter the model when you leave their text or press Ctrl+Enter, mistakes included; Apply and Cancel are gone. Undo takes back equations, the update order, fusion and schedules too, and going back to what runs does not restart the run.
 - Save writes unfinished edits, and says that the model does not run. Such a file opens again, with nothing running until its problems are solved; before, the app refused any file that did not run.
@@ -357,6 +361,7 @@ All notable user-visible changes are recorded here. The format follows [Keep a C
 
 ### Fixed
 
+- Rewinding a model on several clocks puts back the table rows its blocks had last taken from each other; steps after a rewind could differ from the first run where blocks on different clocks exchange tables.
 - Applying a block's equations no longer drops diagram edits that were waiting, and Save no longer leaves them out.
 - **Formulas of the time run in time** ([ADR 0124](docs/decisions/0124-formulas-of-time-run-in-time.md)): a model without states whose formulas read `t`, such as `y = sin(w*t)`, stayed at t = 0 in the app. **A study of such a model gave its values at t = 0 for every run**, not those of the run; run such studies again. Used in another model with no link feeding it, its values were recorded at t = 0 only; it now runs at its file's step. A plugin's formula runs in time unless its manifest says `"reads_time": false`.
 - After choosing a copy for an edit inside a used model that then did not load, trying again failed looking for the copy; the question is asked again.

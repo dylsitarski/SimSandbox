@@ -441,6 +441,12 @@ impl Catalogue {
 
     /// Tell a new history `h` what it records: coordinates among its
     /// fields, the cuts' `labels`, units, axes' names and meshes.
+    /// Everything a sample has, by name.
+    pub(super) fn layout_names(&self) -> impl Iterator<Item = &str> {
+        let fields = self.layout_fields.iter().map(|f| f.0.as_str());
+        self.layout_scalars.iter().map(String::as_str).chain(fields)
+    }
+
     pub(super) fn describe(&self, h: &mut History, labels: Vec<(String, String)>, model: &Model) {
         // Coordinates among what it records.
         let recorded = |n: &str| h.fields().iter().any(|f| f.name == n);

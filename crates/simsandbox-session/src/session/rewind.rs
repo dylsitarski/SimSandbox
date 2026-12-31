@@ -156,6 +156,8 @@ impl Session {
         }
         let until = self.recording.gaps_until().expect("has gaps");
         let first = self.recording.shared().read().times()[0];
+        // Not before the run went on as this version of the model.
+        let first = first.max(self.recording.went_on_at().unwrap_or(first));
         let Some(snap) = self.rewind.latest_by(first) else {
             return Err("recomputing needs the recorder's snapshots (ADR 0064)".into());
         };

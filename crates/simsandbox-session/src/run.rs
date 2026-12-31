@@ -4,7 +4,7 @@
 //! (ADR 0070, ADR 0071).
 
 use crate::probe::ProbeSpec;
-use crate::session::{set_key, InputEvent, SharedHistory, Track};
+use crate::session::{set_key, InputEvent, Replayed, SharedHistory, Track};
 use crate::Session;
 use serde_json::{json, Value};
 use simsandbox_core::block::Shape;
@@ -552,9 +552,9 @@ pub fn run_with(
     registry: &Registry,
     t_end: Option<f64>,
     dt: Option<f64>,
-    track: Vec<InputEvent>,
+    recorded: impl Into<Replayed>,
 ) -> Result<Results, String> {
-    run_keeping(text, registry, t_end, dt, track, &Keep::default())
+    run_keeping(text, registry, t_end, dt, recorded, &Keep::default())
 }
 
 /// [`run_with`], keeping only what `keep` asks for (ADR 0076).
@@ -563,7 +563,7 @@ pub fn run_keeping(
     registry: &Registry,
     t_end: Option<f64>,
     dt: Option<f64>,
-    track: Vec<InputEvent>,
+    recorded: impl Into<Replayed>,
     keep: &Keep,
 ) -> Result<Results, String> {
     for v in [t_end, dt].into_iter().flatten() {
@@ -571,11 +571,13 @@ pub fn run_keeping(
             return Err("the end time and step must be positive".into());
         }
     }
+    let Replayed { from, track } = recorded.into();
     let loaded = simsandbox_file::load_any(text, registry, None).map_err(|e| e.to_string())?;
     // Nothing in time but studies: one evaluation, a row per run.
     let untimed = dt.is_none()
         && t_end.is_none()
         && track.is_empty()
+        && from.is_none()
         && loaded.file.run.inputs.is_empty()
         && loaded.model.clocks().0.is_empty();
     if untimed && only_studies_in_time(&loaded) {
@@ -610,6 +612,9 @@ pub fn run_keeping(
         })
         .collect();
     let mut events = Track::new(schedule, track);
+    if let Some(at) = &from {
+        events.go_on(at.t, 1e-9 * dt.max(at.t));
+    }
     let mut plan = loaded.params.clone();
 
     let mut fixed = Vec::new();
@@ -690,8 +695,11 @@ pub fn run_keeping(
         }
         Ok(any)
     };
-    // Input at t = 0 sets where the run starts.
-    if apply(&mut sim)? {
+    if let Some(at) = &from {
+        // A run that went on through an edit, from there (ADR 0125).
+        crate::session::go_on_at(&mut sim, at)?;
+    } else if apply(&mut sim)? {
+        // Input at t = 0 sets where the run starts.
         sim.restart(0.0).map_err(|e| e.to_string())?;
     }
     r.notes.extend(crate::session::step_notes(&sim, dt));
@@ -848,7 +856,7 @@ fn advance(
             each(sim);
         }
     } else {
-        for _ in 0..(t_end / dt).round() as usize {
+        for _ in 0..((t_end - sim.time()) / dt).round().max(0.0) as usize {
             apply(sim)?;
             sim.step(dt).map_err(|e| e.to_string())?;
             each(sim);
@@ -1363,7 +1371,7 @@ pub fn run_probes(
     registry: &Registry,
     t_end: Option<f64>,
     dt: Option<f64>,
-    track: Vec<InputEvent>,
+    recorded: impl Into<Replayed>,
     names: &[String],
     dir: Option<&Path>,
     memory_mb: Option<f64>,
@@ -1394,16 +1402,12 @@ pub fn run_probes(
         s.set_memory_budget(mb);
     }
     let t_end = t_end.or(s.file.run.t_end).unwrap_or(DEFAULT_T_END);
-    let steps = (t_end / s.dt).round() as usize;
     // Every probe kept, for the results; streaming ones into `dir` from
     // t = 0 on.
     s.record_all_probes();
     s.set_probe_dir(dir.map(Path::to_path_buf));
-    if track.is_empty() {
-        s.restart().map_err(|e| e.to_string())?;
-    } else {
-        s.replay(track)?;
-    }
+    s.replay(recorded)?;
+    let steps = ((t_end - s.time()) / s.dt).round().max(0.0) as usize;
     for _ in 0..steps {
         s.step().map_err(|e| e.to_string())?;
     }

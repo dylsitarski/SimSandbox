@@ -12,7 +12,7 @@ use simsandbox_session::describe as catalogue;
 use simsandbox_session::examples::{registry, view_registry, EXAMPLES};
 use simsandbox_session::render::{png, render_run, RenderOptions};
 use simsandbox_session::run::{run_keeping as run_model, run_probes as run_model_probes};
-use simsandbox_session::session::InputEvent;
+use simsandbox_session::session::Replayed;
 
 create_exception!(
     _native,
@@ -235,6 +235,25 @@ fn examples() -> Vec<(&'static str, &'static str, Option<String>)> {
         .collect()
 }
 
+/// Recorded input (ADR 0058), and where the run went on from after an edit
+/// (ADR 0125), as a run file's `from` in JSON.
+fn replayed(track: Option<Vec<(f64, String, f64)>>, start: Option<&str>) -> PyResult<Replayed> {
+    let bad = |e: String| ModelError::new_err(format!("from: {e}"));
+    let from = match start {
+        Some(text) => {
+            let from: simsandbox_file::runs::RunFrom =
+                serde_json::from_str(text).map_err(|e| bad(e.to_string()))?;
+            match from.problem() {
+                Some(e) => return Err(bad(e)),
+                None => Some(Box::new(from.point())),
+            }
+        }
+        None => None,
+    };
+    let track = simsandbox_session::runs::events(&track.unwrap_or_default());
+    Ok(Replayed { from, track })
+}
+
 /// What a run keeps (ADR 0076): the outputs named, every `every`-th step.
 fn keep(signals: Option<Vec<String>>, every: usize) -> simsandbox_session::run::Keep {
     simsandbox_session::run::Keep { signals, every }
@@ -247,7 +266,8 @@ fn keep(signals: Option<Vec<String>>, every: usize) -> simsandbox_session::run::
 /// and `labels`, `notes`, `warnings` as JSON text. `signals` and `every`
 /// keep only those outputs and every so many steps (ADR 0076).
 #[pyfunction]
-#[pyo3(signature = (text, t_end=None, dt=None, track=None, signals=None, every=1))]
+#[allow(clippy::too_many_arguments)]
+#[pyo3(signature = (text, t_end=None, dt=None, track=None, signals=None, every=1, start=None))]
 fn run<'py>(
     py: Python<'py>,
     text: &str,
@@ -256,15 +276,21 @@ fn run<'py>(
     track: Option<Vec<(f64, String, f64)>>,
     signals: Option<Vec<String>>,
     every: usize,
+    start: Option<&str>,
 ) -> PyResult<Bound<'py, PyDict>> {
     // Recorded input (ADR 0058), applied with the file's schedule.
-    let track: Vec<InputEvent> = track
-        .unwrap_or_default()
-        .into_iter()
-        .map(|(t, key, value)| InputEvent { t, key, value })
-        .collect();
+    let recorded = replayed(track, start)?;
     let r = py
-        .detach(|| run_model(text, &registry(), t_end, dt, track, &keep(signals, every)))
+        .detach(|| {
+            run_model(
+                text,
+                &registry(),
+                t_end,
+                dt,
+                recorded,
+                &keep(signals, every),
+            )
+        })
         .map_err(ModelError::new_err)?;
     results(py, &r)
 }
@@ -351,7 +377,7 @@ fn run_composition<'py>(
 /// [(signal, bytes)], [(field, dims, bytes)], [(population, dim, [bytes
 /// per sample])]), `files` written, and `labels`, `warnings`.
 #[pyfunction]
-#[pyo3(signature = (text, t_end=None, dt=None, track=None, names=None, save=None, memory=None))]
+#[pyo3(signature = (text, t_end=None, dt=None, track=None, names=None, save=None, memory=None, start=None))]
 #[allow(clippy::too_many_arguments)]
 fn run_probes<'py>(
     py: Python<'py>,
@@ -362,13 +388,10 @@ fn run_probes<'py>(
     names: Option<Vec<String>>,
     save: Option<std::path::PathBuf>,
     memory: Option<f64>,
+    start: Option<&str>,
 ) -> PyResult<Bound<'py, PyDict>> {
     use simsandbox_views::history::FieldShape;
-    let track: Vec<InputEvent> = track
-        .unwrap_or_default()
-        .into_iter()
-        .map(|(t, key, value)| InputEvent { t, key, value })
-        .collect();
+    let recorded = replayed(track, start)?;
     let names = names.unwrap_or_default();
     let (r, files) = py
         .detach(|| {
@@ -377,7 +400,7 @@ fn run_probes<'py>(
                 &registry(),
                 t_end,
                 dt,
-                track,
+                recorded,
                 &names,
                 save.as_deref(),
                 memory,
@@ -471,7 +494,7 @@ fn run_probes<'py>(
 /// views as a PNG. `track` is recorded input replayed with it (ADR 0058),
 /// as for [`run`].
 #[pyfunction]
-#[pyo3(signature = (text, t_end=None, view=None, width=1200.0, height=800.0, scale=1.0, light=false, track=None))]
+#[pyo3(signature = (text, t_end=None, view=None, width=1200.0, height=800.0, scale=1.0, light=false, track=None, start=None))]
 #[allow(clippy::too_many_arguments)]
 fn render<'py>(
     py: Python<'py>,
@@ -483,8 +506,9 @@ fn render<'py>(
     scale: f32,
     light: bool,
     track: Option<Vec<(f64, String, f64)>>,
+    start: Option<&str>,
 ) -> PyResult<(Bound<'py, PyBytes>, Vec<String>)> {
-    let track = simsandbox_session::runs::events(&track.unwrap_or_default());
+    let recorded = replayed(track, start)?;
     let (image, warnings) = py
         .detach(|| -> Result<_, String> {
             let o = RenderOptions {
@@ -502,7 +526,15 @@ fn render<'py>(
                 wired: false,
             };
             let mut warnings = Vec::new();
-            let image = render_run("model", text, &registry(), t_end, track, &o, &mut warnings)?;
+            let image = render_run(
+                "model",
+                text,
+                &registry(),
+                t_end,
+                recorded,
+                &o,
+                &mut warnings,
+            )?;
             Ok((png(&image)?, warnings))
         })
         .map_err(ModelError::new_err)?;

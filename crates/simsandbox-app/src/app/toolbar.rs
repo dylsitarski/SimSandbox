@@ -6,6 +6,37 @@
 use super::*;
 use crate::live::Status;
 
+/// Hold changes (ADR 0125 point 2), and what is held; whether it is to
+/// go into the run now.
+fn hold_controls(ui: &mut egui::Ui, d: &mut crate::diagram::DiagramTab) -> bool {
+    let mut release = false;
+    if ui
+        .checkbox(&mut d.hold, "Hold changes")
+        .on_hover_text(
+            "Collect edits and values, and give them to the run together with Apply: \
+             for changes that each work but belong together, such as a gain and what \
+             compensates it. Off, the run takes each edit as soon as the model works \
+             with it.",
+        )
+        .changed()
+    {
+        release = !d.hold && d.document().is_some();
+    }
+    if d.waits() && d.holds() {
+        ui.label(format!(
+            "{} held",
+            crate::diagram::changes_text(d.held_changes())
+        ));
+        let works = d.problem().is_none();
+        release |= ui
+            .add_enabled(works, egui::Button::new("Apply"))
+            .on_hover_text("Give them to the run, which goes on from where it is")
+            .on_disabled_hover_text(d.problem().unwrap_or_default())
+            .clicked();
+    }
+    release
+}
+
 impl SimApp {
     pub(super) fn toolbar(&mut self, ui: &mut egui::Ui) {
         self.file_bar(ui);
@@ -167,6 +198,10 @@ impl SimApp {
                 c.reset_pacer();
             });
             self.rewind_t = 0.0;
+        }
+        // Last, so that no button moves when something is held.
+        if hold_controls(ui, &mut self.diagram) {
+            self.through_diagram(|d, registry, current| d.apply_held(registry, current));
         }
     }
 

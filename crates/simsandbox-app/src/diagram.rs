@@ -15,27 +15,43 @@ use crate::canvas::{type_menu, Canvas, Request, Selection};
 use crate::live::Model;
 use eframe::egui;
 use simsandbox_core::registry::Registry;
-use simsandbox_file::{FilterEntry, ModelFile, ParamValue, ProbeEntry, ViewEntry};
+use simsandbox_file::{FilterEntry, ModelFile, ProbeEntry, ViewEntry};
 use simsandbox_session::diagram::{apply_in, Diagram, Edit, NodeKind, Port, Scope};
 use simsandbox_session::diagram_paint::Detail;
 use simsandbox_session::edit_use::{self, Edited, How, Target};
-use simsandbox_session::problems::{problems, At, Problem};
-use simsandbox_session::undo::{canvas_state, change, follow, same_unit, Change};
+use simsandbox_session::problems::{At, Problem};
+use simsandbox_session::renames::Renames;
+use simsandbox_session::undo::{
+    canvas_state, change, copy_layout, follow, same_measure, value_in, values_changed, write_value,
+    Change,
+};
+use simsandbox_session::Session;
 use simsandbox_views::ViewRegistry;
+
+use crate::checking::{Check, Verdict};
+use std::time::Duration;
+
+/// How long an edit waits for its check, so that what is quick to check is
+/// in the run in the same frame.
+#[cfg(not(test))]
+const CHECK_WAIT: Duration = Duration::from_millis(8);
 
 /// How many canvas edits can be undone.
 const UNDO_DEPTH: usize = 100;
 
 /// What the app should do after a frame of the canvas.
-#[derive(Debug, PartialEq)]
 pub enum Outcome {
     /// The ports a node shows changed (ADR 0115): saved, no restart.
     Shown(Scope, String, Vec<String>),
     /// A block dropped on another: offer the connections that fit.
     Wire(String, String),
-    /// Open this model file (it loads), from t = 0, then log the notes.
+    /// This version works: it takes the place of the one running, made of
+    /// `seen` with `renames`, and goes on from where that is (ADR 0125
+    /// point 4); the notes are logged.
     Apply {
-        text: String,
+        session: Box<Session>,
+        seen: Box<ModelFile>,
+        renames: Renames,
         notes: Vec<String>,
     },
     /// Save block positions in the running model's file, at a level.
@@ -84,6 +100,9 @@ struct Snapshot {
     scope: Scope,
     /// Used model files edited from here and not saved (ADR 0066 4c).
     edited: Edited,
+    /// The changes it has that the run does not; `None` once the run has
+    /// taken others.
+    changes: Option<Vec<String>>,
 }
 
 /// The document (ADR 0125) while it differs from the model running.
@@ -91,10 +110,13 @@ struct Snapshot {
 pub struct Document {
     /// The model as edited.
     pub file: ModelFile,
-    /// Why it does not run: every problem, never none.
+    /// Why it does not run: every problem. None while it is checked, or
+    /// works and is held.
     pub problems: Vec<Problem>,
     /// The first of them, as it is said.
-    problem: String,
+    problem: Option<String>,
+    /// What its blocks and states were called in the running one.
+    renames: Renames,
     /// It was opened so (ADR 0125 point 6): nothing runs yet, only an empty
     /// model stands in for it.
     pub opened: bool,
@@ -107,6 +129,15 @@ impl Document {
     /// The document with what changed on the running model, `now`.
     fn followed(&self, now: &ModelFile) -> ModelFile {
         let mut file = follow(&self.file, &self.run, now);
+        // Values of what is called otherwise here.
+        for (key, was, is) in values_changed(&self.run, now) {
+            let here = self.renames.key_now(&file, &key).filter(|k| *k != key);
+            if let Some(k) = here.filter(|k| value_in(&file, k) == Some(was)) {
+                if same_measure(&self.run, &key, &file, &k) {
+                    write_value(&mut file, &k, is);
+                }
+            }
+        }
         if self.opened {
             // The window as arranged for an empty model is not its.
             file.controls.layout.clone_from(&self.file.controls.layout);
@@ -142,6 +173,21 @@ pub struct DiagramTab {
     last_ports: BTreeMap<(Vec<String>, String), [Vec<Port>; 2]>,
     /// The document that was opened without running now works: it starts.
     pub starts: bool,
+    /// Hold changes (ADR 0125 point 2): edits wait for Apply, even those
+    /// that work.
+    pub hold: bool,
+    /// Apply was pressed: the document is taken once it is found to work.
+    release: bool,
+    /// The changes the document has that the run does not, to count them.
+    changes: Vec<String>,
+    /// What the edits being checked did, for the log.
+    notes: Vec<String>,
+    /// The version being checked, and which is the newest to check.
+    check: Option<Check>,
+    revision: u64,
+    /// Tests of what happens while a check goes on.
+    #[cfg(test)]
+    pub impatient: bool,
     /// The running model as an edit last read it, and the used files as it
     /// was opened with them.
     run: Option<ModelFile>,
@@ -675,7 +721,7 @@ impl DiagramTab {
         self.cache = None;
         self.choices.clear();
         let mut out = Vec::new();
-        self.settle(top, vec![note], registry, &mut out);
+        self.settle(top, vec![note.clone()], vec![note], registry, &mut out);
         out
     }
 
@@ -739,7 +785,7 @@ impl DiagramTab {
             out.push(Outcome::Error(e));
             return out;
         }
-        self.settle(top, notes, registry, &mut out);
+        self.settle(top, notes.clone(), notes, registry, &mut out);
         out
     }
 
@@ -752,10 +798,120 @@ impl DiagramTab {
     /// The run took the document, or another model was opened: draw it
     /// afresh.
     pub fn reset(&mut self) {
-        self.document = None;
+        self.drop_document();
         self.run = None;
         self.run_edited.clone_from(&self.edited);
+        for s in self.undo.iter_mut().chain(&mut self.redo) {
+            s.changes = None;
+        }
         self.changed();
+    }
+
+    /// The document is the model running again.
+    fn drop_document(&mut self) {
+        self.document = None;
+        self.check = None;
+        self.release = false;
+        self.changes.clear();
+        self.notes.clear();
+    }
+
+    /// Whether edits are held now: not in a model nothing runs of yet.
+    pub fn holds(&self) -> bool {
+        self.hold && !self.document.as_ref().is_some_and(|d| d.opened)
+    }
+
+    /// Whether edits are kept out of the run: they do not work, or are
+    /// held (and not merely being checked).
+    pub fn waits(&self) -> bool {
+        self.document.is_some() && (self.problem().is_some() || self.holds())
+    }
+
+    /// How many changes the run does not have.
+    pub fn held_changes(&self) -> usize {
+        match self.document {
+            Some(_) => self.changes.len().max(1),
+            None => 0,
+        }
+    }
+
+    /// Whether a check is under way.
+    pub fn checking(&self) -> bool {
+        self.check.is_some()
+    }
+
+    /// Give the run the changes held, once they are found to work.
+    pub fn apply_held(
+        &mut self,
+        registry: &Registry,
+        current: &dyn Fn() -> Result<String, String>,
+    ) -> Vec<Outcome> {
+        let mut out = Vec::new();
+        if self.document.is_some() {
+            if let Err(e) = self.base(current) {
+                return vec![Outcome::Error(e)];
+            }
+            self.release = true;
+            self.check_newest(registry);
+            self.await_check(registry, &mut out);
+        }
+        out
+    }
+
+    /// Set values while changes are held: in the document alone. Returns
+    /// the keys it has no place for.
+    pub fn hold_values(
+        &mut self,
+        values: &[(String, f64)],
+        registry: &Registry,
+        current: &dyn Fn() -> Result<String, String>,
+        out: &mut Vec<Outcome>,
+    ) -> Vec<String> {
+        if self.document.is_none() {
+            let file = match self.base(current) {
+                Ok(f) => f,
+                Err(e) => {
+                    out.push(Outcome::Error(e));
+                    return Vec::new();
+                }
+            };
+            self.document = Some(Document {
+                run: self.run.take().unwrap_or_default(),
+                file,
+                problems: Vec::new(),
+                problem: None,
+                renames: Renames::default(),
+                opened: false,
+            });
+        }
+        let mut refused = Vec::new();
+        for (key, value) in values {
+            let d = self.document.as_mut().expect("made above");
+            if !write_value(&mut d.file, key, *value) {
+                refused.push(key.clone());
+                continue;
+            }
+            self.count(value_change(key));
+        }
+        self.changed();
+        // A value may be what was wrong.
+        if self.problem().is_some() {
+            self.check_newest(registry);
+            self.await_check(registry, out);
+        }
+        refused
+    }
+
+    /// The value held for `key`, if it is another than the run's.
+    pub fn held_value(&self, key: &str) -> Option<f64> {
+        let d = self.document.as_ref().filter(|_| self.holds())?;
+        value_in(&d.file, key)
+    }
+
+    fn count(&mut self, change: String) {
+        if !change.is_empty() && !self.changes.contains(&change) {
+            self.changes.push(change);
+        }
     }
 
     /// The document changed: what was worked out from it is not its any
@@ -775,7 +931,7 @@ impl DiagramTab {
         let mut out = Vec::new();
         if self.document.is_some() {
             match self.base(current) {
-                Ok(file) => self.settle(file, Vec::new(), registry, &mut out),
+                Ok(file) => self.settle(file, Vec::new(), Vec::new(), registry, &mut out),
                 Err(e) => out.push(Outcome::Error(e)),
             }
         }
@@ -798,7 +954,8 @@ impl DiagramTab {
         self.remember(file.clone());
         edit(&mut file);
         let mut out = Vec::new();
-        self.settle(file, vec![note.to_string()], registry, &mut out);
+        let note = vec![note.to_string()];
+        self.settle(file, note.clone(), note, registry, &mut out);
         out
     }
 
@@ -811,7 +968,7 @@ impl DiagramTab {
         if self.document.is_some() {
             let file = self.base(current)?;
             self.remember(file);
-            self.document = None;
+            self.drop_document();
             if self.edited != self.run_edited {
                 self.edited.clone_from(&self.run_edited);
                 simsandbox_file::compose::set_edited(self.edited.clone());
@@ -829,7 +986,7 @@ impl DiagramTab {
 
     /// Why the document does not run, if it does not.
     pub fn problem(&self) -> Option<&str> {
-        self.document.as_ref().map(|d| d.problem.as_str())
+        self.document.as_ref()?.problem.as_deref()
     }
 
     /// A value set on the running model goes into the document too, where
@@ -838,26 +995,12 @@ impl DiagramTab {
         let Some(d) = &mut self.document else {
             return;
         };
-        let to = match key.split_once('.') {
-            None => d.file.params.get_mut(key).map(|p| &mut p.value),
-            Some((block, param)) => {
-                let find = |f: &ModelFile| f.blocks.iter().find(|b| b.name == block).cloned();
-                let same = match (find(&d.file), find(&d.run)) {
-                    (Some(a), Some(b)) => same_unit(&a, &b, param),
-                    _ => false,
-                };
-                d.file
-                    .blocks
-                    .iter_mut()
-                    .find(|b| same && b.name == block)
-                    .and_then(|b| match b.params.get_mut(param) {
-                        Some(ParamValue::Number(v)) => Some(v),
-                        _ => None,
-                    })
-            }
+        let Some(here) = d.renames.key_now(&d.file, key) else {
+            return;
         };
-        if let Some(v) = to.filter(|v| **v != value) {
-            *v = value;
+        let differs = value_in(&d.file, &here).is_some_and(|v| v != value);
+        if differs && same_measure(&d.run, key, &d.file, &here) {
+            write_value(&mut d.file, &here, value);
             self.changed();
         }
     }
@@ -900,6 +1043,7 @@ impl DiagramTab {
     pub fn forget_history(&mut self) {
         self.undo.clear();
         self.redo.clear();
+        self.hold = false;
         self.inside.clear();
         self.inside_cache = None;
         self.asking = None;
@@ -927,14 +1071,25 @@ impl DiagramTab {
     ) -> Vec<Outcome> {
         let mut out = Vec::new();
         let mut edits = Vec::new();
-        if let Some(d) = &self.document {
+        if let Some(d) = self.document.as_ref().filter(|_| self.waits()) {
             let mut revert = false;
+            let held = self.held_changes();
             egui::Frame::new()
                 .fill(ui.visuals().warn_fg_color.gamma_multiply(0.15))
                 .inner_margin(6.0)
                 .show(ui, |ui| {
-                    if let Some(p) = problem_list(ui, d) {
-                        out.push(Outcome::Problem(p));
+                    match d.problems.is_empty() {
+                        true => {
+                            ui.label(format!(
+                                "{} held · the run has the version before",
+                                changes_text(held)
+                            ));
+                        }
+                        false => {
+                            if let Some(p) = problem_list(ui, d) {
+                                out.push(Outcome::Problem(p));
+                            }
+                        }
                     }
                     revert = !d.opened
                         && ui
@@ -1312,6 +1467,7 @@ impl DiagramTab {
             file,
             scope: self.scope.clone(),
             edited: self.edited.clone(),
+            changes: Some(self.changes.clone()),
         });
         if self.undo.len() > UNDO_DEPTH {
             self.undo.remove(0);
@@ -1354,6 +1510,7 @@ impl DiagramTab {
             file: now.clone(),
             scope: self.scope.clone(),
             edited: self.edited.clone(),
+            changes: Some(self.changes.clone()),
         };
         // Used files edited from inside uses go back too; the question is
         // asked again, since a copy may be gone.
@@ -1398,7 +1555,18 @@ impl DiagramTab {
                     notes: vec![word.into()],
                 });
             }
-            Change::Model => self.settle(next, vec![word.into()], registry, &mut out),
+            Change::Model => {
+                // The changes that version had, or, the run having taken
+                // others since, this one more.
+                let counted = match snap.changes {
+                    Some(c) => {
+                        self.changes = c;
+                        Vec::new()
+                    }
+                    None => vec![format!("{word} {}", self.changes.len())],
+                };
+                self.settle(next, vec![word.into()], counted, registry, &mut out);
+            }
         }
         out
     }
@@ -1588,9 +1756,19 @@ impl DiagramTab {
             }
         }
         let mut notes = Vec::new();
+        let mut counted = Vec::new();
         for e in &changes {
             match apply_in(&mut file, &scope, registry, e) {
-                Ok(note) => notes.push(note),
+                Ok(note) => {
+                    match e {
+                        Edit::Move { .. } | Edit::ShowPorts { .. } | Edit::Review { .. } => {}
+                        Edit::SetParam { block, param, .. } => {
+                            counted.push(value_change(&format!("{block}.{param}")));
+                        }
+                        _ => counted.push(note.clone()),
+                    }
+                    notes.push(note);
+                }
                 Err(err) => out.push(Outcome::Error(err)),
             }
         }
@@ -1604,8 +1782,10 @@ impl DiagramTab {
         if !moved && change(&file, &canvas_state(&file, &before)) == Change::Layout {
             self.undo.pop();
         }
-        // They go into the run too, where it has the same parameter.
-        if let (Some(d), Scope::Model) = (&self.document, &scope) {
+        // They go into the run too, where it has the same parameter, unless
+        // they are held.
+        let into_run = self.document.as_ref().filter(|_| !self.holds());
+        if let (Some(d), Scope::Model) = (into_run, &scope) {
             for e in &changes {
                 if let Edit::SetParam {
                     block,
@@ -1613,21 +1793,15 @@ impl DiagramTab {
                     value,
                 } = e
                 {
-                    let find = |f: &ModelFile| f.blocks.iter().find(|b| &b.name == block).cloned();
-                    if let (Some(a), Some(b)) = (find(&file), find(&d.run)) {
-                        let number = matches!(b.params.get(param), Some(ParamValue::Number(_)));
-                        if number && same_unit(&a, &b, param) {
-                            out.push(Outcome::SetValue {
-                                key: format!("{block}.{param}"),
-                                value: *value,
-                            });
-                        }
+                    let key = format!("{block}.{param}");
+                    if value_in(&d.run, &key).is_some() && same_measure(&d.run, &key, &file, &key) {
+                        out.push(Outcome::SetValue { key, value: *value });
                     }
                 }
             }
         }
         self.keep_selection(&file);
-        self.settle(file, notes, registry, out);
+        self.settle(file, notes, counted, registry, out);
     }
 
     /// The selection stays while every block in it is still there (a value,
@@ -1648,13 +1822,15 @@ impl DiagramTab {
         }
     }
 
-    /// Make `file` the document. If it works the run takes it; if it is
-    /// what runs already (an edit undone), the run goes on; else it is kept
-    /// apart, with why.
+    /// Make `file` the document, `counted` more changes the run does not
+    /// have. If it works the run takes it, unless changes are held; if it
+    /// is what runs already (an edit undone), the run goes on; else it is
+    /// kept apart, with why.
     fn settle(
         &mut self,
         mut file: ModelFile,
         notes: Vec<String>,
+        counted: Vec<String>,
         registry: &Registry,
         out: &mut Vec<Outcome>,
     ) {
@@ -1662,7 +1838,7 @@ impl DiagramTab {
         file.folder.clone_from(&run.folder);
         self.changed();
         if self.document.is_some() && self.edited == self.run_edited && same_model(&run, &file) {
-            self.document = None;
+            self.drop_document();
             out.push(Outcome::Layout(Box::new(file.clone())));
             out.push(Outcome::Data {
                 filters: file.controls.filters,
@@ -1673,23 +1849,172 @@ impl DiagramTab {
             });
             return;
         }
-        let problems = problems(&file, registry, self.folder.as_deref());
-        let opened = self.document.as_ref().is_some_and(|d| d.opened);
-        let Some(first) = problems.first() else {
-            self.document = None;
-            self.starts = opened;
-            let text = file.to_json();
-            out.push(Outcome::Apply { text, notes });
-            return;
-        };
+        // Said together with those of an edit still being checked.
+        if !self.checking() {
+            self.notes.clear();
+        }
+        self.notes.extend(notes);
+        for c in counted {
+            self.count(c);
+        }
+        let before = self.document.take();
+        let mut renames = before
+            .as_ref()
+            .map_or_else(Renames::default, |d| d.renames.clone());
+        renames.follow(before.as_ref().map_or(&run, |d| &d.file), &file);
         file.folder.clone_from(&self.folder);
+        // What was wrong is shown until it is known what is now.
+        let (opened, problems, problem) = before.map_or((false, Vec::new(), None), |d| {
+            (d.opened, d.problems, d.problem)
+        });
         self.document = Some(Document {
-            problem: first.to_string(),
-            problems,
             file,
+            problems,
+            problem,
+            renames,
             run,
             opened,
         });
+        self.check_newest(registry);
+        self.await_check(registry, out);
+    }
+
+    /// Check the document as it is now: at once, or after the check under
+    /// way, whose version is an earlier one.
+    fn check_newest(&mut self, registry: &Registry) {
+        self.revision += 1;
+        if self.check.is_none() {
+            self.start_check(registry);
+        }
+    }
+
+    fn start_check(&mut self, registry: &Registry) {
+        let Some(d) = &self.document else {
+            return;
+        };
+        self.check = Some(Check::start(
+            (d.file.clone(), d.run.clone()),
+            self.revision,
+            registry,
+            (self.folder.clone(), self.edited.clone()),
+        ));
+    }
+
+    /// Wait a little for the check of the edit just made.
+    fn await_check(&mut self, registry: &Registry, out: &mut Vec<Outcome>) {
+        #[cfg(not(test))]
+        let wait = Some(CHECK_WAIT);
+        #[cfg(test)]
+        let wait = None;
+        #[cfg(test)]
+        if self.impatient {
+            return;
+        }
+        if self
+            .check
+            .as_ref()
+            .is_some_and(|c| c.revision == self.revision)
+        {
+            self.finish_check(wait, registry, None, out);
+        }
+    }
+
+    /// Carry out what a check found, if it is done: once a frame.
+    pub fn poll(
+        &mut self,
+        registry: &Registry,
+        current: &dyn Fn() -> Result<String, String>,
+    ) -> Vec<Outcome> {
+        let mut out = Vec::new();
+        self.finish_check(Some(Duration::ZERO), registry, Some(current), &mut out);
+        out
+    }
+
+    /// Carry out what the check under way finds within `wait` (`None`:
+    /// whenever that is). `current` gives the running model, if it may have
+    /// changed since the check began.
+    fn finish_check(
+        &mut self,
+        wait: Option<Duration>,
+        registry: &Registry,
+        current: Option<&dyn Fn() -> Result<String, String>>,
+        out: &mut Vec<Outcome>,
+    ) {
+        let Some(verdict) = self.check.as_ref().and_then(|c| c.verdict(wait)) else {
+            return;
+        };
+        let check = self.check.take().expect("just asked");
+        if check.revision != self.revision {
+            // A newer version waits for its turn.
+            self.start_check(registry);
+            return;
+        }
+        if let Err(e) = self.checked(verdict, check, registry, current, out) {
+            out.push(Outcome::Error(e));
+        }
+    }
+
+    fn checked(
+        &mut self,
+        verdict: Verdict,
+        check: Check,
+        registry: &Registry,
+        current: Option<&dyn Fn() -> Result<String, String>>,
+        out: &mut Vec<Outcome>,
+    ) -> Result<(), String> {
+        let holds = self.holds() && !self.release;
+        let Some(d) = &mut self.document else {
+            return Ok(());
+        };
+        self.version += 1;
+        self.cache = None;
+        self.inside_cache = None;
+        let mut session = match verdict {
+            Ok(session) => session,
+            Err(problems) => {
+                d.problem = problems.first().map(Problem::to_string);
+                d.problems = problems;
+                self.release = false;
+                return Ok(());
+            }
+        };
+        d.problems.clear();
+        d.problem = None;
+        if holds {
+            return Ok(());
+        }
+        let opened = d.opened;
+        if let Some(current) = current {
+            // The run went on meanwhile: what was set on it since is set
+            // on this version as it takes over; anything else changed there
+            // is part of the model to check.
+            let now = self.base(current)?;
+            if !followed_since(&check.file, &now) {
+                self.check_newest(registry);
+                return Ok(());
+            }
+            copy_layout(&now, &mut session.file);
+            let (c, n) = (&mut session.file.controls, now.controls);
+            c.open = n.open;
+            c.expand = n.expand;
+            c.params = n.params;
+            c.layout = n.layout;
+            c.speed = n.speed;
+        }
+        self.starts = opened;
+        if std::mem::take(&mut self.release) {
+            self.notes = vec![format!("Applied {}", changes_text(self.held_changes()))];
+        }
+        out.push(Outcome::Apply {
+            session,
+            seen: Box::new(check.run),
+            renames: self
+                .document
+                .as_ref()
+                .map_or_else(Renames::default, |d| d.renames.clone()),
+            notes: std::mem::take(&mut self.notes),
+        });
+        Ok(())
     }
 
     /// Open `file`, a model that does not run (ADR 0125 point 6), as the
@@ -1707,12 +2032,17 @@ impl DiagramTab {
         self.document = Some(Document {
             file: file.clone(),
             problems: Vec::new(),
-            problem: String::new(),
+            problem: None,
+            renames: Renames::default(),
             run,
             opened: true,
         });
         let mut out = Vec::new();
-        self.settle(file, Vec::new(), registry, &mut out);
+        self.settle(file, Vec::new(), Vec::new(), registry, &mut out);
+        // What is wrong is said as it opens.
+        while self.checking() {
+            self.finish_check(None, registry, None, &mut out);
+        }
         out
     }
 
@@ -1730,6 +2060,28 @@ impl DiagramTab {
     }
 }
 
+/// How a value set is counted among the changes held: once, however often.
+fn value_change(key: &str) -> String {
+    format!("value {key}")
+}
+
+/// `checked` with what the running model brought into the document since
+/// that no check is needed for (values of its own, places, what is open),
+/// if that is all that differs.
+fn followed_since(checked: &ModelFile, now: &ModelFile) -> bool {
+    let mut f = checked.clone();
+    for (key, _, value) in values_changed(checked, now) {
+        write_value(&mut f, &key, value);
+    }
+    let (c, n) = (&mut f.controls, &now.controls);
+    c.open.clone_from(&n.open);
+    c.expand.clone_from(&n.expand);
+    c.params.clone_from(&n.params);
+    c.layout.clone_from(&n.layout);
+    c.speed = n.speed;
+    change(&f, now) == Change::Layout
+}
+
 /// Whether two files are the same model, apart from places and the data
 /// layer, and from what only says how it is shown (open nodes, pins, the
 /// arrangement).
@@ -1742,6 +2094,14 @@ fn same_model(run: &ModelFile, file: &ModelFile) -> bool {
     c.layout.clone_from(&r.layout);
     c.speed = r.speed;
     change(run, &f) != Change::Model
+}
+
+/// "3 changes".
+pub fn changes_text(n: usize) -> String {
+    match n {
+        1 => "1 change".into(),
+        n => format!("{n} changes"),
+    }
 }
 
 /// What is wrong with the document, each a link to its place: the one

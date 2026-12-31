@@ -41,6 +41,29 @@ impl Table {
         }
     }
 
+    /// A table as it was at a point of a run (ADR 0125): its rows' ids and
+    /// columns, the id its next row gets and its structure version. `None`
+    /// if they do not fit together.
+    pub fn from_parts(
+        ids: Vec<u64>,
+        columns: Vec<Vec<f64>>,
+        next_id: u64,
+        version: u64,
+    ) -> Option<Self> {
+        let fit = columns.iter().all(|c| c.len() == ids.len()) && ids.iter().all(|&i| i < next_id);
+        fit.then_some(Self {
+            ids,
+            columns,
+            next_id,
+            version,
+        })
+    }
+
+    /// The id its next row gets.
+    pub fn next_id(&self) -> u64 {
+        self.next_id
+    }
+
     /// Its structure version (ADR 0079): it grows with each change to the
     /// rows, never otherwise.
     pub fn version(&self) -> u64 {

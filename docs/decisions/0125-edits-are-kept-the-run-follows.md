@@ -1,6 +1,6 @@
 # 0125 — Edits are always kept; the run follows when the model works
 
-- **Status:** Accepted (the owner, 2026-12-31, with the three recommendations at the [end](#decided-by-the-owner)); steps 1 and 2 [built](#built) 2026-12-31
+- **Status:** Accepted (the owner, 2026-12-31, with the three recommendations at the [end](#decided-by-the-owner)); steps 1 to 3 [built](#built) 2026-12-31
 - **Date:** 2026-12-31
 - **Amends:** [ADR 0042](0042-node-canvas.md) (edits and drafts), [ADR 0050](0050-data-layer-and-canvas-undo.md) (undo), [ADR 0056](0056-formulas-and-parameters-in-the-app.md) and [ADR 0066](0066-models-nest-as-blocks.md) step 4c (failing edits refused), [ADR 0059](0059-run-files.md) (what a run starts from)
 
@@ -93,7 +93,7 @@ A file is a document already: an agent or a script writes several changes at onc
 
 **Step 1, the document (2026-12-31).** `DiagramTab` holds a `Document` (the model as edited, why it does not run, and the running model when they were last brought together) while the two differ. Every model edit goes through it: the canvas, equations, values and formulas in Definitions, used models, the update order, fusion, a schedule.
 
-- **An edit is kept if it can be written down**, and the run takes the document as soon as it works, from t = 0 until step 3.
+- **An edit is kept if it can be written down**, and the run takes the document as soon as it works.
 - **What changes on the run meanwhile** (sliders, pins, places, views) is brought into the document before each use of it (`undo::follow`): the difference between the running model then and now, applied to the document. A value whose unit an edit changed is not carried over.
 - **Values** set while they differ go into both (point 5), and are no undo step, as before.
 - **Undo** covers all of it. Undoing back to what runs does not restart the run. **Back to the running version** can be undone.
@@ -101,7 +101,7 @@ A file is a document already: an agent or a script writes several changes at onc
 - **Save** writes the document and says if it does not run. Such a file opens again since step 2.
 - **Shown** (its place since step 2): the reason on the Diagram, in Definitions and once in the log; Definitions shows blocks as edited; the Overview says that it shows the running version.
 
-Left out of it: the forms of filters, probes, the recorder and scenes still apply or refuse by themselves, keeping what is typed; a slider moved on a block that a waiting edit has renamed does not follow the new name.
+Left out of it: the forms of filters, probes, the recorder and scenes still apply or refuse by themselves, keeping what is typed.
 
 **Step 2, problems at their places (2026-12-31).**
 
@@ -111,7 +111,19 @@ Left out of it: the forms of filters, probes, the recorder and scenes still appl
 - **On the diagram** (`Diagram::keep_broken`, `mark_problems`): a missing port stays on its node in red, a missing block is drawn beside what it was wired to, their wires dashed. Dropping such a wire on another port, or a new wire on its input, puts it right; deleting the missing block removes its wires. A block that cannot be built keeps the ports it had when it last could be, as long as the model stays open.
 - **The list** stands above the diagram and in Definitions; a click opens the used model the problem is in and selects the block or wire. Point 3's "line of equations" is given in the text; the mark in the text itself is that of the equation editor.
 - **A file that does not run opens** with nothing running, and starts when it first works. If it names files it may not read, that is asked first ([ADR 0092](0092-what-a-model-file-may-read.md)); a no leaves the model open before.
-- **Checking is still on the window's thread.** Measured in the test build (optimized) on the 28 examples: under 25 ms each, except 108 ms for Gray–Scott and 58 ms for the cart-pole with four problems. Point 2's thread for it is left to step 3, which changes the same path.
+- **Checking is still on the window's thread.** Measured in the test build (optimized) on the 28 examples: under 25 ms each, except 108 ms for Gray–Scott and 58 ms for the cart-pole with four problems. Point 2's thread for it came with step 3.
+
+**Step 3, going on through an edit (2026-12-31).**
+
+- **The kernel** (`sim/going_on.rs`): `Simulator::point` gives where a run is, by the names of blocks, states and tables; `Simulator::go_on_from` starts another version there, or refuses with the reason. If nothing changed, everything is put back as it was, bit for bit; else changed blocks compute their outputs again and what is new starts.
+- **The session** (`session/going_on.rs`): the running session passes on its point, recordings and probes (`pass_on`), and the new one takes over (`take_over`). Schedule events up to that time do not apply again; a value set on the run while the edit was checked is set on the new version, unless the edit set it.
+- **A block is unchanged** if its entry is the same apart from its name, values, place, notes and starting values, and the files it reads are the same. Only then does it keep a memory of its own.
+- **Renames are found, not noted** (`renames.rs`), by comparing the model before and after each edit: a block gone and one new with the same definition, if there is only one such pair; a state whose new name put for the old one gives the new equations. A rename in the same edit as another change of that block is therefore not seen, and its state starts.
+- **A state in another unit** starts from its starting value; another size restarts the run. Besides these and other clocks, a new table or column in a block that has rows restarts it.
+- **Curves** keep their samples under the new names; signals of another unit or shape are dropped. Plots over time mark the edit with a dashed line. Rewind goes back to the last edit and no further. A probe that records the same keeps its recording and goes on with its file.
+- **A saved run** has `from` ([ADR 0059](0059-run-files.md)). Replaying it with a model other than its own applies only its input, with a warning.
+- **Checking has a thread** (`checking.rs`). An edit waits 8 ms for it, so a small model has the edit in the same frame. One check runs at a time; the newest version is checked after it and what was found of an older one is dropped. The checked model is the one that runs, so nothing is loaded twice.
+- **Hold changes** holds edits of the model and values, typed or slid; the panes show the held values. Problems are still looked for, and Apply waits until there are none. What is not an edit of the model applies at once: keys and pointers driving inputs, filters and views (unless model edits are held too), places, speed and step. A value counts as one change however often it is set. Opening another model turns it off.
 
 ## Order of building
 

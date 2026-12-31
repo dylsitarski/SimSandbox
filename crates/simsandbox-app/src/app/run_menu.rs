@@ -271,11 +271,11 @@ impl SimApp {
         if let Some(note) = run.version_note() {
             self.log.warn(format!("{}: {note}", path.display()));
         }
-        let track = runs::events(&run.track);
+        let recorded = simsandbox_session::session::Replayed::from(&run);
         let replay = self
             .session
             .as_ref()
-            .map(|live| live.call(move |s, _| s.replay(track)));
+            .map(|live| live.call(move |s, _| s.replay(recorded)));
         match replay {
             Some(Ok(Ok(()))) => {
                 let name = if run.name.is_empty() {
@@ -283,8 +283,11 @@ impl SimApp {
                 } else {
                     &run.name
                 };
+                let from = run.from.as_ref().map_or(String::new(), |f| {
+                    format!(" from t = {:.3} s, where it went on through an edit", f.t)
+                });
                 self.log.info(format!(
-                    "Replaying {name} ({} recorded events)",
+                    "Replaying {name}{from} ({} recorded events)",
                     run.track.len()
                 ));
                 if differs {
@@ -315,6 +318,13 @@ impl SimApp {
         // as they were applied.
         events.sort_by(|a, b| a.t.total_cmp(&b.t));
         let n = events.len();
+        if let Some(f) = &run.from {
+            self.log.warn(format!(
+                "{name} went on through an edit at t = {:.3} s: only its input from then on is \
+                 in it",
+                f.t
+            ));
+        }
         self.rebuild(
             move |f| f.run.inputs = events,
             &format!("The model's schedule is now {name}'s {n} events"),

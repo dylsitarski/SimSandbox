@@ -374,6 +374,8 @@ pub struct History {
     /// Whether a limit of its own was set (`keep_all`, `thin_past`,
     /// `keep_last`), which the field budget leaves alone.
     own_limit: bool,
+    /// Where the run went on as another version of its model (ADR 0125).
+    marks: Vec<f64>,
 }
 
 impl std::fmt::Debug for History {
@@ -431,6 +433,7 @@ impl History {
             population_values: 0,
             field_budget: FIELD_VALUES,
             own_limit: false,
+            marks: Vec::new(),
             stamp: Stamp {
                 id: NEXT_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
                 changes: 0,
@@ -711,9 +714,76 @@ impl History {
             .sum();
     }
 
+    /// The times at which the run went on as another version of its model
+    /// (ADR 0125 point 4): what comes before is the earlier version's.
+    pub fn marks(&self) -> &[f64] {
+        &self.marks
+    }
+
+    pub fn set_marks(&mut self, marks: Vec<f64>) {
+        self.changed();
+        self.marks = marks;
+    }
+
+    /// Call each signal and field what `name` gives for it, dropping those
+    /// it gives nothing for.
+    pub fn rename(&mut self, name: impl Fn(&str) -> Option<String>) {
+        self.changed();
+        let points = std::mem::take(&mut self.points);
+        let names = std::mem::take(&mut self.names);
+        for (n, p) in names.into_iter().zip(points) {
+            if let Some(new) = name(&n) {
+                self.names.push(new);
+                self.points.push(p);
+            }
+        }
+        let fields = std::mem::take(&mut self.fields);
+        for mut f in fields {
+            if let Some(new) = name(&f.name) {
+                f.name = new;
+                self.fields.push(f);
+            }
+        }
+        self.count_population_values();
+    }
+
+    /// Take the samples of `old` if it records the same signals and
+    /// fields, in the same order; else it is given back.
+    pub fn take_samples(&mut self, old: History) -> Result<(), Box<History>> {
+        let shapes = |h: &History| -> Vec<(String, FieldShape)> {
+            h.fields.iter().map(|f| (f.name.clone(), f.shape)).collect()
+        };
+        if self.names != old.names || shapes(self) != shapes(&old) {
+            return Err(Box::new(old));
+        }
+        self.changed();
+        self.times = old.times;
+        self.points = old.points;
+        for (f, g) in self.fields.iter_mut().zip(old.fields) {
+            f.frames = g.frames;
+        }
+        self.marks = old.marks;
+        self.count_population_values();
+        Ok(())
+    }
+
+    /// Drop the newest sample.
+    pub fn drop_last(&mut self) {
+        self.changed();
+        self.times.pop();
+        for p in &mut self.points {
+            p.pop();
+        }
+        for f in &mut self.fields {
+            f.frames.pop();
+        }
+        self.count_population_values();
+    }
+
     /// Drop every sample after `t` (rewind).
     pub fn truncate_after(&mut self, t: f64) {
         self.changed();
+        self.marks.retain(|&m| m <= t);
         let keep = self.times.partition_point(|&x| x <= t);
         self.times.truncate(keep);
         for p in &mut self.points {
@@ -728,6 +798,7 @@ impl History {
     pub fn clear(&mut self) {
         self.changed();
         self.times.clear();
+        self.marks.clear();
         for p in &mut self.points {
             p.clear();
         }

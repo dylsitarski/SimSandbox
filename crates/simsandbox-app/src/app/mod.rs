@@ -408,6 +408,16 @@ impl SimApp {
                 Event::Error(t) => self.error = Some(t),
             }
         }
+        // An edit being checked: what came of it.
+        if self.diagram.checking() {
+            self.through_diagram(|d, registry, current| d.poll(registry, current));
+            if self.diagram.checking() {
+                ctx.request_repaint_after(Duration::from_millis(5));
+            }
+        }
+        let Some(live) = &self.session else {
+            return;
+        };
         let st = live.status();
         if st.running {
             self.rewind_t = st.time;

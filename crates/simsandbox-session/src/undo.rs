@@ -115,6 +115,79 @@ pub fn same_unit(a: &BlockEntry, b: &BlockEntry, param: &str) -> bool {
     }
 }
 
+/// The block of the model itself a value's key is written in, and its name
+/// there: `car1.mass`, and `car1/car.c`, a value inside a use.
+pub fn written_at(key: &str) -> Option<(&str, &str)> {
+    key.split_once(['.', '/'])
+}
+
+/// The number `key` (`block.param`, or a declared parameter) has in
+/// `file`, where it is written there.
+pub fn value_in(file: &ModelFile, key: &str) -> Option<f64> {
+    match written_at(key) {
+        None => file.params.get(key).map(|p| p.value),
+        Some((block, param)) => {
+            let b = file.blocks.iter().find(|b| b.name == block)?;
+            b.params.get(param)?.number()
+        }
+    }
+}
+
+/// Write `value` for `key` in `file`, unless a formula gives it or there is
+/// nothing of that name; returns whether it is written.
+pub fn write_value(file: &mut ModelFile, key: &str, value: f64) -> bool {
+    match written_at(key) {
+        None => (file.params.get_mut(key).map(|p| p.value = value)).is_some(),
+        Some((block, param)) => {
+            let Some(b) = file.blocks.iter_mut().find(|b| b.name == block) else {
+                return false;
+            };
+            if b.params.get(param).is_some_and(|v| v.number().is_none()) {
+                return false;
+            }
+            b.params.insert(param.to_string(), value.into());
+            true
+        }
+    }
+}
+
+/// Whether `key` of `now` is measured as `was` of `before` is
+/// ([`same_unit`]).
+pub fn same_measure(before: &ModelFile, was: &str, now: &ModelFile, key: &str) -> bool {
+    let find = |f: &ModelFile, key: &str| {
+        let (block, _) = written_at(key)?;
+        f.blocks.iter().find(|b| b.name == block).cloned()
+    };
+    match (written_at(was), written_at(key)) {
+        (None, None) => true,
+        (Some(_), Some((_, param))) => match (find(before, was), find(now, key)) {
+            (Some(a), Some(b)) => same_unit(&a, &b, param),
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+/// The values that differ between two states of one model: each by key,
+/// before and now.
+pub fn values_changed(before: &ModelFile, now: &ModelFile) -> Vec<(String, f64, f64)> {
+    let params = now.params.keys().cloned();
+    let blocks = now.blocks.iter().flat_map(|b| {
+        let key = |p: &String| match p.contains('.') {
+            true => format!("{}/{p}", b.name),
+            false => format!("{}.{p}", b.name),
+        };
+        b.params.keys().map(key).collect::<Vec<_>>()
+    });
+    params
+        .chain(blocks)
+        .filter_map(|key| {
+            let (was, is) = (value_in(before, &key)?, value_in(now, &key)?);
+            (was.to_bits() != is.to_bits()).then_some((key, was, is))
+        })
+        .collect()
+}
+
 /// `document`, a model edited from the running one, with what changed on
 /// the running one since (`run` then, `now` now): values, pins, places,
 /// views. What the edits removed or made something else stays so.

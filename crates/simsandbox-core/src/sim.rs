@@ -15,6 +15,9 @@ use std::cell::RefCell;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+mod going_on;
+pub use going_on::{BlockPoint, Origin, PartPoint, Point, TablePoint, WentOn};
+
 /// A saved point in a run, used for rewind and branching: time, every
 /// Block's state, tables, outputs and parameter values. Outputs that can
 /// be had again exactly from the state are left out (ADR 0063).
@@ -33,6 +36,7 @@ pub struct Snapshot {
     /// since inputs are taken only at their block's instants.
     clocks: Vec<(f64, u128)>,
     inputs: Vec<Vec<f64>>,
+    population_inputs: Vec<Vec<Vec<f64>>>,
     /// Activated parts' signals as last read, how often each started
     /// again, and which blocks are held (ADR 0088).
     gates: Vec<[f64; 2]>,
@@ -728,7 +732,10 @@ impl Snapshot {
             .flatten()
             .map(|t| t.len() * (t.columns() + 1))
             .sum();
-        let populations: usize = self.population_outputs.iter().map(flat).sum();
+        let populations: usize = (self.population_outputs.iter())
+            .chain(&self.population_inputs)
+            .map(flat)
+            .sum();
         let memories: usize = self
             .memories
             .iter()
@@ -1013,6 +1020,17 @@ impl Simulator {
         // drivers' outputs, in order, until nothing they start from moves
         // (one pass per link of the longest chain).
         let starting = self.starting.clone();
+        self.start_driven(&starting, t0, &mut |sim, bi| sim.start_block(bi, t0, false))
+    }
+
+    /// Start the blocks `starting`, whose starting values are driven, by
+    /// `start`, again until nothing they start from moves.
+    fn start_driven(
+        &mut self,
+        starting: &[usize],
+        t0: f64,
+        start: &mut dyn FnMut(&mut Self, usize) -> Result<()>,
+    ) -> Result<()> {
         let read = |sim: &Self| -> Vec<u64> {
             starting
                 .iter()
@@ -1025,8 +1043,8 @@ impl Simulator {
         };
         for _ in 0..=starting.len() {
             let before = read(self);
-            for &bi in &starting {
-                self.start_block(bi, t0, false)?;
+            for &bi in starting {
+                start(self, bi)?;
             }
             self.resolve(t0)?;
             self.exchange();
@@ -1040,6 +1058,17 @@ impl Simulator {
     /// Start Block `bi` from its parameters (or saved start) and compute
     /// its outputs at `t0`; `fresh` clears its inputs first.
     fn start_block(&mut self, bi: usize, t0: f64, fresh: bool) -> Result<()> {
+        self.init_block(bi, fresh)?;
+        // Its outputs come once its inputs do, in `resolve`.
+        if fresh && self.late.get(bi).copied().unwrap_or(false) {
+            return Ok(());
+        }
+        self.outputs_of_block(bi, t0)
+    }
+
+    /// Block `bi`'s state and tables as it starts; `fresh` clears its
+    /// inputs.
+    fn init_block(&mut self, bi: usize, fresh: bool) -> Result<()> {
         let block = &mut self.model.blocks[bi];
         let params = &self.model.params[bi];
         block.init(params, &mut self.states[bi])?;
@@ -1062,15 +1091,16 @@ impl Simulator {
             for v in &mut self.population_inputs[bi] {
                 v.clear();
             }
-            // Its outputs come once its inputs do, in `resolve`.
-            if self.late.get(bi).copied().unwrap_or(false) {
-                return Ok(());
-            }
         }
-        block.compute_outputs(
-            t0,
+        Ok(())
+    }
+
+    /// Compute block `bi`'s outputs at `t` from what it holds.
+    fn outputs_of_block(&mut self, bi: usize, t: f64) -> Result<()> {
+        self.model.blocks[bi].compute_outputs(
+            t,
             StepIo {
-                params,
+                params: &self.model.params[bi],
                 inputs: &self.inputs[bi][..self.n_in[bi]],
                 state: &mut self.states[bi],
                 outputs: &mut self.outputs[bi],
@@ -1100,19 +1130,7 @@ impl Simulator {
         // A changed parameter acts at once, whatever the clocks.
         self.active.fill(true);
         for bi in std::mem::take(&mut self.changed) {
-            let params = &self.model.params[bi];
-            self.model.blocks[bi].compute_outputs(
-                t,
-                StepIo {
-                    params,
-                    inputs: &self.inputs[bi][..self.n_in[bi]],
-                    state: &mut self.states[bi],
-                    outputs: &mut self.outputs[bi],
-                    tables: &mut self.tables[bi],
-                    population_inputs: &self.population_inputs[bi],
-                    population_outputs: &mut self.population_outputs[bi],
-                },
-            )?;
+            self.outputs_of_block(bi, t)?;
         }
         self.resolve(t)?;
         self.exchange();
@@ -1902,6 +1920,11 @@ impl Simulator {
             } else {
                 self.inputs.clone()
             },
+            population_inputs: if self.model.clocks.is_empty() {
+                Vec::new()
+            } else {
+                self.population_inputs.clone()
+            },
             gates: self.gates.clone(),
             starts: self.starts.clone(),
             held: self.held.clone(),
@@ -1992,6 +2015,7 @@ impl Simulator {
         } else {
             // Inputs as each block last took them.
             self.inputs.clone_from(&snap.inputs);
+            self.population_inputs.clone_from(&snap.population_inputs);
         }
     }
 }

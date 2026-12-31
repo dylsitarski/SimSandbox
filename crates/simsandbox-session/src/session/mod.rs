@@ -19,6 +19,7 @@ use simsandbox_file::{FusedGroup, ModelFile, ParamPlan, ViewEntry};
 use std::collections::BTreeMap;
 
 mod catalogue;
+mod going_on;
 mod inputs;
 mod notes;
 mod probes;
@@ -26,8 +27,10 @@ mod recording;
 mod rewind;
 
 use catalogue::Catalogue;
-pub use inputs::InputEvent;
+pub(crate) use going_on::go_on_at;
+pub use going_on::{Became, Passed};
 pub(crate) use inputs::{set_key, Track};
+pub use inputs::{InputEvent, Replayed};
 pub(crate) use notes::{algebraic_note, apart_loops, apart_note, step_note, too_long};
 pub use notes::{apart_notes, loop_notes, step_notes};
 use probes::Probes;
@@ -176,6 +179,13 @@ pub struct Session {
     /// The file as it was when the current run started (its parameters at
     /// t = 0), which a run file is made with (ADR 0059).
     start_file: ModelFile,
+    /// Where the run went on from as this version of its model, if it did
+    /// (ADR 0125 point 4).
+    went_on: Option<simsandbox_core::sim::Point>,
+    /// The run of the version before, still to be gone on from, and what
+    /// became of it.
+    passed: Option<Box<Passed>>,
+    became: Option<Became>,
     /// Digests of the files blocks read, for the model hash (ADR 0063).
     data: BTreeMap<String, String>,
 }
@@ -250,6 +260,9 @@ impl Session {
             sim,
             track: Track::new(schedule, Vec::new()),
             start_file,
+            went_on: None,
+            passed: None,
+            became: None,
             data,
             unevaluated: false,
             timeless: false,
@@ -564,6 +577,10 @@ impl Session {
     }
 
     fn after_param_change(&mut self) -> Result<(), String> {
+        // The run it goes on from is not taken over yet.
+        if self.is_waiting() {
+            return Ok(());
+        }
         if self.timeless && self.evaluate_later {
             self.unevaluated = true;
             return Ok(());
@@ -683,6 +700,10 @@ impl Session {
     /// given up ([`crate::run::given_up`]) leaves it unevaluated, to run
     /// again.
     pub fn evaluate(&mut self) -> Result<(), SimError> {
+        // Its studies ran for the run it takes the place of.
+        if self.is_waiting() {
+            return self.go_on();
+        }
         let r = self.restart();
         // A study that failed is reported once, not run again and again.
         if r.as_ref().is_err_and(|e| !crate::run::given_up(e)) {
@@ -694,6 +715,9 @@ impl Session {
     /// Start again at t = 0 from the current parameter values. History and
     /// plots start over.
     pub fn restart(&mut self) -> Result<(), SimError> {
+        self.went_on = None;
+        self.passed = None;
+        self.track.forget_past();
         // A new run: recorded input is dropped; what the schedule sets
         // starts from the model's own values and is set again.
         self.track.clear_recorded();

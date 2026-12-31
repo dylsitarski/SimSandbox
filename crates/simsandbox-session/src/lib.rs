@@ -38,6 +38,7 @@ pub mod probe;
 pub mod problems;
 pub mod raster;
 pub mod reduce;
+pub mod renames;
 pub mod render;
 pub mod run;
 pub mod runs;

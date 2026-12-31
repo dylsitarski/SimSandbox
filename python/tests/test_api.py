@@ -611,6 +611,38 @@ def test_run_files_are_read_and_written_as_every_interface_does(tmp_path):
         ss.Run.load(tmp_path / "newer.run.json")
 
 
+def test_a_run_that_went_on_through_an_edit_replays_from_there(tmp_path):
+    m = ss.Model(CART)
+    m.save(tmp_path / "cart.ssbx.json")
+    whole = m.run(inputs=[(1.5, "push.y", 10.0)])
+    dt = whole.t[1] - whole.t[0]
+    k = 100
+    # As the app writes it: the time, and by block its state and outputs.
+    run = ss.Run(m, track=[(1.5, "push.y", 10.0)], model_path=tmp_path / "cart.ssbx.json")
+    run.went_on = {
+        "t": float(whole.t[k]),
+        "step": k,
+        "blocks": {
+            "push": {"outputs": [float(whole["push.y"][k])]},
+            "cart": {"state": [float(whole["cart.v"][k])], "outputs": [float(whole["cart.v"][k])]},
+        },
+    }
+    run.save(tmp_path / "cart.on.run.json")
+    again = ss.Run.load(tmp_path / "cart.on.run.json")
+    assert again.went_on == run.went_on
+    r = again.replay()
+    assert r.t[0] == whole.t[k] and len(r.t) == len(whole.t) - k and dt > 0
+    assert np.array_equal(r["cart.v"], whole["cart.v"][k:])
+    assert np.array_equal(m.run(inputs=again)["cart.v"], r["cart.v"])
+    # Its state is not another model's.
+    heavy = ss.Model(CART).set("cart.m", 4.0)
+    with pytest.warns(UserWarning, match="went on through an edit"):
+        assert heavy.run(inputs=again).t[0] == 0.0
+    again.went_on["t"] = -1.0
+    with pytest.raises(ss.ModelError, match="must be 0 or more"):
+        again.replay()
+
+
 def test_views_render_with_a_runs_input():
     m = ss.Model(CART)
     m.data["controls"] = {"views": [{"type": "plot.xy", "bind": {"x": "t", "y": "cart.v"}}]}

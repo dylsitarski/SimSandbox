@@ -1,4 +1,4 @@
-# 2026-12-31 — Editing several blocks at once: the design and steps 1 and 2
+# 2026-12-31 — Editing several blocks at once: the design and steps 1 to 3
 
 - **Who:** the owner and an agent (Claude Code)
 - **Goal:** changes that need several edits can be made in the app
@@ -7,7 +7,8 @@
 
 - What the app did, tried through its own methods on a chain of three blocks: the table in [ADR 0125](../decisions/0125-edits-are-kept-the-run-follows.md)'s Context. Two ways to lose edits found.
 - Step 1 built: what it does and leaves out is in the ADR's [Built](../decisions/0125-edits-are-kept-the-run-follows.md#built) section.
-- Step 2 built, in the same section.
+- Steps 2 and 3 built, in the same section.
+- Found on the way and fixed: a rewind in a model on several clocks did not put back table rows as blocks had last taken them.
 
 ## Decided
 
@@ -15,7 +16,7 @@
 
 ## Left open
 
-- Steps 3 and 4 ([Next up](../STATUS.md#next-up)).
+- Step 4 ([Next up](../STATUS.md#next-up)).
 - The owner to try it in the window.
 
 ## Notes for the next session
@@ -25,4 +26,6 @@
 - `undo::canvas_state` must restore everything an edit can change: `undoing_any_edits_gives_the_first_file_again` tries random edits.
 - `simsandbox_session::problems::problems` gives everything wrong with a model; `simsandbox_file::problems` is what sets aside and loads again. A new kind of error with a path that `set_aside` does not know ends the list there: add its part.
 - `Diagram::new` still gives `dangling` wires; whoever draws calls `keep_ports`, `keep_broken`, then `mark_problems`, in that order.
+- An edit reaches the run by `DiagramTab::settle`, `Check`, `checked`, then `Outcome::Apply`, `Session::pass_on` and `take_over`. In the app's tests an edit waits for its check; set `diagram.impatient` to test what happens meanwhile, and call `poll`.
+- `Simulator::go_on_from` must restore whatever a block or the simulator keeps between steps: `an_edit_that_changes_nothing_gives_the_same_bits` tries every example. A new kind of kept state goes into `Point` and `RunFrom` too.
 - `Document::opened` marks a file opened without running: an empty model stands in for the run.

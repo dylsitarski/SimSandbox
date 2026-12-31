@@ -1642,7 +1642,7 @@ fn a_grabbed_run_is_saved_and_replayed_bit_for_bit_in_the_worker_and_headless() 
         &app.registry,
         Some(1.5),
         None,
-        replay.track,
+        replay.recorded,
     )
     .unwrap();
     assert_eq!(theta(&headless), reference[0]);
@@ -3320,4 +3320,205 @@ fn a_wire_to_a_missing_port_stays_and_a_broken_block_keeps_its_ports() {
     assert!(app.diagram.problem().is_none());
     let d = show(&mut app);
     assert!(d.broken.is_empty() && d.nodes.iter().all(|n| n.wrong().is_none()));
+}
+
+/// Two decays in a row, run to t = 1.
+fn two_decays() -> SimApp {
+    let text = serde_json::json!({"format": 1, "run": {"dt": 0.01}, "blocks": [
+        {"name": "a", "type": "eq.equations",
+         "equations": ["param k [1/s] = 1", "state x = 2", "dx/dt = -k*x"]},
+        {"name": "b", "type": "eq.equations",
+         "equations": ["input u", "param r [1/s] = 1", "state y", "dy/dt = r*(u - y)"]}],
+        "connections": [{"from": "a.x", "to": "b.u"}],
+        "controls": {"params": {"a.k": {"slider": true}, "b.r": {"slider": true}}}});
+    let mut app = SimApp::new(None, None, None);
+    app.open_text("two", &text.to_string());
+    assert!(app.error.is_none(), "{:?}", app.error);
+    let live = app.session.as_ref().unwrap();
+    live.set_running(false);
+    live.call(|s, _| s.run_until(1.0)).unwrap().unwrap();
+    app
+}
+
+/// The outputs `names` now.
+fn states(app: &SimApp, names: &[&str]) -> Vec<f64> {
+    let live = app.session.as_ref().unwrap();
+    let names: Vec<String> = names.iter().map(|n| n.to_string()).collect();
+    let value = |s: &Session, name: &String| {
+        let (block, port) = name.split_once('.').unwrap();
+        let outputs = s.outputs_of(block);
+        outputs
+            .iter()
+            .find(|o| o.0 == port)
+            .map_or(f64::NAN, |o| o.1)
+    };
+    live.call(move |s, _| names.iter().map(|n| value(s, n)).collect())
+        .unwrap()
+}
+
+fn time(app: &SimApp) -> f64 {
+    let live = app.session.as_ref().unwrap();
+    live.sync();
+    live.status().time
+}
+
+fn slide(app: &mut SimApp, key: &str, v: f64) {
+    let m = app.shown_model().unwrap();
+    let r = m.params.iter().find(|r| r.key == key).unwrap().clone();
+    app.apply_changes(vec![(r, v)]);
+    app.session.as_ref().unwrap().sync();
+}
+
+fn param(app: &SimApp, key: &str) -> f64 {
+    let live = app.session.as_ref().unwrap();
+    live.sync();
+    let m = live.model();
+    m.params.iter().find(|r| r.key == key).unwrap().value
+}
+
+fn equations_of(block: &str, lines: &[&str]) -> Edit {
+    Edit::SetEquations {
+        block: block.into(),
+        equations: lines.iter().map(|l| l.to_string()).collect(),
+    }
+}
+
+fn edited_a() -> Edit {
+    let lines = [
+        "param k [1/s] = 1",
+        "state x = 2",
+        "state w = 5",
+        "dx/dt = -k*x",
+        "dw/dt = -k*w",
+    ];
+    equations_of("a", &lines)
+}
+
+#[test]
+fn an_edit_of_a_running_model_goes_on_from_where_it_is() {
+    let mut app = two_decays();
+    let (t, was) = (time(&app), states(&app, &["a.x", "b.y"]));
+    app.edit_at(Scope::Model, edited_a());
+    assert!(app.error.is_none() && app.diagram.document().is_none());
+    assert_eq!(time(&app), t);
+    assert_eq!(states(&app, &["a.x", "b.y", "a.w"]), [was[0], was[1], 5.0]);
+    app.poll(&egui::Context::default());
+    let said: Vec<String> = app.log.entries().iter().map(|e| e.text.clone()).collect();
+    assert!(
+        said.iter()
+            .any(|l| l.ends_with("goes on from t = 1; new: a.w")),
+        "{said:?}"
+    );
+    // Its past is on the plots, with a mark; renamed, it goes on too.
+    let marks = |app: &SimApp| app.session.as_ref().unwrap().history().marks().to_vec();
+    assert_eq!(marks(&app), [t]);
+    app.edit_at(
+        Scope::Model,
+        Edit::Rename {
+            from: "a".into(),
+            to: "source".into(),
+        },
+    );
+    assert_eq!(
+        states(&app, &["source.x", "b.y", "source.w"]),
+        [was[0], was[1], 5.0]
+    );
+    assert!(app.session.as_ref().unwrap().history().len() > 100);
+    // Undone, what comes back starts and the rest goes on.
+    app.undo_step(true);
+    app.undo_step(true);
+    assert_eq!(states(&app, &["a.x", "b.y"]), was);
+    assert_eq!(time(&app), t);
+}
+
+#[test]
+fn held_changes_go_into_the_run_together() {
+    let mut app = two_decays();
+    let was = states(&app, &["a.x", "b.y"]);
+    app.diagram.hold = true;
+    slide(&mut app, "a.k", 3.0);
+    slide(&mut app, "a.k", 4.0);
+    assert_eq!((app.diagram.held_changes(), param(&app, "a.k")), (1, 1.0));
+    let shown = app.shown_model().unwrap();
+    assert_eq!(
+        shown.params.iter().find(|r| r.key == "a.k").unwrap().value,
+        4.0
+    );
+    app.edit_at(Scope::Model, edited_a());
+    app.edit_at(
+        Scope::Model,
+        Edit::SetParam {
+            block: "b".into(),
+            param: "r".into(),
+            value: 0.5,
+        },
+    );
+    assert!(app.diagram.waits() && app.diagram.problem().is_none());
+    assert_eq!((app.diagram.held_changes(), param(&app, "b.r")), (3, 1.0));
+    // One that does not work is held too, and undone.
+    app.edit_at(Scope::Model, equations_of("b", &["input u", "y = u +"]));
+    assert!(app.diagram.problem().is_some());
+    assert_eq!(app.diagram.held_changes(), 4);
+    app.undo_step(true);
+    assert_eq!(
+        (app.diagram.held_changes(), app.diagram.problem()),
+        (3, None)
+    );
+    // They are saved, not run.
+    assert!(app.saved_text().unwrap().contains("dw/dt"));
+    assert!(app
+        .session
+        .as_ref()
+        .unwrap()
+        .history()
+        .resolve("a.w")
+        .is_none());
+    app.through_diagram(|d, registry, current| d.apply_held(registry, current));
+    assert!(app.diagram.document().is_none() && app.diagram.hold);
+    assert_eq!((param(&app, "a.k"), param(&app, "b.r")), (4.0, 0.5));
+    assert_eq!(states(&app, &["a.x", "b.y"]), was);
+    assert!((time(&app) - 1.0).abs() < 1e-9);
+    // An edit after that is one change more, whichever way.
+    app.undo_step(true);
+    assert_eq!(app.diagram.held_changes(), 1);
+}
+
+#[test]
+fn the_run_goes_on_and_is_changed_while_an_edit_is_checked() {
+    let mut app = two_decays();
+    app.diagram.impatient = true;
+    app.edit_at(Scope::Model, edited_a());
+    assert!(
+        app.diagram.checking(),
+        "{:?} {:?}",
+        app.error,
+        app.diagram.problem()
+    );
+    // A newer edit takes its place, and a slider and the run do not wait.
+    app.edit_at(
+        Scope::Model,
+        Edit::Rename {
+            from: "b".into(),
+            to: "c".into(),
+        },
+    );
+    slide(&mut app, "a.k", 2.5);
+    slide(&mut app, "b.r", 0.25);
+    let live = app.session.as_ref().unwrap();
+    live.call(|s, _| s.run_until(1.5)).unwrap().unwrap();
+    let was = states(&app, &["a.x", "b.y"]);
+    let started = Instant::now();
+    while app.diagram.checking() {
+        app.poll(&egui::Context::default());
+        assert!(started.elapsed() < Duration::from_secs(20));
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert!(
+        app.error.is_none() && app.diagram.document().is_none(),
+        "{:?}",
+        app.error
+    );
+    assert_eq!(states(&app, &["a.x", "c.y", "a.w"]), [was[0], was[1], 5.0]);
+    assert_eq!((param(&app, "a.k"), param(&app, "c.r")), (2.5, 0.25));
+    assert!((time(&app) - 1.5).abs() < 1e-9);
 }

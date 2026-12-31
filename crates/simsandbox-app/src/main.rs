@@ -13,6 +13,7 @@
 
 mod app;
 mod canvas;
+mod checking;
 mod diagram;
 mod dock;
 mod live;

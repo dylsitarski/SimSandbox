@@ -14,7 +14,7 @@ use simsandbox_session::examples::{registry, view_registry};
 use simsandbox_session::render::{png, render_diagram, render_run, RenderOptions};
 use simsandbox_session::run::{run_keeping, run_probes, start_from, Keep};
 use simsandbox_session::runs::{self, is_run_file};
-use simsandbox_session::session::InputEvent;
+use simsandbox_session::session::Replayed;
 use simsandbox_session::{describe, probe};
 use std::collections::BTreeMap;
 use std::io::{self, BufWriter, Write};
@@ -503,7 +503,7 @@ fn stdout_failed(e: impl std::fmt::Display) -> Failure {
 
 /// The model text to run and the recorded input to replay with it
 /// ([`runs::model_and_track`]), its warnings on standard error.
-fn model_and_track(path: &str, inputs: Option<&str>) -> Result<(String, Vec<InputEvent>)> {
+fn model_and_track(path: &str, inputs: Option<&str>) -> Result<(String, Replayed)> {
     readable(path)?;
     if let Some(inputs) = inputs {
         if is_run_file(path) {
@@ -518,7 +518,7 @@ fn model_and_track(path: &str, inputs: Option<&str>) -> Result<(String, Vec<Inpu
     for w in &r.warnings {
         warning(None, w);
     }
-    Ok((r.text, r.track))
+    Ok((r.text, r.recorded))
 }
 
 fn print_json(v: &Value) -> Result<()> {
@@ -595,11 +595,11 @@ fn run_file(args: &[String]) -> Result<()> {
             "--signals and --every choose what run prints; a probe records what it is set to: drop one",
         ));
     }
-    let (text, track) = model_and_track(path, flags.get("--inputs"))?;
+    let (text, recorded) = model_and_track(path, flags.get("--inputs"))?;
     if flags.has("--probe") || flags.has("--save-probes") {
-        return run_file_probes(path, &text, track, (t_end, dt), &flags, json);
+        return run_file_probes(path, &text, recorded, (t_end, dt), &flags, json);
     }
-    let r = run_keeping(&text, &registry(), t_end, dt, track, &keep)
+    let r = run_keeping(&text, &registry(), t_end, dt, recorded, &keep)
         .map_err(|e| Failure::run(format!("{path}: {e}"), path))?;
     for w in &r.warnings {
         warning(Some(path), w);
@@ -716,7 +716,7 @@ fn keep_of(flags: &Flags) -> Result<Keep> {
 fn run_file_probes(
     path: &str,
     text: &str,
-    track: Vec<InputEvent>,
+    recorded: Replayed,
     (t_end, dt): (Option<f64>, Option<f64>),
     flags: &Flags,
     json: bool,
@@ -731,7 +731,7 @@ fn run_file_probes(
                 .map_err(|_| Failure::usage(format!("--memory takes megabytes, not '{v}'")))?,
         ),
     };
-    let r = run_probes(text, &registry(), t_end, dt, track, &names, dir, memory)
+    let r = run_probes(text, &registry(), t_end, dt, recorded, &names, dir, memory)
         .map_err(|e| Failure::run(format!("{path}: {e}"), path))?;
     for w in &r.warnings {
         warning(Some(path), w);
@@ -1075,7 +1075,7 @@ fn render_file(args: &[String]) -> Result<()> {
             "--t-end and --view do not apply to --diagram",
         ));
     }
-    let (text, track) = model_and_track(path, flags.get("--inputs"))?;
+    let (text, recorded) = model_and_track(path, flags.get("--inputs"))?;
     // Another set of views on the same model or run (ADR 0113 point 8).
     let text = match flags.get("--views") {
         None => text,
@@ -1138,7 +1138,7 @@ fn render_file(args: &[String]) -> Result<()> {
     };
     // Warnings reach standard error even if the run or the drawing fails.
     let mut warnings = Vec::new();
-    let image = render_run(path, &text, &registry(), t_end, track, &o, &mut warnings);
+    let image = render_run(path, &text, &registry(), t_end, recorded, &o, &mut warnings);
     for w in warnings {
         warning(Some(path), &w);
     }

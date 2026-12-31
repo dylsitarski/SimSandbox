@@ -4,7 +4,7 @@
 //! PNG.
 
 use crate::raster::{Canvas, Image, Textures};
-use crate::session::InputEvent;
+use crate::session::Replayed;
 use crate::views::{grid, Views};
 use crate::Session;
 use simsandbox_core::registry::Registry;
@@ -141,13 +141,14 @@ pub fn render_run(
     text: &str,
     registry: &Registry,
     t_end: Option<f64>,
-    track: Vec<InputEvent>,
+    recorded: impl Into<Replayed>,
     o: &RenderOptions,
     warnings: &mut Vec<String>,
 ) -> Result<Image, String> {
     let mut s = Session::load(title, text, registry)?;
-    if !track.is_empty() {
-        s.replay(track).map_err(|e| format!("{title}: {e}"))?;
+    let recorded = recorded.into();
+    if recorded != Replayed::default() {
+        s.replay(recorded).map_err(|e| format!("{title}: {e}"))?;
     }
     warnings.extend(s.warnings.iter().cloned());
     let t_end = t_end
@@ -656,7 +657,7 @@ mod tests {
         let expected: Vec<String> = s.warnings.iter().cloned().chain(more).collect();
         assert_eq!(warnings, expected);
         // Recorded input that does not apply is an error naming the model.
-        let track = vec![InputEvent {
+        let track = vec![crate::session::InputEvent {
             t: 0.5,
             key: "nope.y".into(),
             value: 1.0,

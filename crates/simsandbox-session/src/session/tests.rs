@@ -862,7 +862,7 @@ mod input_tests {
         let other = simsandbox_file::load(&heavier, &registry()).unwrap();
         assert!(!run.fits(&other).unwrap());
         let mut again = cart(&run.apply_to(&model).to_json());
-        let track = run
+        let track: Vec<InputEvent> = run
             .track
             .iter()
             .map(|(t, key, value)| InputEvent {
@@ -875,7 +875,7 @@ mod input_tests {
         again.run_until(3.0).unwrap();
         same(&signals(&again), &reference, s.signals().names());
         // Headless, the same track gives the same values.
-        let track2 = run
+        let track2: Vec<InputEvent> = run
             .track
             .iter()
             .map(|(t, key, value)| InputEvent {

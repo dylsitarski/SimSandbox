@@ -29,6 +29,65 @@
       "description": "The schedule in effect: values changed at set times, used in place of the model's run.inputs.",
       "items": {"$ref": "#/$defs/change"}
     },
+    "from": {
+      "type": "object",
+      "description": "Where the run went on from as this model, after an edit in the app (ADR 0125 point 4): it is replayed from this time and state, bit for bit; what came before is not in the file.",
+      "required": ["t", "step"],
+      "additionalProperties": false,
+      "properties": {
+        "t": {"type": "number", "minimum": 0},
+        "step": {"type": "integer", "minimum": 0, "description": "Steps taken by then."},
+        "clocks": {
+          "type": "array",
+          "description": "With several clocks, each one's time and steps.",
+          "items": {"type": "array", "prefixItems": [{"type": "number"}, {"type": "integer", "minimum": 0}], "minItems": 2, "maxItems": 2}
+        },
+        "blocks": {
+          "type": "object",
+          "description": "By block, its state, outputs and inputs in its own order.",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "state": {"$ref": "#/$defs/values"},
+              "tables": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "object",
+                  "required": ["ids", "next_id", "version", "columns"],
+                  "additionalProperties": false,
+                  "properties": {
+                    "ids": {"type": "array", "items": {"type": "integer", "minimum": 0}},
+                    "next_id": {"type": "integer", "minimum": 0},
+                    "version": {"type": "integer", "minimum": 0},
+                    "columns": {"type": "object", "additionalProperties": {"$ref": "#/$defs/values"}}
+                  }
+                }
+              },
+              "outputs": {"$ref": "#/$defs/values"},
+              "population_outputs": {"type": "array", "items": {"$ref": "#/$defs/values"}},
+              "inputs": {"$ref": "#/$defs/values"},
+              "population_inputs": {"type": "array", "items": {"$ref": "#/$defs/values"}},
+              "memory": {"type": "string", "pattern": "^([0-9a-f]{2})*$", "description": "What a plugin's block keeps beside its state."}
+            }
+          }
+        },
+        "activated": {
+          "type": "object",
+          "description": "Activated uses, by path: their signals as last read, how often each started again, and whether it is held.",
+          "additionalProperties": {
+            "type": "object",
+            "required": ["signals"],
+            "additionalProperties": false,
+            "properties": {
+              "signals": {"$ref": "#/$defs/values"},
+              "starts": {"type": "integer", "minimum": 0},
+              "held": {"type": "boolean"}
+            }
+          }
+        }
+      }
+    },
     "track": {
       "type": "array",
       "description": "Recorded live input, [t, key, value] in the order it happened; each applies at the first step boundary at or after t. A scene's grab is recorded as its input.pointer block's x, y, down and picked (ADR 0093 point 6), so a replay never repeats the hit test; a run without picked events reads picked as -1 throughout.",
@@ -41,6 +100,10 @@
     }
   },
   "$defs": {
+    "values": {
+      "type": "array",
+      "items": {"anyOf": [{"type": "number"}, {"enum": ["nan", "inf", "-inf"]}]}
+    },
     "change": {
       "type": "object",
       "required": ["t", "set", "to"],

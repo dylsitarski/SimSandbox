@@ -130,6 +130,7 @@ def run(
     track: Sequence[_Event] | None = None,
     signals: Sequence[str] | None = None,
     every: int = 1,
+    start: str | None = None,
 ) -> _RunResults: ...
 def run_composition(
     text: str,
@@ -145,6 +146,7 @@ def run_probes(
     names: Sequence[str] | None = None,
     save: str | os.PathLike[str] | None = None,
     memory: float | None = None,
+    start: str | None = None,
 ) -> _ProbeResults: ...
 def render(
     text: str,
@@ -155,6 +157,7 @@ def render(
     scale: float = 1.0,
     light: bool = False,
     track: Sequence[_Event] | None = None,
+    start: str | None = None,
 ) -> tuple[bytes, list[str]]: ...
 def render_diagram(
     text: str,

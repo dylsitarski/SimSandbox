@@ -3,7 +3,7 @@
 //! a run against its model, and the runs kept beside a model. The format
 //! itself is [`simsandbox_file::runs`].
 
-use crate::session::InputEvent;
+use crate::session::{InputEvent, Replayed};
 use crate::{describe, Session};
 use serde_json::Value;
 use simsandbox_core::registry::Registry;
@@ -82,6 +82,12 @@ impl Opened {
     pub fn track(&self) -> Vec<InputEvent> {
         events(&self.run.track)
     }
+
+    /// What to replay: where the run went on from after an edit, if it
+    /// did, and the recorded input.
+    pub fn recorded(&self) -> Replayed {
+        Replayed::from(&self.run)
+    }
 }
 
 /// Read a run file and the text of the model it names.
@@ -123,7 +129,7 @@ pub fn fits_disk(run: &RunFile, model: &Path, registry: &Registry) -> bool {
 #[derive(Debug, Clone, Default)]
 pub struct Replay {
     pub text: String,
-    pub track: Vec<InputEvent>,
+    pub recorded: Replayed,
     /// Each starts with the run file's path.
     pub warnings: Vec<String>,
 }
@@ -163,7 +169,7 @@ pub fn model_and_track(
         }
         return Ok(Replay {
             text: opened.run.apply_to(&file).to_json(),
-            track: opened.track(),
+            recorded: opened.recorded(),
             warnings,
         });
     }
@@ -177,10 +183,27 @@ pub fn model_and_track(
     let run = RunFile::from_json(&read(run_path)?).map_err(|e| format!("{run_path}: {e}"))?;
     let (mut file, _) = ModelFile::from_json(&text).map_err(|e| format!("{path}: {e}"))?;
     file.run.inputs = run.inputs.clone();
+    let mut recorded = Replayed::from(&run);
+    let mut warnings = Vec::new();
+    if let Some(from) = &run.from {
+        // Its state is that of the model it was made with.
+        let loaded = simsandbox_core::reading::opening(Path::new(path).parent(), || {
+            simsandbox_file::load_any(&text, registry, None)
+        })
+        .map_err(|e| format!("{path}: {e}"))?;
+        if !run.fits(&loaded).map_err(|e| e.to_string())? {
+            recorded.from = None;
+            warnings.push(format!(
+                "{run_path}: this run of another model went on through an edit at t = {}: only \
+                 its input from then on is in it, and is applied here",
+                crate::session::short(from.t)
+            ));
+        }
+    }
     Ok(Replay {
         text: file.to_json(),
-        track: events(&run.track),
-        warnings: Vec::new(),
+        recorded,
+        warnings,
     })
 }
 
@@ -219,7 +242,7 @@ pub fn check_run(path: &str, registry: &Registry) -> Value {
     }
     match Session::load(path, &replay, registry) {
         Ok(mut s) => {
-            if let Err(e) = s.replay(opened.track()) {
+            if let Err(e) = s.replay(opened.recorded()) {
                 return fail(e);
             }
             warnings.extend(s.warnings.iter().cloned().map(Value::from));
@@ -380,7 +403,7 @@ mod tests {
 
         let r = model_and_track(p, None, &registry()).unwrap();
         assert!(r.warnings.is_empty(), "{:?}", r.warnings);
-        assert_eq!(r.track, events(&run.track));
+        assert_eq!(r.recorded.track, events(&run.track));
         let (file, _) = ModelFile::from_json(&r.text).unwrap();
         assert_eq!(file.run.seed, Some(7));
         let report = check_run(p, &registry());
@@ -389,9 +412,12 @@ mod tests {
 
         // A model file alone, or with a run's schedule and track applied.
         let plain = model_and_track(m, None, &registry()).unwrap();
-        assert_eq!((plain.text.as_str(), plain.track.len()), (MODEL, 0));
+        assert_eq!(
+            (plain.text.as_str(), plain.recorded.track.len()),
+            (MODEL, 0)
+        );
         let with = model_and_track(m, Some(p), &registry()).unwrap();
-        assert_eq!(with.track, events(&run.track));
+        assert_eq!(with.recorded.track, events(&run.track));
         let e = model_and_track(p, Some(p), &registry()).unwrap_err();
         assert!(e.contains("this is a run file"), "{e}");
 

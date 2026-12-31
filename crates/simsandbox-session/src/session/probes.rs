@@ -791,25 +791,103 @@ impl Probes {
             }
         }
         for j in 0..self.derived.len() {
-            let mut d = std::mem::replace(
-                &mut self.derived[j],
-                Derived {
-                    entry: FilterEntry::expression("", "0", Vec::new()),
-                    key: Vec::new(),
-                    filters: Filters::default(),
-                    inputs: Vec::new(),
-                    sources: Vec::new(),
-                    held: Vec::new(),
-                    history: SharedHistory::new(History::new(Vec::new())),
-                    pending: Vec::new(),
-                    now: None,
-                },
-            );
+            let mut d = self.lift(j);
             d.flush(true);
             d.history.write().truncate_after(t0);
             self.reseed(&mut d);
             self.derived[j] = d;
         }
+    }
+
+    /// Go on at `t` from `old`, the probes of the version of the model
+    /// before (ADR 0125): one that records the same keeps what it recorded
+    /// and its file; another records from now on. `then` gives what a
+    /// signal or field was recorded as, if it was the same quantity.
+    pub(super) fn go_on(
+        &mut self,
+        old: Probes,
+        (t, eps): (f64, f64),
+        then: &dyn Fn(&str) -> Option<String>,
+    ) {
+        self.dir = old.dir;
+        self.record_all |= old.record_all;
+        let mark = |h: &SharedHistory| {
+            let mut h = h.write();
+            let marks = h.marks().iter().copied().chain([t]).collect();
+            h.set_marks(marks);
+        };
+        let mut before = old.list;
+        for p in &mut self.list {
+            let was: Option<Vec<String>> = p.spec.record.iter().map(|r| then(r)).collect();
+            let same = |o: &Extra| {
+                was.as_ref() == Some(&o.spec.record)
+                    && o.spec.name == p.spec.name
+                    && o.spec.every == p.spec.every
+                    && o.spec.keep == p.spec.keep
+                    && o.layout().0.len() == p.layout().0.len()
+            };
+            let Some(k) = before.iter().position(same) else {
+                p.pending.clear();
+                p.history.write().clear();
+                p.trigger.seek(Some(t), eps);
+                continue;
+            };
+            let mut o = before.remove(k);
+            o.flush(true);
+            if o.spec.record != p.spec.record {
+                let now: std::collections::BTreeMap<&String, &String> =
+                    o.spec.record.iter().zip(&p.spec.record).collect();
+                let name = |n: &str| now.get(&n.to_string()).map(|n| n.to_string());
+                o.history.write().rename(name);
+                // Its file has the names it had: another is begun.
+                o.stream = None;
+            }
+            mark(&o.history);
+            p.history = o.history;
+            p.trigger = o.trigger;
+            p.in_memory = o.in_memory;
+            p.stream = o.stream;
+        }
+        let mut before = old.derived;
+        for j in 0..self.derived.len() {
+            let mut d = self.lift(j);
+            let same = |o: &Derived| {
+                o.entry == d.entry
+                    && o.key == d.key
+                    && d.inputs
+                        .iter()
+                        .all(|i| then(&i.name).is_some_and(|n| n == i.name))
+            };
+            if let Some(k) = before.iter().position(same) {
+                let mut o = before.remove(k);
+                o.flush(true);
+                mark(&o.history);
+                (d.history, d.held, d.now) = (o.history, o.held, o.now);
+            } else {
+                d.pending.clear();
+                d.history.write().clear();
+                self.reseed(&mut d);
+            }
+            self.derived[j] = d;
+        }
+    }
+
+    /// Filter `j`, taken out to be changed and put back.
+    fn lift(&mut self, j: usize) -> Derived {
+        std::mem::replace(
+            &mut self.derived[j],
+            Derived {
+                entry: FilterEntry::expression("", "0", Vec::new()),
+                key: Vec::new(),
+                filters: Filters::default(),
+                inputs: Vec::new(),
+                sources: Vec::new(),
+                held: Vec::new(),
+                history: SharedHistory::new(History::new(Vec::new())),
+                pending: Vec::new(),
+                now: None,
+            },
+        )
     }
 
     /// Each recording's field budget, in bytes.

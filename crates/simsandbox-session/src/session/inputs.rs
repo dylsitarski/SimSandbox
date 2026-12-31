@@ -51,6 +51,29 @@ pub struct InputEvent {
     pub value: f64,
 }
 
+/// What a run file adds to its model (ADR 0059): the live input recorded,
+/// and, of a run that went on through an edit (ADR 0125), where from.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Replayed {
+    pub from: Option<Box<simsandbox_core::sim::Point>>,
+    pub track: Vec<InputEvent>,
+}
+
+impl From<Vec<InputEvent>> for Replayed {
+    fn from(track: Vec<InputEvent>) -> Self {
+        Self { from: None, track }
+    }
+}
+
+impl From<&RunFile> for Replayed {
+    fn from(run: &RunFile) -> Self {
+        Self {
+            from: run.from.as_ref().map(|f| Box::new(f.point())),
+            track: crate::runs::events(&run.track),
+        }
+    }
+}
+
 /// The input track, the session's inputs part: the schedule (kept by
 /// restarts) and the recorded live input (dropped by restarts, kept by
 /// rewinds and replayed), each with how much of it has been applied.
@@ -64,6 +87,9 @@ pub(crate) struct Track {
     recorded: Vec<InputEvent>,
     next_schedule: usize,
     next_recorded: usize,
+    /// How much of the schedule was past where the run went on from
+    /// (ADR 0125): it never applies again.
+    past: usize,
 }
 
 impl Track {
@@ -109,8 +135,27 @@ impl Track {
     /// Start applying again from time `t`: events at `t` or later are
     /// still ahead.
     pub(super) fn seek(&mut self, t: f64, eps: f64) {
-        self.next_schedule = self.schedule.partition_point(|e| e.t < t - eps);
+        let due = self.schedule.partition_point(|e| e.t < t - eps);
+        self.next_schedule = due.max(self.past);
         self.next_recorded = self.recorded.partition_point(|e| e.t < t - eps);
+    }
+
+    /// Go on from time `t`, its events and those before applied; recorded
+    /// input starts afresh.
+    pub(crate) fn go_on(&mut self, t: f64, eps: f64) {
+        self.past = self.schedule.partition_point(|e| e.t <= t + eps);
+        self.next_schedule = self.past;
+        self.next_recorded = 0;
+    }
+
+    /// Every event may apply again: a run from the start.
+    pub(super) fn forget_past(&mut self) {
+        self.past = 0;
+    }
+
+    /// The model's own values of what the schedule sets.
+    pub(super) fn base_mut(&mut self) -> &mut [(String, f64)] {
+        &mut self.base
     }
 
     /// How much of each list has been applied, to go back to with
@@ -241,21 +286,27 @@ impl Session {
         self.track.recorded()
     }
 
-    /// Recorded input lies ahead of now: running on replays it.
+    /// Replayed input lies ahead of now: running on replays it.
     pub fn replaying(&self) -> bool {
         self.track.next_recorded < self.track.recorded.len()
     }
 
     /// Restart and replay `track` as recorded live input (a run file's,
     /// ADR 0059). Errors name the event that does not apply.
-    pub fn replay(&mut self, mut track: Vec<InputEvent>) -> Result<(), String> {
+    pub fn replay(&mut self, recorded: impl Into<Replayed>) -> Result<(), String> {
+        let Replayed { from, mut track } = recorded.into();
         let events: Vec<(String, f64)> = track.iter().map(|e| (e.key.clone(), e.value)).collect();
         self.check_events(&events, "track")?;
         track.sort_by(|a, b| a.t.total_cmp(&b.t));
         self.restart().map_err(|e| e.to_string())?;
+        if let Some(at) = from {
+            self.go_on_at(&at)?;
+            self.track.recorded = track;
+            return Ok(());
+        }
         self.track.recorded = track;
         self.track.next_recorded = 0;
-        // Recorded input at t = 0 sets where the run starts, as live.
+        // Replayed input at t = 0 sets where the run starts, as live.
         if self
             .track
             .recorded
@@ -295,6 +346,10 @@ impl Session {
                     to: e.value,
                 })
                 .collect(),
+            from: self
+                .went_on
+                .as_ref()
+                .map(simsandbox_file::runs::RunFrom::of),
             track: self
                 .track
                 .recorded

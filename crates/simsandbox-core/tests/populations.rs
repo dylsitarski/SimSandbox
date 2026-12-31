@@ -6,7 +6,7 @@ use simsandbox_core::block::{
     AccuracyClass, Block, BlockSpec, Domain, MethodSpec, Shape, SpeedClass, StepContext, StepIo,
     TimeSemantics,
 };
-use simsandbox_core::graph::Model;
+use simsandbox_core::graph::{Clock, Model};
 use simsandbox_core::random::Draws;
 use simsandbox_core::sim::Simulator;
 use simsandbox_core::table::{Table, TableSpec};
@@ -229,4 +229,34 @@ fn populations_connect_only_to_populations_of_the_same_dimension() {
         m.connect((w, "count"), (c, "x")),
         Err(SimError::ShapeMismatch { .. })
     ));
+}
+
+/// A block on a slower clock steps with the rows it took at its last
+/// instant, also after a rewind to between two of its instants.
+#[test]
+fn a_rewind_puts_back_the_rows_a_slower_block_had_taken() {
+    let (mut m, [_, census]) = model(3);
+    let clock = |dt: f64, every: u128| Clock {
+        dt,
+        every,
+        on_data: false,
+        times: Vec::new(),
+    };
+    m.set_clocks(vec![clock(1.0, 1), clock(3.0, 3)], vec![0, 1])
+        .unwrap();
+    let mut sim = Simulator::new(m, 0.0).unwrap();
+    let sum = |sim: &Simulator| sim.output(census, "sum").unwrap()[0].to_bits();
+    let run = |sim: &mut Simulator, n: usize| -> Vec<u64> {
+        (0..n)
+            .map(|_| {
+                sim.step(1.0).unwrap();
+                sum(sim)
+            })
+            .collect()
+    };
+    run(&mut sim, 4);
+    let at = sim.snapshot();
+    let first = run(&mut sim, 6);
+    sim.restore(&at);
+    assert_eq!(run(&mut sim, 6), first);
 }

@@ -44,6 +44,10 @@ impl SimApp {
     /// Apply typed or dragged parameter values to the running model, and to
     /// the document where it differs (ADR 0125).
     pub(super) fn apply_changes(&mut self, changes: Vec<(ParamRow, f64)>) {
+        if self.diagram.holds() {
+            self.hold_values(changes);
+            return;
+        }
         for (row, v) in &changes {
             self.diagram.value_set(&row.key, *v);
         }
@@ -74,6 +78,41 @@ impl SimApp {
         }
     }
 
+    /// Values set while changes are held (ADR 0125 point 2).
+    fn hold_values(&mut self, changes: Vec<(ParamRow, f64)>) {
+        if changes.is_empty() {
+            return;
+        }
+        let values: Vec<(String, f64)> = changes.iter().map(|(r, v)| (r.key.clone(), *v)).collect();
+        let mut refused = Vec::new();
+        self.through_diagram(|d, registry, current| {
+            let mut out = Vec::new();
+            refused = d.hold_values(&values, registry, current, &mut out);
+            out
+        });
+        if let Some(key) = refused.first() {
+            self.error = Some(format!(
+                "{key}: the model as edited has no such value to set"
+            ));
+        }
+    }
+
+    /// The running model as its values are shown: those held in place of
+    /// the run's.
+    pub(super) fn shown_model(&self) -> Option<Arc<Model>> {
+        let m = self.session.as_ref()?.model();
+        if !self.diagram.holds() || self.diagram.document().is_none() {
+            return Some(m);
+        }
+        let mut m = (*m).clone();
+        for r in m.params.iter_mut().filter(|r| r.formula.is_none()) {
+            if let Some(v) = self.diagram.held_value(&r.key) {
+                r.value = v;
+            }
+        }
+        Some(Arc::new(m))
+    }
+
     /// New values, and pin and slider choices (saved in `controls`, ADR
     /// 0012).
     pub(super) fn apply_edits(
@@ -94,10 +133,9 @@ impl SimApp {
     /// The Controls pane (ADR 0053): the pinned parameters, each with an
     /// optional slider (ADR 0011).
     pub(super) fn controls_panel(&mut self, ui: &mut egui::Ui) {
-        let Some(live) = self.session.as_ref() else {
+        let Some(m) = self.shown_model() else {
             return;
         };
-        let m = live.model();
         let mut changes: Vec<(ParamRow, f64)> = Vec::new();
         let mut controls: Vec<(String, simsandbox_file::ParamControl)> = Vec::new();
         let mut file_edits: Vec<(Scope, Edit)> = Vec::new();
@@ -246,10 +284,9 @@ impl SimApp {
         if picked.is_empty() {
             return false;
         }
-        let Some(live) = self.session.as_ref() else {
+        let Some(m) = self.shown_model() else {
             return false;
         };
-        let m = live.model();
         let folder = self
             .path
             .as_deref()
@@ -349,7 +386,11 @@ impl SimApp {
                             || b.type_name == simsandbox_eq::file_input::FILE
                             || b.type_name == simsandbox_file::STUDY;
                     } else if let (Some(b), Some(f)) = (drafted, &edited) {
-                        ui.weak("As edited: the run has it once the model works")
+                        let once = match self.diagram.problem() {
+                            Some(_) => "the model works",
+                            None => "the changes are applied",
+                        };
+                        ui.weak(format!("As edited: the run has it once {once}"))
                             .on_hover_text(self.diagram.problem().unwrap_or_default());
                         let d = Diagram::of(f, &at, &self.registry);
                         if let Some(n) = d.nodes.iter().find(|n| n.name == *name) {
@@ -486,10 +527,9 @@ impl SimApp {
     /// Definitions with nothing selected (ADR 0118 point 4): the model
     /// itself, its own parameters, the outputs it offers and its uses.
     pub(super) fn model_definition(&mut self, ui: &mut egui::Ui) {
-        let Some(live) = self.session.as_ref() else {
+        let Some(m) = self.shown_model() else {
             return;
         };
-        let m = live.model();
         let o = crate::params::organise(&m.params, &m.file, self.show_computed);
         let mut c = Collected::default();
         ui.horizontal(|ui| {
@@ -567,10 +607,9 @@ impl SimApp {
     /// own sections. Inside a used model its values are this use's, and a
     /// change edits the model (ADR 0110 point 6).
     pub(super) fn block_parameters(&mut self, ui: &mut egui::Ui, name: &str) {
-        let Some(live) = self.session.as_ref() else {
+        let Some(m) = self.shown_model() else {
             return;
         };
-        let m = live.model();
         let Some(b) = self.entry_of(name) else {
             return;
         };

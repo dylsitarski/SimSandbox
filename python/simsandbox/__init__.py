@@ -797,11 +797,11 @@ class Model:
                 with _reading(self):
                     report = json.loads(_native.check(self.to_json()))
                 raise ModelError(_errors(report) if not report["ok"] else str(e)) from None
-        model, track = self._with_inputs(inputs)
+        model, track, start = self._with_inputs(inputs)
         text = model.to_json()
         try:
             with _reading(self), _native_code(native):
-                raw = _native.run(text, t_end, dt, track, sig, every)
+                raw = _native.run(text, t_end, dt, track, sig, every, start)
         except ModelError as e:
             with _reading(self):
                 report = json.loads(_native.check(text))
@@ -810,14 +810,30 @@ class Model:
 
     def _with_inputs(
         self, inputs: "Iterable[tuple[float, str, float]] | Run | None"
-    ) -> "tuple[Model, list[tuple[float, str, float]]]":
+    ) -> "tuple[Model, list[tuple[float, str, float]], str | None]":
         if isinstance(inputs, Run):
             model = self.copy()
             model.data.setdefault("run", {})["inputs"] = copy.deepcopy(inputs.inputs)
-            return model, list(inputs.track)
+            start = None
+            if inputs.went_on is not None:
+                # Its state is that of the model it was made with.
+                with _reading(self):
+                    fits = _native.model_hash(self.to_json()) == _model_hash(inputs.model)
+                if fits:
+                    start = json.dumps(inputs.went_on)
+                else:
+                    import warnings as _w
+
+                    _w.warn(
+                        "this run of another model went on through an edit at "
+                        f"t = {inputs.went_on['t']:g}: only its input from then on is in it, "
+                        "and is applied here",
+                        stacklevel=3,
+                    )
+            return model, list(inputs.track), start
         if inputs is not None:
-            return self, [(float(t), str(k), float(v)) for t, k, v in inputs]
-        return self, []
+            return self, [(float(t), str(k), float(v)) for t, k, v in inputs], None
+        return self, [], None
 
     def add_model(
         self,
@@ -943,14 +959,14 @@ class Model:
         probes that keep what they record by default thin past a quarter
         of it (ADR 0062 step 5); ``ProbeRun.memory`` says what was held.
         ``native`` is as for :meth:`run`."""
-        model, track = self._with_inputs(inputs)
+        model, track, start = self._with_inputs(inputs)
         text = model.to_json()
         names = None if probes is None else list(probes)
         try:
             with _reading(self), _native_code(native):
                 raw = _native.run_probes(
                     text, t_end, dt, track, names, None if save is None else os.fspath(save),
-                    memory,
+                    memory, start,
                 )
         except ModelError as e:
             with _reading(self):
@@ -1380,7 +1396,7 @@ class Model:
                 )
             warnings: list[str] = []
         else:
-            model, track = self._with_inputs(inputs)
+            model, track, start = self._with_inputs(inputs)
             if views is not None:
                 with open(views, encoding="utf-8") as f:
                     shown = _native.apply_views(model.to_json(), f.read(), True)
@@ -1389,7 +1405,7 @@ class Model:
                 model.allow_read = list(self.allow_read)
             with _reading(self), _native_code(native):
                 image, warnings = _native.render(
-                    model.to_json(), t_end, view, float(width), float(height), float(scale), light, track
+                    model.to_json(), t_end, view, float(width), float(height), float(scale), light, track, start
                 )
         for w in warnings:
             import warnings as _w
@@ -1448,6 +1464,10 @@ class Run:
         self.model_path = os.fspath(model_path) if model_path is not None else None
         #: The model changed since the run was made (set by :meth:`load`).
         self.stale = False
+        #: Where the run went on from after an edit in the app (ADR 0125):
+        #: its time and state then, as the run file's ``from``. It is
+        #: replayed from there; ``None`` for a run from its start.
+        self.went_on: dict[str, Any] | None = None
 
     @classmethod
     def load(cls, path: str | os.PathLike[str], allow_read: "_Folders" = ()) -> "Run":
@@ -1476,6 +1496,7 @@ class Run:
             note=data.get("note", ""),
             model_path=model_path,
         )
+        run.went_on = data.get("from")
         run.created = data.get("created", "")
         run.made_with = data.get("made_with", "")
         note = _native.version_note(run.made_with)
@@ -1505,7 +1526,14 @@ class Run:
             run["t_end"] = self.t_end
         run["inputs"] = copy.deepcopy(self.inputs)
         # With inputs given, even none, a model runs as one: Results.
-        return cast(Results, m.run(t_end=t_end, inputs=self.track, native=native))
+        inputs = self.track if self.went_on is None else self._of(m)
+        return cast(Results, m.run(t_end=t_end, inputs=inputs, native=native))
+
+    def _of(self, model: "Model") -> "Run":
+        """This run as one of ``model``, its model with its settings."""
+        run = Run(model, inputs=self.inputs, track=self.track)
+        run.went_on = self.went_on
+        return run
 
     def to_json(self, model_path: str | None = None) -> str:
         """The run file's text; ``model_path`` is the model relative to
@@ -1533,6 +1561,8 @@ class Run:
         data["run"] = settings
         if self.inputs:
             data["inputs"] = self.inputs
+        if self.went_on is not None:
+            data["from"] = self.went_on
         if self.track:
             data["track"] = [list(e) for e in self.track]
         return _native.run_file(json.dumps(data)).rstrip("\n")

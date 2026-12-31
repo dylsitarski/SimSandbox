@@ -10,7 +10,9 @@ use crate::view::{
     ViewInput, ViewRegistry, ViewType,
 };
 use crate::view3d::{self, Camera};
-use egui_plot::{Legend, Line, MarkerShape, Plot, PlotPoint, PlotPoints, PlotUi, Points};
+use egui_plot::{
+    HLine, Legend, Line, LineStyle, MarkerShape, Plot, PlotPoint, PlotPoints, PlotUi, Points, VLine,
+};
 
 /// Segments a single coloured trail is split into.
 const COLOUR_CHUNKS: usize = 48;
@@ -678,6 +680,11 @@ impl View for Xy {
             })
             .collect();
         let marked = &marked;
+        let faint = ui.visuals().weak_text_color();
+        let edits: &[f64] = match against_time && input.history.index() == TIME {
+            true => input.history.marks(),
+            false => &[],
+        };
         let (names, labels) = (&shown, &labels);
         let response = plot.show(ui, move |plot| {
             scroll_to_zoom(plot);
@@ -725,6 +732,18 @@ impl View for Xy {
                 #[cfg(test)]
                 {
                     kept.counts[1] += 1;
+                }
+            }
+            // Where the run went on as another version of its model
+            // (ADR 0125): what is before is the earlier one's.
+            for &t in edits {
+                let dashed = LineStyle::dashed_loose();
+                if tr {
+                    let line = HLine::new("edit", t).color(faint).style(dashed);
+                    plot.hline(line.allow_hover(false));
+                } else {
+                    let line = VLine::new("edit", t).color(faint).style(dashed);
+                    plot.vline(line.allow_hover(false));
                 }
             }
             let kept: &Kept = kept;

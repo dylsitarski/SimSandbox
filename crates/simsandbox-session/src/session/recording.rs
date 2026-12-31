@@ -89,6 +89,9 @@ pub(super) struct Recording {
     /// time: wired after they were recorded (ADR 0063). Filled on demand
     /// by [`Session::recompute`].
     gaps_until: Option<f64>,
+    /// Where the run went on as another version of the model (ADR 0125):
+    /// what it lacks before then cannot be filled.
+    went_on_at: Option<f64>,
     /// The kept signals of the sample being recorded, in an array kept
     /// between samples.
     kept: Vec<f64>,
@@ -104,6 +107,7 @@ impl Recording {
             keep_signals: Vec::new(),
             keep_fields: Vec::new(),
             gaps_until: None,
+            went_on_at: None,
             kept: Vec::new(),
         }
     }
@@ -145,6 +149,7 @@ impl Recording {
     pub(super) fn restart(&mut self) {
         self.history_mut().clear();
         self.gaps_until = None;
+        self.went_on_at = None;
     }
 
     pub(super) fn has_pending(&self) -> bool {
@@ -316,7 +321,11 @@ impl Recording {
                 .iter()
                 .any(|&i| field_at[i].is_none() && (!recompute || i < base));
         // The latest sample neither filled nor complete.
-        let unfilled = (0..old.len()).rev().find(|k| !fills.contains_key(k));
+        let from = self.went_on_at.unwrap_or(f64::NEG_INFINITY);
+        let unfilled = (0..old.len())
+            .rev()
+            .take_while(|&k| old.times()[k] >= from)
+            .find(|k| !fills.contains_key(k));
         if let (true, Some(k)) = (lacks, unfilled) {
             let last = old.times()[k];
             self.gaps_until = Some(self.gaps_until.map_or(last, |g| g.max(last)));
@@ -348,6 +357,7 @@ impl Recording {
             }
             self.push_kept(t, &values, &frames);
         }
+        self.history_mut().set_marks(old.marks().to_vec());
     }
 
     /// Whether it lacks, for samples it holds, something views read now.
@@ -359,6 +369,38 @@ impl Recording {
     /// Up to when it lacks what views read now.
     pub(super) fn gaps_until(&self) -> Option<f64> {
         self.gaps_until
+    }
+
+    /// Where the run went on as this version of the model, if it did.
+    pub(super) fn went_on_at(&self) -> Option<f64> {
+        self.went_on_at
+    }
+
+    /// Its samples so far, the last replaced by `now`'s: those of the
+    /// version the run went on from at `now`, whose history is `old`.
+    pub(super) fn go_on(&mut self, old: History, now: &Pending, eps: f64, c: &Catalogue) {
+        self.went_on_at = Some(now.index);
+        let mut old = old;
+        let marks: Vec<f64> = (old.marks().iter().copied())
+            .filter(|&m| m < now.index)
+            .chain([now.index])
+            .collect();
+        // The last sample is at the edit: the new version's is taken.
+        if (old.times().last()).is_some_and(|t| (t - now.index).abs() <= eps) {
+            old.drop_last();
+        }
+        old.set_marks(marks);
+        self.pending.clear();
+        let taken = self.history.write().take_samples(old);
+        if let Err(old) = taken {
+            // Its own, from its start.
+            self.history_mut().clear();
+            self.replay(&old, false, &BTreeMap::new(), c, Vec::new);
+        }
+        self.gaps_until = None;
+        let frames: Vec<&[f64]> = now.frames.iter().map(Vec::as_slice).collect();
+        self.push_kept(now.index, &now.values, &frames);
+        self.flush(true);
     }
 
     /// Its gaps are being filled.

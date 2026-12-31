@@ -10,7 +10,7 @@ use simsandbox_core::SimError;
 use simsandbox_file::{FilterEntry, FusedGroup, ModelFile};
 use simsandbox_plugins::limits;
 use simsandbox_session::run::{given_up, watch_studies, Progress};
-use simsandbox_session::session::{ParamRow, Session, SharedHistory};
+use simsandbox_session::session::{Became, ParamRow, Passed, Session, SharedHistory};
 use simsandbox_views::{Available, History};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::sync::{Arc, Mutex, PoisonError, RwLockReadGuard};
@@ -24,6 +24,7 @@ const TICK_BUDGET: Duration = Duration::from_millis(7);
 /// The model as the worker last published it: everything the window shows
 /// besides the history and the run status. Republished after every batch of
 /// commands.
+#[derive(Clone)]
 pub struct Model {
     pub title: String,
     pub description: Option<String>,
@@ -181,9 +182,24 @@ pub struct Control {
     pub speed: f64,
     reset: bool,
     events: Vec<Event>,
+    /// The edits this model was made by, said with what became of the run.
+    taken: Vec<String>,
 }
 
 impl Control {
+    /// Say what became of the run whose place this model took.
+    fn say(&mut self, became: Option<Became>) {
+        let Some(b) = became else {
+            return;
+        };
+        self.reset = true;
+        let taken = std::mem::take(&mut self.taken);
+        match taken.is_empty() {
+            true => self.info(format!("The run {b}")),
+            false => taken.iter().for_each(|n| self.info(format!("{n}; {b}"))),
+        }
+    }
+
     /// Forget accumulated time (after pausing, restarting or rewinding).
     pub fn reset_pacer(&mut self) {
         self.reset = true;
@@ -247,7 +263,19 @@ pub struct Live {
 
 impl Live {
     /// Start a worker for `session`, running at `speed` if `running`.
-    pub fn start(mut session: Session, speed: f64, running: bool) -> Self {
+    #[cfg(test)]
+    pub fn start(session: Session, speed: f64, running: bool) -> Self {
+        Self::start_from(session, speed, running, None)
+    }
+
+    /// As [`Self::start`], going on from the run of the version before if
+    /// it passed one on, `taken` by these edits (ADR 0125 point 4).
+    pub fn start_from(
+        mut session: Session,
+        speed: f64,
+        running: bool,
+        from: Option<(Passed, Vec<String>)>,
+    ) -> Self {
         // A model with nothing in time is evaluated here after a change,
         // where a newer change can give a study up (ADR 0072).
         session.evaluate_later();
@@ -259,12 +287,27 @@ impl Live {
         let worker_shared = Arc::clone(&shared);
         let reading = simsandbox_core::reading::current();
         let edited = simsandbox_file::compose::edited();
-        let control = Control {
+        let mut control = Control {
             running,
             speed,
             reset: false,
             events: Vec::new(),
+            taken: Vec::new(),
         };
+        // The worker takes it over first of all, and is waited for a
+        // little, so that its start is not shown.
+        let (done, taken_over) = mpsc::channel();
+        let goes_on = from.is_some();
+        if let Some((passed, taken)) = from {
+            control.taken = taken;
+            let job: Job = Box::new(move |s, _| {
+                s.take_over(passed);
+                Some(Box::new(move || {
+                    let _ = done.send(());
+                }))
+            });
+            let _ = commands.send(Command { key: None, job });
+        }
         std::thread::Builder::new()
             .name("simulation".into())
             .spawn(move || {
@@ -275,6 +318,9 @@ impl Live {
                 work(session, worker_shared, rx, control);
             })
             .expect("the simulation thread starts");
+        if goes_on {
+            let _ = taken_over.recv_timeout(TAKE_OVER_WAIT);
+        }
         Self {
             shared,
             commands,
@@ -419,6 +465,9 @@ impl Drop for Live {
     }
 }
 
+/// How long the window waits for a model to take the place of another.
+const TAKE_OVER_WAIT: Duration = Duration::from_millis(100);
+
 /// How long the window waits for a plugin's call before stopping it.
 const PLUGIN_WAIT: Duration = Duration::from_secs(5);
 
@@ -487,6 +536,7 @@ fn work(mut s: Session, shared: Arc<Shared>, rx: Receiver<Command>, mut c: Contr
             for cmd in newest_of_each_key(commands) {
                 replies.extend((cmd.job)(&mut s, &mut c));
             }
+            c.say(s.take_became());
             if std::mem::take(&mut c.reset) {
                 pacer.reset();
             }
@@ -510,6 +560,7 @@ fn work(mut s: Session, shared: Arc<Shared>, rx: Receiver<Command>, mut c: Contr
             *lock(&shared.stepping) = Some(Instant::now());
             let r = s.evaluate();
             *lock(&shared.stepping) = None;
+            c.say(s.take_became());
             match r {
                 Err(e) if given_up(&e) => {}
                 Err(e) => {

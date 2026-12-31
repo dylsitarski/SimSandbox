@@ -232,7 +232,7 @@ This page is the map of every document in the repository and the rules for keepi
 | [sessions/README.md](sessions/README.md) | Session note | Index of session notes and how to write one |
 | [sessions/_template.md](sessions/_template.md) | Session note | Template |
 | [sessions/2026-12-30-plugin-packages.md](sessions/2026-12-30-plugin-packages.md) | Session note | ADR 0123 accepted; plugin packages of models, blocks and views in WebAssembly built, and a guide for authors (steps 1 to 4) |
-| [sessions/2026-12-31-editing-several-blocks.md](sessions/2026-12-31-editing-several-blocks.md) | Session note | ADR 0125 and its steps 1 and 2: where edits go in the app, how problems are found and drawn |
+| [sessions/2026-12-31-editing-several-blocks.md](sessions/2026-12-31-editing-several-blocks.md) | Session note | ADR 0125 and its steps 1 to 3: where edits go in the app, how problems are found and drawn |
 | [sessions/2026-12-29-adr-status-audit.md](sessions/2026-12-29-adr-status-audit.md) | Session note | ADRs compared with STATUS.md and the code; the bodies table removed; the work found placed (ADR 0120); four checks built; what a model may read (ADR 0092); Definitions inside used models (ADR 0118); labels where results are read (ADR 0121); plugins decided and tried (ADR 0122) |
 | [sessions/2026-11-20-mechanism-block.md](sessions/2026-11-20-mechanism-block.md) | Session note | The mechanism block built (ADR 0103, ADR 0105): `simsandbox-mech`, the `bodies` field, the cart-pole example |
 | [sessions/2026-11-25-encapsulation.md](sessions/2026-11-25-encapsulation.md) | Session note | The interface direction revisited; ADRs 0110 (encapsulated models) and 0111 (a declarative modelling language) accepted |

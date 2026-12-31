@@ -6,6 +6,7 @@
 //! does not make a run stale. Results are not stored; replaying the run
 //! reproduces them.
 
+pub use crate::run_from::{BlockFrom, PartFrom, RunFrom, TableFrom, Values};
 use crate::{FileError, Loaded, ModelFile, ScheduledChange};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -58,6 +59,10 @@ pub struct RunFile {
     /// The schedule in effect, copied from the model or written by hand.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub inputs: Vec<ScheduledChange>,
+    /// Where it went on from as this model, after an edit (ADR 0125 point
+    /// 4): it is replayed from there. What came before is not in the file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<RunFrom>,
     /// Recorded live input: `[t, key, value]` in the order it happened.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub track: Vec<(f64, String, f64)>,
@@ -98,6 +103,9 @@ impl RunFile {
                     "times are 0 or more and values finite".into(),
                 ));
             }
+        }
+        if let Some(message) = run.from.as_ref().and_then(RunFrom::problem) {
+            return Err(bad("from".into(), message));
         }
         if let Some(r) = &run.run {
             for (key, v) in [("dt", r.dt), ("t_end", r.t_end)] {
@@ -324,6 +332,7 @@ mod tests {
                 set: "push.y".into(),
                 to: 40.0,
             }],
+            from: None,
             track: vec![(0.5, "push.y".into(), 10.0)],
         };
         let again = RunFile::from_json(&run.to_json()).unwrap();

@@ -339,12 +339,18 @@ impl SimApp {
         self.open_inner(title, text, running, true);
     }
 
-    pub(super) fn open_inner(&mut self, title: &str, text: &str, running: bool, announce: bool) {
-        let folder = self
-            .path
+    /// The folder the open model reads its files from.
+    pub(super) fn model_folder(&self) -> Option<PathBuf> {
+        self.path
             .as_deref()
             .and_then(Path::parent)
-            .or(self.example_folder.as_ref().map(|e| e.0.as_path()));
+            .or(self.example_folder.as_ref().map(|e| e.0.as_path()))
+            .map(Path::to_path_buf)
+    }
+
+    pub(super) fn open_inner(&mut self, title: &str, text: &str, running: bool, announce: bool) {
+        let folder = self.model_folder();
+        let folder = folder.as_deref();
         // Blocks the window builds (the diagram's nodes, Definitions,
         // equation edits) read their files as the session's do: from the
         // model's folder (ADR 0063), where it may read (ADR 0092).
@@ -357,83 +363,7 @@ impl SimApp {
             Session::load_in(title, text, &self.registry, folder)
         });
         match loaded {
-            Ok(mut s) => {
-                self.speed = s.file.controls.speed.unwrap_or(1.0);
-                s.set_memory_budget(self.memory_mb);
-                // Tabs shown in their own windows stay there when the model
-                // is rebuilt (canvas edits).
-                let popped = if announce {
-                    Vec::new()
-                } else {
-                    self.popped_panes()
-                };
-                let w = {
-                    let h = s.signals();
-                    self.views.of_model(&s.file);
-                    self.views.templates = s.templates();
-                    self.views.open(&s.available(&h), &s.file.controls.views)
-                };
-                s.warnings.extend(w);
-                // The history records what the views read (ADR 0063).
-                self.view_reads =
-                    simsandbox_session::session::view_reads(&self.views.shown_entries());
-                s.set_view_reads(self.view_reads.clone());
-                let tiles = self.tile_ids();
-                let opened = self.views.opened.clone();
-                let tile = |k: usize| opened.get(k).copied().flatten();
-                self.diagram.canvas.open = s.file.controls.open.iter().cloned().collect();
-                self.diagram.expanded.clone_from(&s.file.controls.expand);
-                self.dock = match &s.file.controls.layout {
-                    Some(l) => Dock::from_layout(l, &tile, &tiles),
-                    None => Dock::standard(&tiles),
-                };
-                // The model's card opens first, for every model (ADR 0108).
-                // An edit leaves the pane it was made in at the front.
-                if announce {
-                    self.dock.focus(|p| *p == Pane::Overview);
-                }
-                self.overview = None;
-                self.overview_part.clear();
-                self.top_card = None;
-                self.definition = None;
-                self.level = None;
-                self.dock_settled = None;
-                self.probe_dir = None;
-                for p in popped {
-                    let pane = match p {
-                        Popped::Overview => Some(Pane::Overview),
-                        Popped::Controls => Some(Pane::Controls),
-                        Popped::Diagram => Some(Pane::Diagram),
-                        Popped::Definitions => Some(Pane::Definitions),
-                        Popped::View(k) => tile(k).map(Pane::View),
-                    };
-                    if let Some(pane) = pane {
-                        self.dock.pop_out(&pane);
-                    }
-                }
-                for w in &s.warnings {
-                    self.log.warn(format!("{title}: {w}"));
-                }
-                if announce {
-                    for c in &s.conversions {
-                        self.log.info(format!(
-                            "{title} was written in an older form: {c}; saving writes the current form"
-                        ));
-                    }
-                }
-                self.session = Some(Live::start(s, self.speed, running));
-                self.error = None;
-                self.param_edits.clear();
-                self.pending.clear();
-                self.diagram.reset();
-                if announce {
-                    // Another model: undo starts afresh (ADR 0050).
-                    self.editor = None;
-                    self.diagram.forget_history();
-                    self.log.info(format!("Opened {title}"));
-                }
-                self.rewind_t = 0.0;
-            }
+            Ok(s) => self.show_session(s, running, announce, None),
             Err(e) => {
                 self.error = Some(format!("{title}: {e}"));
                 self.refused_opening(text);
@@ -442,6 +372,93 @@ impl SimApp {
                 self.diagram.folder = diagram_folder;
             }
         }
+    }
+
+    /// Show `s` and run it if `running`, in place of the model open before,
+    /// or, not `announce`d, of an earlier version of it, whose run `from`
+    /// is gone on from.
+    pub(super) fn show_session(
+        &mut self,
+        mut s: Session,
+        running: bool,
+        announce: bool,
+        from: Option<(simsandbox_session::session::Passed, Vec<String>)>,
+    ) {
+        self.speed = s.file.controls.speed.unwrap_or(1.0);
+        s.set_memory_budget(self.memory_mb);
+        // Tabs shown in their own windows stay there when the model
+        // is rebuilt (canvas edits).
+        let title = s.title.clone();
+        let popped = if announce {
+            Vec::new()
+        } else {
+            self.popped_panes()
+        };
+        let w = {
+            let h = s.signals();
+            self.views.of_model(&s.file);
+            self.views.templates = s.templates();
+            self.views.open(&s.available(&h), &s.file.controls.views)
+        };
+        s.warnings.extend(w);
+        // The history records what the views read (ADR 0063).
+        self.view_reads = simsandbox_session::session::view_reads(&self.views.shown_entries());
+        s.set_view_reads(self.view_reads.clone());
+        let tiles = self.tile_ids();
+        let opened = self.views.opened.clone();
+        let tile = |k: usize| opened.get(k).copied().flatten();
+        self.diagram.canvas.open = s.file.controls.open.iter().cloned().collect();
+        self.diagram.expanded.clone_from(&s.file.controls.expand);
+        self.dock = match &s.file.controls.layout {
+            Some(l) => Dock::from_layout(l, &tile, &tiles),
+            None => Dock::standard(&tiles),
+        };
+        // The model's card opens first, for every model (ADR 0108).
+        // An edit leaves the pane it was made in at the front.
+        if announce {
+            self.dock.focus(|p| *p == Pane::Overview);
+        }
+        self.overview = None;
+        self.overview_part.clear();
+        self.top_card = None;
+        self.definition = None;
+        self.level = None;
+        self.dock_settled = None;
+        self.probe_dir = None;
+        for p in popped {
+            let pane = match p {
+                Popped::Overview => Some(Pane::Overview),
+                Popped::Controls => Some(Pane::Controls),
+                Popped::Diagram => Some(Pane::Diagram),
+                Popped::Definitions => Some(Pane::Definitions),
+                Popped::View(k) => tile(k).map(Pane::View),
+            };
+            if let Some(pane) = pane {
+                self.dock.pop_out(&pane);
+            }
+        }
+        for w in &s.warnings {
+            self.log.warn(format!("{title}: {w}"));
+        }
+        if announce {
+            for c in &s.conversions {
+                self.log.info(format!(
+                    "{title} was written in an older form: {c}; saving writes the current form"
+                ));
+            }
+        }
+        self.session = Some(Live::start_from(s, self.speed, running, from));
+        self.error = None;
+        self.param_edits.clear();
+        self.pending.clear();
+        self.diagram.reset();
+        if announce {
+            // Another model: undo starts afresh (ADR 0050).
+            self.editor = None;
+            self.diagram.forget_history();
+            self.log.info(format!("Opened {title}"));
+        }
+        self.rewind_t = self.session.as_ref().map_or(0.0, |l| l.status().time);
     }
 
     /// The landing page, while no model is open: start a model, open a
