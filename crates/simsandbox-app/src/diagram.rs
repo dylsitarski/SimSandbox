@@ -1,8 +1,9 @@
 //! The Diagram tab (ADR 0042): the open model's node canvas. Moving
 //! blocks only changes the layout; other edits rebuild the model and
-//! restart the run as soon as it loads. Until then the edits are kept as a
-//! draft, shown with what is wrong, and the run goes on with the last
-//! model that worked. Subsystems open to their inside (ADR 0043), where
+//! restart the run as soon as it loads. Until then the edited model, the
+//! document (ADR 0125), is kept apart from the running one, shown with what
+//! is wrong, and the run goes on with the last version that worked: no edit
+//! is refused because the model does not work after it. Subsystems open to their inside (ADR 0043), where
 //! edits change every use.
 //!
 //! The data layer (ADR 0050) shows the model's filters and views; editing
@@ -14,11 +15,11 @@ use crate::canvas::{type_menu, Canvas, Request, Selection};
 use crate::live::Model;
 use eframe::egui;
 use simsandbox_core::registry::Registry;
-use simsandbox_file::{FilterEntry, ModelFile, ProbeEntry, ViewEntry};
+use simsandbox_file::{FilterEntry, ModelFile, ParamValue, ProbeEntry, ViewEntry};
 use simsandbox_session::diagram::{apply_in, Diagram, Edit, NodeKind, Scope};
 use simsandbox_session::diagram_paint::Detail;
 use simsandbox_session::edit_use::{self, Edited, How, Target};
-use simsandbox_session::undo::{canvas_state, change, Change};
+use simsandbox_session::undo::{canvas_state, change, follow, same_unit, Change};
 use simsandbox_session::Session;
 use simsandbox_views::ViewRegistry;
 
@@ -83,6 +84,31 @@ struct Snapshot {
     edited: Edited,
 }
 
+/// The document (ADR 0125) while it differs from the model running.
+#[derive(Clone)]
+pub struct Document {
+    /// The model as edited.
+    pub file: ModelFile,
+    /// Why it does not run.
+    pub problem: String,
+    /// The running model when they were last brought together: what
+    /// changed on it since is brought into `file`.
+    run: ModelFile,
+}
+
+impl Document {
+    /// The document with what changed on the running model, `now`.
+    fn followed(&self, now: &ModelFile) -> ModelFile {
+        follow(&self.file, &self.run, now)
+    }
+
+    /// The document's text, `run` being the running model's.
+    pub fn text(&self, run: &str) -> Result<String, String> {
+        let (now, _) = ModelFile::from_json(run).map_err(|e| e.to_string())?;
+        Ok(self.followed(&now).to_json())
+    }
+}
+
 #[derive(Default)]
 pub struct DiagramTab {
     pub canvas: Canvas,
@@ -97,8 +123,14 @@ pub struct DiagramTab {
     pub scope: Scope,
     /// The subsystem's name as typed for renaming.
     rename: String,
-    /// Edits that do not load yet, and why.
-    draft: Option<(ModelFile, String)>,
+    /// The model as edited, while it is not the one running.
+    document: Option<Document>,
+    /// The running model as an edit last read it, and the used files as it
+    /// was opened with them.
+    run: Option<ModelFile>,
+    run_edited: Edited,
+    /// Counts the document's changes, for what is worked out from it.
+    pub version: u64,
     cache: Option<Diagram>,
     /// Show the data layer (filters and views); off by default (the
     /// Structure lens, ADR 0108 point 4).
@@ -250,7 +282,8 @@ impl DiagramTab {
             .as_ref()
             .is_none_or(|(p, _)| *p != self.inside)
         {
-            match used_file(&model.file, self.folder.as_deref(), &self.inside) {
+            let top = self.document.as_ref().map_or(&model.file, |d| &d.file);
+            match used_file(top, self.folder.as_deref(), &self.inside) {
                 Ok(file) => {
                     let mut d = Diagram::new(&file, registry);
                     d.observe(
@@ -258,7 +291,7 @@ impl DiagramTab {
                         &simsandbox_session::plugins::view_types(views, &file),
                     );
                     d.inside = true;
-                    if let Some(l) = &model.labels {
+                    if let Some(l) = model.labels.as_ref().filter(|_| self.document.is_none()) {
                         let held = simsandbox_session::labels::held_inside(&l.held, &self.inside);
                         d.mark_held(&file, self.folder.as_deref(), &held);
                     }
@@ -541,6 +574,7 @@ impl DiagramTab {
         top.folder.clone_from(&self.folder);
         self.remember(top.clone());
         let mut edited = self.edited.clone();
+        let version = self.version;
         match edit_use::prepare(
             &mut top,
             self.folder.as_deref(),
@@ -552,8 +586,9 @@ impl DiagramTab {
                 self.edited = edited;
                 self.choices.insert(self.inside.clone(), target.clone());
                 let out = self.edit_inside(Some(top), &target, edits, registry, current);
-                // Not applied: nor is the answer, whose copy was not made.
-                if !out.iter().any(|o| matches!(o, Outcome::Apply { .. })) {
+                // Nothing changed: nor is there an answer, whose copy was
+                // not made.
+                if out.iter().all(|o| matches!(o, Outcome::Error(_))) && self.version == version {
                     self.choices.remove(&self.inside);
                 }
                 out
@@ -609,21 +644,13 @@ impl DiagramTab {
         };
         self.cache = None;
         self.choices.clear();
-        let text = top.to_json();
-        match check(&text, registry, self.folder.as_deref()) {
-            Ok(_) => vec![Outcome::Apply {
-                text,
-                notes: vec![note],
-            }],
-            Err(problem) => {
-                self.restore();
-                vec![Outcome::Error(format!("Not applied: {problem}"))]
-            }
-        }
+        let mut out = Vec::new();
+        self.settle(top, vec![note], registry, &mut out);
+        out
     }
 
     /// Undo what was remembered last, without a redo step: an edit that
-    /// did not apply.
+    /// could not be made.
     fn restore(&mut self) {
         if let Some(snap) = self.undo.pop() {
             self.edited = snap.edited;
@@ -682,14 +709,7 @@ impl DiagramTab {
             out.push(Outcome::Error(e));
             return out;
         }
-        let text = top.to_json();
-        match check(&text, registry, self.folder.as_deref()) {
-            Ok(_) => out.push(Outcome::Apply { text, notes }),
-            Err(problem) => {
-                self.restore();
-                out.push(Outcome::Error(format!("Not applied: {problem}")));
-            }
-        }
+        self.settle(top, notes, registry, &mut out);
         out
     }
 
@@ -699,30 +719,151 @@ impl DiagramTab {
         self.cache = Some(d);
     }
 
-    /// The model changed (opened or rebuilt): draw it afresh, dropping any
-    /// draft.
+    /// The run took the document, or another model was opened: draw it
+    /// afresh.
     pub fn reset(&mut self) {
-        self.draft = None;
+        self.document = None;
+        self.run = None;
+        self.run_edited.clone_from(&self.edited);
+        self.changed();
+    }
+
+    /// The document changed: what was worked out from it is not its any
+    /// more.
+    fn changed(&mut self) {
+        self.version += 1;
         self.cache = None;
+        self.inside_cache = None;
     }
 
-    /// Check the draft again, what it may read having changed: the model
-    /// to open if it loads now.
-    pub fn check_again(&mut self, registry: &Registry) -> Option<Outcome> {
-        let (file, _) = self.draft.take()?;
+    /// Check the document again, what it may read having changed.
+    pub fn check_again(
+        &mut self,
+        registry: &Registry,
+        current: &dyn Fn() -> Result<String, String>,
+    ) -> Vec<Outcome> {
         let mut out = Vec::new();
-        self.rebuild(file, Vec::new(), registry, &mut out);
-        out.pop()
+        if self.document.is_some() {
+            match self.base(current) {
+                Ok(file) => self.settle(file, Vec::new(), registry, &mut out),
+                Err(e) => out.push(Outcome::Error(e)),
+            }
+        }
+        out
     }
 
-    /// The edited file that does not load yet, if any.
-    pub fn draft_file(&self) -> Option<&ModelFile> {
-        self.draft.as_ref().map(|(f, _)| f)
+    /// Change the document by `edit`, a change the diagram has no edit for
+    /// (the update order, fusion, a schedule); it can be undone like one.
+    pub fn change_file(
+        &mut self,
+        edit: impl FnOnce(&mut ModelFile),
+        note: &str,
+        registry: &Registry,
+        current: &dyn Fn() -> Result<String, String>,
+    ) -> Vec<Outcome> {
+        let mut file = match self.base(current) {
+            Ok(f) => f,
+            Err(e) => return vec![Outcome::Error(e)],
+        };
+        self.remember(file.clone());
+        edit(&mut file);
+        let mut out = Vec::new();
+        self.settle(file, vec![note.to_string()], registry, &mut out);
+        out
     }
 
-    /// The draft that does not load yet, if any.
-    pub fn draft_problem(&self) -> Option<&str> {
-        self.draft.as_ref().map(|(_, p)| p.as_str())
+    /// Back to the running version, dropping the edits it does not have;
+    /// Undo brings them back.
+    pub fn back_to_run(
+        &mut self,
+        current: &dyn Fn() -> Result<String, String>,
+    ) -> Result<(), String> {
+        if self.document.is_some() {
+            let file = self.base(current)?;
+            self.remember(file);
+            self.document = None;
+            if self.edited != self.run_edited {
+                self.edited.clone_from(&self.run_edited);
+                simsandbox_file::compose::set_edited(self.edited.clone());
+                self.choices.clear();
+            }
+            self.changed();
+        }
+        Ok(())
+    }
+
+    /// The document, while it is not the model running.
+    pub fn document(&self) -> Option<&Document> {
+        self.document.as_ref()
+    }
+
+    /// Why the document does not run, if it does not.
+    pub fn problem(&self) -> Option<&str> {
+        self.document.as_ref().map(|d| d.problem.as_str())
+    }
+
+    /// A value set on the running model goes into the document too, where
+    /// that has the same parameter (ADR 0125 point 5).
+    pub fn value_set(&mut self, key: &str, value: f64) {
+        let Some(d) = &mut self.document else {
+            return;
+        };
+        let to = match key.split_once('.') {
+            None => d.file.params.get_mut(key).map(|p| &mut p.value),
+            Some((block, param)) => {
+                let find = |f: &ModelFile| f.blocks.iter().find(|b| b.name == block).cloned();
+                let same = match (find(&d.file), find(&d.run)) {
+                    (Some(a), Some(b)) => same_unit(&a, &b, param),
+                    _ => false,
+                };
+                d.file
+                    .blocks
+                    .iter_mut()
+                    .find(|b| same && b.name == block)
+                    .and_then(|b| match b.params.get_mut(param) {
+                        Some(ParamValue::Number(v)) => Some(v),
+                        _ => None,
+                    })
+            }
+        };
+        if let Some(v) = to.filter(|v| **v != value) {
+            *v = value;
+            self.changed();
+        }
+    }
+
+    /// The used files edited here as they are on disk, before Save writes
+    /// them (for [`Self::saved`]).
+    pub fn on_disk(&self) -> (Edited, Edited) {
+        let disk = self
+            .edited
+            .keys()
+            .filter_map(|p| Some((p.clone(), std::fs::read_to_string(p).ok()?)))
+            .collect();
+        (self.edited.clone(), disk)
+    }
+
+    /// Save wrote the used files `written`, which were `disk` before:
+    /// earlier versions of the model, and the one running if it is not
+    /// what was saved, keep reading them as they were.
+    pub fn saved(&mut self, (written, disk): (Edited, Edited)) {
+        let keep = |e: &mut Edited| {
+            for (p, text) in &written {
+                match (e.get(p), disk.get(p)) {
+                    (Some(t), _) if t == text => {
+                        e.remove(p);
+                    }
+                    (None, Some(old)) if old != text => {
+                        e.insert(p.clone(), old.clone());
+                    }
+                    _ => {}
+                }
+            }
+        };
+        for s in self.undo.iter_mut().chain(&mut self.redo) {
+            keep(&mut s.edited);
+        }
+        keep(&mut self.run_edited);
     }
 
     /// Forget the edit history (a different model was opened).
@@ -755,31 +896,33 @@ impl DiagramTab {
     ) -> Vec<Outcome> {
         let mut out = Vec::new();
         let mut edits = Vec::new();
-        if let Some((_, problem)) = &self.draft {
+        if let Some(Document { problem, .. }) = &self.document {
             let mut revert = false;
             egui::Frame::new()
                 .fill(ui.visuals().warn_fg_color.gamma_multiply(0.15))
                 .inner_margin(6.0)
                 .show(ui, |ui| {
                     ui.horizontal_wrapped(|ui| {
-                        ui.colored_label(ui.visuals().warn_fg_color, "Not applied yet:");
+                        ui.colored_label(ui.visuals().warn_fg_color, "Not in the run yet:");
                         ui.label(problem);
-                        ui.weak("The run goes on with the last model that worked.");
+                        ui.weak("The run goes on with the last version that worked.");
                         revert = ui
-                            .button("Revert")
-                            .on_hover_text("Drop the edits since then")
+                            .button("Back to the running version")
+                            .on_hover_text("Drop the edits since then; Undo brings them back")
                             .clicked();
                     });
                 });
             if revert {
-                self.reset();
+                if let Err(e) = self.back_to_run(current) {
+                    out.push(Outcome::Error(e));
+                }
             }
         }
         if !self.inside.is_empty() {
             return self.show_inside(ui, model, registry, views.1, current);
         }
-        let source = match &self.draft {
-            Some((f, _)) => f,
+        let source = match &self.document {
+            Some(d) => &d.file,
             None => &model.file,
         };
         if self.cache.as_ref().is_some_and(|d| d.scope != self.scope) {
@@ -803,14 +946,14 @@ impl DiagramTab {
         }
         let scope = self.scope.clone();
         let hide_data = !self.show_data;
-        let draft = self.draft.is_some();
+        let waits = self.document.is_some();
         let expanded = self.expanded.clone();
         let folder = self.folder.clone();
         let problems = self.view_problems.clone();
         let built = self.cache.get_or_insert_with(|| {
             let mut d = Diagram::of(source, &scope, registry);
             let mut f = source.clone();
-            if !draft {
+            if !waits {
                 // The running model's filters and the open tiles.
                 f.controls.filters = model.filters.clone();
                 f.controls.views = views.0.to_vec();
@@ -823,7 +966,7 @@ impl DiagramTab {
                 f = simsandbox_session::observers::model_part(&f);
             }
             d.observe(&f, views.1);
-            if !draft && !hide_data {
+            if !waits && !hide_data {
                 d.mark_views(&problems);
             }
             // Uses expanded in place (ADR 0066 step 4d).
@@ -835,13 +978,13 @@ impl DiagramTab {
                 d.expand(&top, registry, &expanded);
             }
             // Wires held over each step (ADR 0002), of the running model.
-            if let Some(l) = model.labels.as_ref().filter(|_| !draft) {
+            if let Some(l) = model.labels.as_ref().filter(|_| !waits) {
                 d.mark_held(source, folder.as_deref(), &l.held);
             }
             d
         });
         // The running values on the nodes (ADR 0053).
-        if !draft {
+        if !waits {
             built.live_values(&model.params);
             built.live_activations(&self.activations);
         }
@@ -966,11 +1109,11 @@ impl DiagramTab {
                     out.push(Outcome::ShowView(k));
                     continue;
                 }
-                // While edits wait as a draft, values go into it: the
-                // running model may not have the block yet. Inside a
+                // While the document is not the one running, values go into
+                // it, and into the run where that has them. Inside a
                 // subsystem a value is every use's default, in the file.
                 Request::SetValue { key, value } => {
-                    let in_file = self.draft.is_some() || self.scope != Scope::Model;
+                    let in_file = self.document.is_some() || self.scope != Scope::Model;
                     match (in_file, key.split_once('.')) {
                         (true, Some((block, param))) => edits.push(Edit::SetParam {
                             block: block.into(),
@@ -1107,16 +1250,21 @@ impl DiagramTab {
         out
     }
 
-    /// The file the canvas edits: the draft, or the running model.
-    fn base(&self, current: &dyn Fn() -> Result<String, String>) -> Result<ModelFile, String> {
-        match &self.draft {
-            Some((f, _)) => Ok(f.clone()),
-            None => current().and_then(|t| {
-                ModelFile::from_json(&t)
-                    .map(|(f, _)| f)
-                    .map_err(|e| e.to_string())
-            }),
-        }
+    /// The document, which edits change: the running model as it is now,
+    /// or, while they differ, the model as edited with what changed on the
+    /// running one since.
+    fn base(&mut self, current: &dyn Fn() -> Result<String, String>) -> Result<ModelFile, String> {
+        let (now, _) = ModelFile::from_json(&current()?).map_err(|e| e.to_string())?;
+        let file = match &mut self.document {
+            Some(d) => {
+                d.file = d.followed(&now);
+                d.run.clone_from(&now);
+                d.file.clone()
+            }
+            None => now.clone(),
+        };
+        self.run = Some(now);
+        Ok(file)
     }
 
     /// Keep `file` as it was before an edit, for undo.
@@ -1183,11 +1331,18 @@ impl DiagramTab {
             self.undo.push(here);
         }
         let next = canvas_state(&now, &snap.file);
+        // Nor does a copy made in this file outlive its undoing.
+        self.choices.retain(|_, t| {
+            t.file.is_some() || t.def.first().is_none_or(|d| next.models.contains_key(d))
+        });
         self.scope = snap.scope;
         self.cache = None;
-        self.canvas.selected = None;
+        // Inside a used model the names are its own.
+        if self.inside.is_empty() {
+            self.keep_selection(&next);
+        }
         let word = if back { "Undone" } else { "Redone" };
-        let kind = if self.draft.is_some() || files_changed {
+        let kind = if self.document.is_some() || files_changed {
             Change::Model
         } else {
             change(&now, &next)
@@ -1204,29 +1359,15 @@ impl DiagramTab {
                     notes: vec![word.into()],
                 });
             }
-            Change::Model => {
-                self.draft = None;
-                let text = next.to_json();
-                match check(&text, registry, self.folder.as_deref()) {
-                    Ok(_) => out.push(Outcome::Apply {
-                        text,
-                        notes: vec![word.into()],
-                    }),
-                    Err(problem) => {
-                        let mut next = next;
-                        next.folder = self.folder.clone();
-                        self.draft = Some((next, problem));
-                    }
-                }
-            }
+            Change::Model => self.settle(next, vec![word.into()], registry, &mut out),
         }
         out
     }
 
     /// Turn the canvas's edits into outcomes: moves are saved as they are;
     /// filter and view edits apply to the running model; other edits apply
-    /// if the result loads, else they become the draft. Each batch can be
-    /// undone.
+    /// if the result loads, else they stay in the document. Each batch can
+    /// be undone.
     pub fn handle(
         &mut self,
         edits: Vec<Edit>,
@@ -1307,7 +1448,7 @@ impl DiagramTab {
         let (moves, rest): (Vec<Edit>, Vec<Edit>) = edits
             .into_iter()
             .partition(|e| matches!(e, Edit::Move { .. } | Edit::ShowPorts { .. }));
-        if self.draft.is_some() || rest.iter().any(Edit::changes_model) {
+        if self.document.is_some() || rest.iter().any(Edit::changes_model) {
             self.rebuild(
                 base,
                 moves.into_iter().chain(rest).collect(),
@@ -1386,8 +1527,7 @@ impl DiagramTab {
         out
     }
 
-    /// Apply edits that change the model to `file`: open it if it loads,
-    /// else keep it as the draft.
+    /// Apply edits that change the model to `file`, the document.
     fn rebuild(
         &mut self,
         mut file: ModelFile,
@@ -1396,7 +1536,7 @@ impl DiagramTab {
         out: &mut Vec<Outcome>,
     ) {
         let scope = self.scope.clone();
-        let had_draft = self.draft.take().is_some() || changes.is_empty();
+        let before = file.clone();
         // Fix where every node of this level is, so the layout does not
         // jump.
         for n in Diagram::of(&file, &scope, registry).nodes {
@@ -1415,13 +1555,45 @@ impl DiagramTab {
                 Err(err) => out.push(Outcome::Error(err)),
             }
         }
-        // Nothing applied (and nothing waiting): no restart, no undo step.
-        if notes.is_empty() && !had_draft {
+        // Nothing applied: no restart, no undo step.
+        if notes.is_empty() {
             self.undo.pop();
             return;
         }
-        // The selection stays while every block in it is still there (a
-        // value, a setting, a study's sample or an offered output changed).
+        // Values are no undo step, as those of the running model are not.
+        let moved = changes.iter().any(|e| matches!(e, Edit::Move { .. }));
+        if !moved && change(&file, &canvas_state(&file, &before)) == Change::Layout {
+            self.undo.pop();
+        }
+        // They go into the run too, where it has the same parameter.
+        if let (Some(d), Scope::Model) = (&self.document, &scope) {
+            for e in &changes {
+                if let Edit::SetParam {
+                    block,
+                    param,
+                    value,
+                } = e
+                {
+                    let find = |f: &ModelFile| f.blocks.iter().find(|b| &b.name == block).cloned();
+                    if let (Some(a), Some(b)) = (find(&file), find(&d.run)) {
+                        let number = matches!(b.params.get(param), Some(ParamValue::Number(_)));
+                        if number && same_unit(&a, &b, param) {
+                            out.push(Outcome::SetValue {
+                                key: format!("{block}.{param}"),
+                                value: *value,
+                            });
+                        }
+                    }
+                }
+            }
+        }
+        self.keep_selection(&file);
+        self.settle(file, notes, registry, out);
+    }
+
+    /// The selection stays while every block in it is still there (a value,
+    /// a setting, a study's sample or an offered output changed).
+    fn keep_selection(&mut self, file: &ModelFile) {
         let kept = self.canvas.selected.as_ref().is_none_or(|sel| {
             sel.blocks()
                 .iter()
@@ -1435,30 +1607,59 @@ impl DiagramTab {
         {
             self.canvas.selected = None;
         }
-        self.cache = None;
-        let text = file.to_json();
-        // A formula or parameter that does not work is refused, not kept
-        // as a draft (ADR 0056): it is a typo to fix where it was typed.
-        let refused = !had_draft
-            && changes.iter().all(|e| {
-                matches!(
-                    e,
-                    Edit::SetFormula { .. } | Edit::DeclareParam { .. } | Edit::RemoveParam { .. }
-                )
+    }
+
+    /// Make `file` the document. If it works the run takes it; if it is
+    /// what runs already (an edit undone), the run goes on; else it is kept
+    /// apart, with why.
+    fn settle(
+        &mut self,
+        mut file: ModelFile,
+        notes: Vec<String>,
+        registry: &Registry,
+        out: &mut Vec<Outcome>,
+    ) {
+        let run = self.run.take().unwrap_or_default();
+        file.folder.clone_from(&run.folder);
+        self.changed();
+        if self.document.is_some() && self.edited == self.run_edited && same_model(&run, &file) {
+            self.document = None;
+            out.push(Outcome::Layout(Box::new(file.clone())));
+            out.push(Outcome::Data {
+                filters: file.controls.filters,
+                views: file.controls.views,
+                probes: file.controls.probes,
+                recorder: file.controls.recorder,
+                notes,
             });
+            return;
+        }
+        let text = file.to_json();
         match check(&text, registry, self.folder.as_deref()) {
-            Ok(_) => out.push(Outcome::Apply { text, notes }),
-            Err(problem) if refused => {
-                self.undo.pop();
-                out.push(Outcome::Error(format!("Not applied: {problem}")));
+            Ok(_) => {
+                self.document = None;
+                out.push(Outcome::Apply { text, notes });
             }
             Err(problem) => {
-                let mut file = file;
-                file.folder = self.folder.clone();
-                self.draft = Some((file, problem));
+                file.folder.clone_from(&self.folder);
+                self.document = Some(Document { file, problem, run });
             }
         }
     }
+}
+
+/// Whether two files are the same model, apart from places and the data
+/// layer, and from what only says how it is shown (open nodes, pins, the
+/// arrangement).
+fn same_model(run: &ModelFile, file: &ModelFile) -> bool {
+    let mut f = file.clone();
+    let (c, r) = (&mut f.controls, &run.controls);
+    c.open.clone_from(&r.open);
+    c.expand.clone_from(&r.expand);
+    c.params.clone_from(&r.params);
+    c.layout.clone_from(&r.layout);
+    c.speed = r.speed;
+    change(run, &f) != Change::Model
 }
 
 /// Whether an edited model builds, as opening it would (ADR 0071): its

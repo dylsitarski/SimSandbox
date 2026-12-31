@@ -58,15 +58,67 @@ impl SimApp {
         (!b.contains(':')).then(|| format!("{}/{b}", self.diagram.inside.join("/")))
     }
 
+    /// The model as edited (ADR 0125), which is the one running unless it
+    /// does not work.
+    pub(super) fn edited_file(&self) -> Option<Arc<ModelFile>> {
+        match self.diagram.document() {
+            Some(d) => Some(Arc::new(d.file.clone())),
+            None => Some(self.session.as_ref()?.model().file.clone().into()),
+        }
+    }
+
+    /// Forget what was worked out from an earlier version of the document.
+    pub(super) fn follow_document(&mut self) {
+        if self.document_seen != self.diagram.version {
+            self.document_seen = self.diagram.version;
+            self.level = None;
+            self.definition = None;
+        }
+    }
+
+    /// `block`'s definition as edited, when that is not the running one:
+    /// the document's entry, with the run's values where it has them.
+    pub(super) fn edited_definition(&mut self, block: &str) -> Option<serde_json::Value> {
+        self.follow_document();
+        let top = self.diagram.document()?.file.clone();
+        let entry = self.entry_of(block)?;
+        let (path, _) = split(block);
+        let mut folder = self.diagram.folder.clone();
+        let mut written = None;
+        if !path.is_empty() {
+            let (file, target) =
+                simsandbox_session::edit_use::level_at(&top, folder.as_deref(), &path).ok()?;
+            folder = file.folder;
+            written = Some(simsandbox_session::definition::written_in(
+                &top,
+                &path.join("/"),
+                &target,
+            ));
+        }
+        let name = block.to_string();
+        let mut d = self
+            .session
+            .as_ref()?
+            .call(move |s, _| {
+                simsandbox_session::definition::edited(s, &name, &entry, folder.as_deref())
+            })
+            .ok()?;
+        if let Some(w) = written {
+            d["written"] = w;
+        }
+        Some(d)
+    }
+
     /// The model used or studied at `path`, as written, with the folder
-    /// its files are found from; read again when the model is rebuilt.
+    /// its files are found from; read again when the model changes.
     pub(super) fn level(&mut self, path: &[String]) -> Option<Arc<ModelFile>> {
+        self.follow_document();
         if let Some((_, file)) = self.level.as_ref().filter(|(p, _)| p == path) {
             return Some(file.clone());
         }
-        let top = self.session.as_ref()?.model();
+        let top = self.edited_file()?;
         let (file, _) =
-            simsandbox_session::edit_use::level_at(&top.file, self.diagram.folder.as_deref(), path)
+            simsandbox_session::edit_use::level_at(&top, self.diagram.folder.as_deref(), path)
                 .ok()?;
         let file = Arc::new(file);
         self.level = Some((path.to_vec(), file.clone()));
@@ -77,8 +129,8 @@ impl SimApp {
     pub(super) fn entry_of(&mut self, block: &str) -> Option<BlockEntry> {
         let (path, name) = split(block);
         if path.is_empty() {
-            let m = self.session.as_ref()?.model();
-            return m.file.blocks.iter().find(|b| b.name == name).cloned();
+            let file = self.edited_file()?;
+            return file.blocks.iter().find(|b| b.name == name).cloned();
         }
         let mut b = self
             .level(&path)?
@@ -95,8 +147,7 @@ impl SimApp {
     pub(super) fn diagram_of(&mut self, block: &str) -> Option<Diagram> {
         let (path, _) = split(block);
         if path.is_empty() {
-            let m = self.session.as_ref()?.model();
-            return Some(Diagram::new(&m.file, &self.registry));
+            return Some(Diagram::new(&*self.edited_file()?, &self.registry));
         }
         let file = self.level(&path)?;
         Some(simsandbox_core::reading::in_folder(
@@ -156,7 +207,7 @@ impl SimApp {
     }
 
     /// Carry out the edit question's answer, or drop the edits waiting for
-    /// it (`None`). Equations stay in their text unless they applied.
+    /// it (`None`). Equations then stay in their text.
     pub(super) fn edit_answered(&mut self, answer: Option<How>) {
         let waiting = self.editor.as_ref().is_some_and(|e| e.waiting);
         let Some(how) = answer else {
@@ -166,10 +217,9 @@ impl SimApp {
             }
             return;
         };
-        let before = self.error.take();
         self.through_diagram(|d, registry, current| d.answer_asked(how, registry, current));
         if waiting {
-            self.equations_settled(before);
+            self.equations_settled();
         }
     }
 
@@ -273,18 +323,19 @@ mod tests {
         let text = app.entry_of("car1/car").unwrap().equations.join("\n");
         let write = |app: &mut SimApp, text: &str| {
             app.editor = Some(Editor {
-                block: "car1/car".into(),
                 text: text.into(),
-                error: None,
-                waiting: false,
+                ..Editor::new("car1/car", &[])
             });
             app.apply_equations();
         };
-        // A mistake is shown at its line, before any question.
+        // A mistake is kept as typed, and shown at its line.
         write(&mut app, &text.replace("- c*v)", "- c*v"));
-        assert!(app.diagram.asking.is_none());
+        app.edit_answered(Some(How::LocalCopy));
         let e = app.editor.as_ref().unwrap().error.clone().unwrap();
         assert!(super::super::editors::error_at(&e).is_some(), "{e}");
+        assert!(app.diagram.problem().is_some() && app.error.is_none());
+        app.undo_step(true);
+        assert!(app.diagram.problem().is_none());
         // Cancelled: the text is still there, the model as it was.
         let better = text.replace("(F - c*v)/m", "(F - c*v - d*v)/m") + "\nparam d [N*s/m] = 7";
         write(&mut app, &better);
@@ -297,8 +348,9 @@ mod tests {
         app.edit_answered(None);
         assert_eq!(app.editor.as_ref().unwrap().text, better);
         assert_eq!(value(&app, "car1/car.d"), None);
-        // Equations the rest of the model does not take: said under the
-        // text, and the answer (a copy that was not made) asked for again.
+        // Equations the rest of the model does not take are kept in the
+        // copy, which others here do not use; undone, it is gone, and the
+        // question is asked again.
         write(
             &mut app,
             &text
@@ -306,8 +358,14 @@ mod tests {
                 .replace("(F", "(G"),
         );
         app.edit_answered(Some(How::LocalCopy));
-        assert!(app.editor.as_ref().unwrap().error.is_some());
-        assert!(app.diagram.choices.is_empty());
+        assert!(app.diagram.problem().is_some() && app.editor.is_none());
+        let shown = definitions(&mut app);
+        assert!(
+            shown.contains("input G [N]") && shown.contains("Not in the run yet"),
+            "{shown}"
+        );
+        app.undo_step(true);
+        assert!(app.diagram.problem().is_none() && app.diagram.choices.is_empty());
         assert!(app.error.is_none(), "{:?}", app.error);
         // A local copy: this use only.
         write(&mut app, &better);

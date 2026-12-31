@@ -15,12 +15,19 @@ use std::collections::HashMap;
 impl SimApp {
     /// The definition of `block`, read again when the file changes.
     pub(super) fn definition_of(&mut self, block: &str) -> Option<Value> {
+        self.follow_document();
         let live = self.session.as_ref()?;
         let m = live.model();
         if let Some((file, b, d)) = &self.definition {
             if *file == m.file && b == block {
                 return Some(d.clone());
             }
+        }
+        // As edited, where that is not what runs (ADR 0125).
+        if self.diagram.document().is_some() && !is_observer(block) {
+            let d = self.edited_definition(block)?;
+            self.definition = Some((m.file.clone(), block.to_string(), d.clone()));
+            return Some(d);
         }
         let name = block.to_string();
         let d = live
@@ -35,6 +42,23 @@ impl SimApp {
         // What is selected: a block, a view, or nothing, which shows the
         // model itself (ADR 0118 point 4).
         self.follow_canvas();
+        // Leaving a block's equations for another's: they are taken.
+        let shown = self.defined_block();
+        if self
+            .editor
+            .as_ref()
+            .is_some_and(|e| Some(&e.block) != shown.as_ref())
+        {
+            self.leave_equations();
+        }
+        // The model as edited is not the one running: why.
+        if let Some(p) = self.diagram.problem() {
+            ui.horizontal_wrapped(|ui| {
+                ui.colored_label(ui.visuals().warn_fg_color, "Not in the run yet:");
+                ui.label(p);
+            });
+            ui.separator();
+        }
         let top = self.diagram.inside.is_empty();
         let selected = self.diagram.canvas.selected.clone();
         let view = self.inspected_view.filter(|_| {
@@ -77,13 +101,7 @@ impl SimApp {
             return;
         }
         let Some(d) = self.definition_of(&block) else {
-            let shown = egui::ScrollArea::vertical()
-                .id_salt("definitions")
-                .show(ui, |ui| self.draft_definition(ui, &block))
-                .inner;
-            if !shown {
-                ui.weak(format!("{block} is not in the running model"));
-            }
+            ui.weak(format!("{block} is not in the model"));
             return;
         };
         // ADR 0118 point 2: what it does, its type's editor, then its
@@ -373,14 +391,7 @@ impl SimApp {
                 .on_hover_text("Change the equations as text, here")
                 .clicked()
             {
-                if let Some(b) = self.entry_of(block) {
-                    self.editor = Some(super::editors::Editor {
-                        block: block.to_string(),
-                        text: b.equations.join("\n"),
-                        error: None,
-                        waiting: false,
-                    });
-                }
+                self.open_equations(block);
             }
         });
         let lines: Vec<Value> = d["lines"].as_array().cloned().unwrap_or_default();
@@ -426,7 +437,7 @@ impl SimApp {
 
     /// A mechanism (ADR 0116, ADR 0119): its sketch, the selected body's or
     /// joint's settings and ports under it (the mechanism's own with
-    /// nothing selected), with why a change waits as a draft.
+    /// nothing selected).
     fn bodies_definition(&mut self, ui: &mut egui::Ui, block: &str, d: &Value) {
         let open = self
             .mech_open
@@ -580,14 +591,6 @@ impl SimApp {
                 // What is selected, or the mechanism itself (ADR 0119).
                 let part = open.filter(|p| p.row() < sk.bodies.len());
                 ui.separator();
-                // A change waiting as a draft: why it does not load.
-                if let Some(p) = self.diagram.draft_problem().filter(|_| {
-                    self.diagram
-                        .draft_file()
-                        .is_some_and(|f| f.blocks.iter().any(|b| b.name == block))
-                }) {
-                    ui.colored_label(ui.visuals().error_fg_color, format!("Not applied: {p}"));
-                }
                 self.part_panel(ui, block, part, &sk, &ports, &states);
             }
             Err(_) => {
@@ -771,11 +774,10 @@ impl SimApp {
         let Some(b) = self.entry_of(block) else {
             return;
         };
-        let Some(m) = self.session.as_ref().map(Live::model) else {
+        let Some(file) = self.edited_file() else {
             return;
         };
-        let keys = self.study_keys(&m.file, block);
-        drop(m);
+        let keys = self.study_keys(&file, block);
         for e in study_fields(ui, &b, &mut self.param_edits, &keys) {
             self.edit_block(block, e);
         }

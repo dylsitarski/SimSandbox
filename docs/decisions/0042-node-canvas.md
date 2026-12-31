@@ -1,6 +1,6 @@
 # 0042 — The node canvas, and starting from a reached state
 
-- **Status:** Accepted; `at` replaced by [0052](0052-canvas-for-every-node-place.md), undo added by [0050](0050-data-layer-and-canvas-undo.md), a double-click amended by [0118](0118-definitions-is-the-block-editor.md)
+- **Status:** Accepted; `at` replaced by [0052](0052-canvas-for-every-node-place.md), undo added by [0050](0050-data-layer-and-canvas-undo.md), a double-click amended by [0118](0118-definitions-is-the-block-editor.md), drafts replaced by the document of [0125](0125-edits-are-kept-the-run-follows.md)
 - **Date:** 2026-10-22
 
 ## Context

@@ -1,6 +1,6 @@
 //! What the open model may read (ADR 0092): its project folder, and the
 //! folders the person allowed. A model naming a file elsewhere is not
-//! opened (or its edit waits as a draft) until they answer; what they
+//! opened (or its edit waits) until they answer; what they
 //! allow is kept in the app's settings, never in the model's file.
 
 use super::*;
@@ -44,13 +44,9 @@ impl SimApp {
                 self.error = None;
                 self.proceed(ctx, Discard::OpenPath(path));
             }
-            // A change waiting as a draft may load now.
+            // The edited model may work now.
             None => {
-                let outcome = self.diagram.check_again(&self.registry);
-                let model = self.session.as_ref().map(Live::model);
-                if let (Some(o), Some(m)) = (outcome, model) {
-                    self.diagram_outcomes(&m, vec![o]);
-                }
+                self.through_diagram(|d, registry, current| d.check_again(registry, current));
             }
         }
     }

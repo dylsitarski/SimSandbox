@@ -626,9 +626,9 @@ mod tests {
             },
         );
         assert!(
-            app.diagram.draft_problem().is_none(),
+            app.diagram.problem().is_none(),
             "{:?}",
-            app.diagram.draft_problem()
+            app.diagram.problem()
         );
         assert!(params(&app).contains(&"cartpole.rail_damping".to_string()));
         let m = app.session.as_ref().unwrap().model();
@@ -668,9 +668,9 @@ mod tests {
                 },
             );
             assert!(
-                app.diagram.draft_problem().is_none(),
+                app.diagram.problem().is_none(),
                 "{:?}",
-                app.diagram.draft_problem()
+                app.diagram.problem()
             );
             assert_eq!(text(&entry(&app).bodies[1], "parent"), to);
         }
@@ -695,9 +695,9 @@ mod tests {
         );
         assert_eq!(entry(&app).bodies.len(), 2);
         assert!(
-            app.diagram.draft_problem().is_none(),
+            app.diagram.problem().is_none(),
             "{:?}",
-            app.diagram.draft_problem()
+            app.diagram.problem()
         );
     }
 
@@ -714,7 +714,7 @@ mod tests {
                 value: "fixed".into(),
             },
         );
-        let problem = app.diagram.draft_problem().unwrap();
+        let problem = app.diagram.problem().unwrap();
         assert!(problem.contains("bodies[0].damping"), "{problem}");
         assert_eq!(text(&entry(&app).bodies[0], "kind"), "prismatic");
         // The pole's loads are parameters a wire drives (ADR 0106): the
@@ -735,7 +735,7 @@ mod tests {
         let mut app = cartpole();
         // Moving a body above its parent is refused at the row.
         edit(&mut app, RowsEdit::Move { row: 1, up: true });
-        let problem = app.diagram.draft_problem().unwrap();
+        let problem = app.diagram.problem().unwrap();
         assert!(problem.contains("bodies[0].parent"), "{problem}");
     }
 }

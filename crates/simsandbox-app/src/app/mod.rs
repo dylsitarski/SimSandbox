@@ -195,6 +195,10 @@ pub struct SimApp {
     pending: HashMap<String, f64>,
     /// Equations being edited as text, in Definitions.
     editor: Option<Editor>,
+    /// Why the document does not run, as last said in the log.
+    waits_for: Option<String>,
+    /// The document's version `level` and `definition` are of.
+    document_seen: u64,
     /// The definition the Definitions pane shows, with the file and block
     /// it was read for (ADR 0108).
     definition: Option<(simsandbox_file::ModelFile, String, serde_json::Value)>,
@@ -318,6 +322,8 @@ impl SimApp {
             add_views_asked: false,
             pending: HashMap::new(),
             editor: None,
+            waits_for: None,
+            document_seen: 0,
             wire_offer: None,
             definition: None,
             level: None,
@@ -593,7 +599,7 @@ impl SimApp {
             Pane::Overview => "Overview".into(),
             Pane::Controls => "Controls".into(),
             Pane::Definitions => "Definitions".into(),
-            Pane::Diagram => match self.diagram.draft_problem() {
+            Pane::Diagram => match self.diagram.problem() {
                 Some(_) => "Diagram ⚠".into(),
                 None => "Diagram".into(),
             },

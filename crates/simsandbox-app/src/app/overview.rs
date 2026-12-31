@@ -75,6 +75,10 @@ impl SimApp {
 
     /// The Overview tab.
     pub(super) fn overview_tab(&mut self, ui: &mut egui::Ui) {
+        if self.diagram.problem().is_some() {
+            ui.weak("The model as it runs: the edits not in the run yet are on the Diagram and in Definitions");
+            ui.separator();
+        }
         let Some(card) = self.overview_card() else {
             return;
         };

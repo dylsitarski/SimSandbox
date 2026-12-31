@@ -56,10 +56,8 @@ fn saving_an_example_then_reopening_it_keeps_the_path() {
 
 fn editor(block: &str, text: &str) -> Option<Editor> {
     Some(Editor {
-        block: block.to_string(),
         text: text.into(),
-        error: None,
-        waiting: false,
+        ..Editor::new(block, &[])
     })
 }
 
@@ -253,10 +251,20 @@ fn agent_blocks_change_their_update_order() {
     assert!(app.error.is_none(), "{:?}", app.error);
     let m = app.session.as_ref().unwrap().model();
     assert_eq!(m.file.blocks[1].update.as_deref(), Some("synchronous"));
-    // An unknown order is refused, naming where it is written.
+    // An unknown order is kept, naming where it is written, while the run
+    // goes on; it can be undone, as the first change can.
     app.rebuild(|f| f.blocks[1].update = Some("bogus".into()), "changed");
-    let err = app.error.clone().unwrap();
-    assert!(err.contains("blocks[1].update"), "{err}");
+    let problem = app.diagram.problem().unwrap();
+    assert!(problem.contains("blocks[1].update"), "{problem}");
+    let order = |app: &SimApp| {
+        let m = app.session.as_ref().unwrap().model();
+        m.file.blocks[1].update.clone()
+    };
+    assert_eq!(order(&app).as_deref(), Some("synchronous"));
+    app.undo_step(true);
+    assert!(app.diagram.problem().is_none());
+    app.undo_step(true);
+    assert_ne!(order(&app).as_deref(), Some("synchronous"));
 }
 
 #[test]
@@ -525,7 +533,7 @@ fn blocks_added_on_the_diagram_are_set_in_definitions_before_they_run() {
         };
         app.edit_at(Scope::Model, add);
     }
-    assert!(app.diagram.draft_problem().is_some());
+    assert!(app.diagram.problem().is_some());
     // Its units and the new pendulum's values go into the draft.
     app.edit_at(
         Scope::Model,
@@ -543,7 +551,7 @@ fn blocks_added_on_the_diagram_are_set_in_definitions_before_they_run() {
             value: 2.0,
         },
     );
-    let draft = app.diagram.draft_file().unwrap();
+    let draft = &app.diagram.document().unwrap().file;
     let block = |name: &str| draft.blocks.iter().find(|b| b.name == name).unwrap();
     assert_eq!(block("convert1").settings["from"], "km/h");
     assert_eq!(
@@ -640,16 +648,19 @@ fn values_take_formulas_and_the_model_declares_parameters() {
     type_in(&mut app, "leader.T", Typed::Formula("tau / 2".into()));
     let t = row(&app, "leader.T");
     assert_eq!((t.value, t.formula.as_deref()), (4.0, Some("tau / 2")));
-    // A formula that does not work is refused; the model stays.
+    // A formula that does not work is kept, with why (ADR 0125); the run
+    // goes on with the one before, and Definitions shows the one typed.
     type_in(&mut app, "leader.T", Typed::Formula("kp".into()));
-    assert!(app.error.as_deref().unwrap().starts_with("Not applied"));
+    assert!(app.diagram.problem().is_some() && app.error.is_none());
     type_in(&mut app, "leader.T", Typed::Formula("nope".into()));
-    assert!(app.error.as_deref().unwrap().contains("nope"));
-    assert!(
-        app.diagram.draft_problem().is_none(),
-        "{:?}",
-        app.diagram.draft_problem()
-    );
+    assert!(app.diagram.problem().unwrap().contains("nope"));
+    assert_eq!(row(&app, "leader.T").formula.as_deref(), Some("tau / 2"));
+    app.select("leader");
+    let shown = painted(&mut app, |app, ui| app.definitions_tab(ui));
+    assert!(shown.contains("= nope"), "{shown}");
+    app.undo_step(true);
+    app.undo_step(true);
+    assert!(app.diagram.problem().is_none());
     assert_eq!(row(&app, "leader.T").formula.as_deref(), Some("tau / 2"));
     // A use's own value takes a formula too; the model's parameters and
     // values inside uses stay numbers.
@@ -659,14 +670,16 @@ fn values_take_formulas_and_the_model_declares_parameters() {
     assert!(app.error.as_deref().unwrap().contains("is a number"));
     type_in(&mut app, "car1/car.c", Typed::Formula("kp".into()));
     assert!(app.error.as_deref().unwrap().contains("open the subsystem"));
-    // A parameter a formula reads cannot go.
+    app.error = None;
+    // A parameter a formula reads goes too: the model waits for the
+    // formula, which a number replaces.
     app.edit_at(Scope::Model, Edit::RemoveParam { name: "tau".into() });
-    assert!(app.error.take().is_some());
-    // A number replaces the formula; then the parameter can go.
+    assert!(app.diagram.problem().unwrap().contains("tau"));
+    assert_eq!(row(&app, "tau").value, 8.0);
     type_in(&mut app, "leader.T", Typed::Number(6.0));
+    assert!(app.diagram.problem().is_none());
     let t = row(&app, "leader.T");
     assert_eq!((t.value, t.formula), (6.0, None));
-    app.edit_at(Scope::Model, Edit::RemoveParam { name: "tau".into() });
     let m = app.session.as_ref().unwrap().model();
     assert!(m.params.iter().all(|r| r.key != "tau"));
 }
@@ -767,8 +780,7 @@ fn equations_are_edited_in_place_in_definitions() {
     app.editor = editor("ecosystem", "dprey/dt = alpha*prey -");
     let shown = painted(&mut app, |app, ui| app.definitions_tab(ui));
     for said in [
-        "Apply",
-        "Cancel",
+        "Show as a sheet",
         "How to write equations",
         "dprey/dt = alpha*prey -",
     ] {
@@ -781,6 +793,11 @@ fn equations_are_edited_in_place_in_definitions() {
     let shown = painted(&mut app, |app, ui| app.definitions_tab(ui));
     assert!(shown.contains("  1 | dprey/dt = alpha*prey -"), "{shown}");
     assert!(shown.contains('^'), "{shown}");
+    // Looked at again, the text the model has: with its mistake.
+    app.editor = None;
+    let shown = painted(&mut app, |app, ui| app.definitions_tab(ui));
+    assert!(shown.contains("dprey/dt = alpha*prey -"), "{shown}");
+    app.editor = editor("ecosystem", "");
     // Put right, it applies and the sheet is back.
     app.editor.as_mut().unwrap().text = "dprey/dt = alpha*prey - beta*prey*predators\n\
                                          dpredators/dt = delta*prey*predators - gamma*predators"
@@ -963,9 +980,10 @@ fn definitions_shows_the_model_a_view_or_a_draft() {
     );
     let name = app
         .diagram
-        .draft_file()
-        .and_then(|f| {
-            f.blocks
+        .document()
+        .and_then(|d| {
+            d.file
+                .blocks
                 .iter()
                 .find(|b| b.type_name == simsandbox_eq::convert::CONVERT)
         })
@@ -974,7 +992,7 @@ fn definitions_shows_the_model_a_view_or_a_draft() {
     app.select(&name);
     let draft = painted(&mut app, |app, ui| app.definitions_tab(ui));
     assert!(
-        draft.contains("not running yet") && draft.contains("waits for"),
+        draft.contains("Not in the run yet") && draft.contains("As edited"),
         "{draft}"
     );
 }
@@ -1046,7 +1064,7 @@ fn the_mechanism_editor_shows_the_selected_joint_or_body_or_itself() {
     canvas_edits(&mut app, vec![weld]);
     let refused = shows(&mut app, None);
     assert!(
-        refused.contains("Not applied") && refused.contains("bodies[0].damping"),
+        refused.contains("Not in the run yet") && refused.contains("bodies[0].damping"),
         "{refused}"
     );
 }
@@ -1249,12 +1267,12 @@ fn data_edits_apply_live_and_canvas_edits_undo() {
         }],
     );
     // Removing cruise leaves car.F open: a draft, the run goes on.
-    assert!(app.diagram.draft_problem().is_some());
+    assert!(app.diagram.problem().is_some());
     canvas_step(&mut app, true);
     assert!(
-        app.diagram.draft_problem().is_none(),
+        app.diagram.problem().is_none(),
         "{:?}",
-        app.diagram.draft_problem()
+        app.diagram.problem()
     );
     let live = app.session.as_ref().unwrap();
     assert!(live.model().file.blocks.iter().any(|b| b.name == "cruise"));
@@ -1380,9 +1398,9 @@ fn a_promoted_filter_becomes_a_block_feeding_the_model() {
     );
     assert!(app.error.is_none(), "{:?}", app.error);
     assert!(
-        app.diagram.draft_problem().is_none(),
+        app.diagram.problem().is_none(),
         "{:?}",
-        app.diagram.draft_problem()
+        app.diagram.problem()
     );
     let m = app.session.as_ref().unwrap().model();
     assert!(m.file.blocks.iter().any(|b| b.name == "push"));
@@ -1717,11 +1735,10 @@ fn canvas_edits_apply_when_the_model_loads_and_wait_as_a_draft_otherwise() {
     // Removing a wire leaves an input open: kept as a draft, the run
     // goes on.
     canvas_edits(&mut app, vec![Edit::Disconnect { to: "car.F".into() }]);
-    let problem = app.diagram.draft_problem().unwrap().to_string();
+    let problem = app.diagram.problem().unwrap().to_string();
     assert!(problem.contains("car.F"), "{problem}");
     assert!(app.session.as_ref().unwrap().status().time > 4.9);
-    // Wiring it again applies, restarting at t = 0
-    // with the parameter values and layout kept.
+    // Wiring it again is what runs already: the run goes on.
     canvas_edits(
         &mut app,
         vec![Edit::Connect {
@@ -1730,14 +1747,15 @@ fn canvas_edits_apply_when_the_model_loads_and_wait_as_a_draft_otherwise() {
         }],
     );
     assert!(
-        app.diagram.draft_problem().is_none(),
+        app.diagram.problem().is_none(),
         "{:?}",
-        app.diagram.draft_problem()
+        app.diagram.problem()
     );
     assert!(app.error.is_none(), "{:?}", app.error);
     let live = app.session.as_ref().unwrap();
+    live.sync();
     let m = live.model();
-    assert_eq!(live.status().time, 0.0);
+    assert!(live.status().time > 4.9);
     assert!(m
         .file
         .connections
@@ -1755,6 +1773,275 @@ fn canvas_edits_apply_when_the_model_loads_and_wait_as_a_draft_otherwise() {
     assert!(
         m.file.blocks.iter().all(|b| b.canvas.is_some()),
         "the layout is fixed"
+    );
+}
+
+/// `a.x -> b.u`, `b.y -> c.w`: three blocks of typed equations.
+const CHAIN: &str = r#"{"format": 1, "blocks": [
+    {"name": "a", "type": "eq.equations", "equations":
+        ["param k [1/s] = 1", "state x [m] = 1", "dx/dt = -k*x [m/s]"]},
+    {"name": "b", "type": "eq.equations", "equations":
+        ["input u [m]", "param g = 2", "y = g*u [m]"], "method": {"name": "evaluate"}},
+    {"name": "c", "type": "eq.equations", "equations":
+        ["input w [m]", "state z [m*s] = 0", "dz/dt = w [m]"]}],
+    "connections": [{"from": "a.x", "to": "b.u"}, {"from": "b.y", "to": "c.w"}]}"#;
+
+fn chain() -> SimApp {
+    let mut app = SimApp::new(None, None, None);
+    app.open_text("chain", CHAIN);
+    assert!(app.error.is_none(), "{:?}", app.error);
+    app.session.as_ref().unwrap().set_running(false);
+    app.mark_saved();
+    app
+}
+
+fn equations(block: &str, lines: &[&str]) -> Edit {
+    Edit::SetEquations {
+        block: block.into(),
+        equations: lines.iter().map(|l| l.to_string()).collect(),
+    }
+}
+
+fn wire(from: &str, to: &str) -> Edit {
+    Edit::Connect {
+        from: from.into(),
+        to: to.into(),
+    }
+}
+
+/// The model's blocks and wires as saved, places and order apart.
+fn model_of(app: &SimApp) -> (Vec<serde_json::Value>, Vec<serde_json::Value>, String) {
+    let v: serde_json::Value = serde_json::from_str(&app.saved_text().unwrap()).unwrap();
+    let mut blocks = v["blocks"].as_array().unwrap().clone();
+    for b in &mut blocks {
+        b.as_object_mut().unwrap().remove("canvas");
+    }
+    let mut wires = v["connections"].as_array().unwrap().clone();
+    wires.sort_by_key(|w| w.to_string());
+    (blocks, wires, v["params"].to_string())
+}
+
+#[test]
+fn edits_of_several_blocks_work_in_any_order() {
+    // ADR 0125: each of these alone stops the model from working; together
+    // they work, in whatever order they are made.
+    let formula = Edit::SetFormula {
+        block: "b".into(),
+        param: "g".into(),
+        formula: "2*gain".into(),
+    };
+    let declare = Edit::DeclareParam {
+        name: "gain".into(),
+        value: 3.0,
+        unit: String::new(),
+    };
+    let cases: Vec<(&str, Vec<Edit>)> = vec![
+        (
+            "an output renamed",
+            vec![
+                equations(
+                    "a",
+                    &[
+                        "param k [1/s] = 1",
+                        "state pos [m] = 1",
+                        "dpos/dt = -k*pos [m/s]",
+                    ],
+                ),
+                wire("a.pos", "b.u"),
+            ],
+        ),
+        (
+            "another unit, along the chain",
+            vec![
+                equations(
+                    "a",
+                    &[
+                        "param k [1/s] = 1",
+                        "state x [kg] = 1",
+                        "dx/dt = -k*x [kg/s]",
+                    ],
+                ),
+                equations("b", &["input u [kg]", "param g = 2", "y = g*u [kg]"]),
+                equations(
+                    "c",
+                    &["input w [kg]", "state z [kg*s] = 0", "dz/dt = w [kg]"],
+                ),
+            ],
+        ),
+        (
+            "an input added",
+            vec![
+                equations(
+                    "b",
+                    &[
+                        "input u [m]",
+                        "input v [m]",
+                        "param g = 2",
+                        "y = g*u + v [m]",
+                    ],
+                ),
+                wire("a.x", "b.v"),
+            ],
+        ),
+        ("a formula of a new parameter", vec![formula, declare]),
+        (
+            "a wire moved",
+            vec![
+                Edit::Disconnect { to: "c.w".into() },
+                equations("c", &["input u [m]", "state z [m*s] = 0", "dz/dt = u [m]"]),
+                wire("b.y", "c.u"),
+            ],
+        ),
+    ];
+    for (what, edits) in cases {
+        // A wire can only be drawn between ports of blocks there are: all
+        // these are, so every order can be made.
+        let mut orders = vec![(0..edits.len()).collect::<Vec<_>>()];
+        orders.push((0..edits.len()).rev().collect());
+        if edits.len() == 3 {
+            orders.extend([vec![1, 0, 2], vec![1, 2, 0], vec![0, 2, 1], vec![2, 0, 1]]);
+        }
+        let mut whole = chain();
+        let first = model_of(&whole);
+        canvas_edits(&mut whole, edits.clone());
+        assert!(
+            whole.diagram.problem().is_none(),
+            "{what}: {:?}",
+            whole.diagram.problem()
+        );
+        assert_ne!(model_of(&whole), first, "{what}");
+        let mut waited = 0;
+        for order in orders {
+            let mut app = chain();
+            let said = format!("{what}, {order:?}");
+            for k in &order {
+                app.edit_at(Scope::Model, edits[*k].clone());
+                assert!(app.error.is_none(), "{said}: {:?}", app.error);
+                waited += usize::from(app.diagram.problem().is_some());
+            }
+            assert!(
+                app.diagram.problem().is_none(),
+                "{said}: {:?}",
+                app.diagram.problem()
+            );
+            assert_eq!(model_of(&app), model_of(&whole), "{said}");
+            // The run has them, and each is a step of its own to undo.
+            let run = app.session.as_ref().unwrap().model().file.clone();
+            assert_eq!(
+                run.blocks[0].equations,
+                whole.session.as_ref().unwrap().model().file.blocks[0].equations
+            );
+            for _ in &order {
+                app.undo_step(true);
+            }
+            assert_eq!(model_of(&app), first, "{said}, undone");
+            assert!(app.diagram.problem().is_none());
+        }
+        assert!(waited > 0, "{what}: nothing had to wait");
+    }
+}
+
+#[test]
+fn unfinished_edits_are_never_lost() {
+    // ADR 0125: equations applied while other edits wait, values set on
+    // the run, Save, undo and going back to the running version.
+    let mut app = chain();
+    let live = app.session.as_ref().unwrap();
+    live.call(|s, _| s.run_until(1.0)).unwrap().unwrap();
+    app.edit_at(Scope::Model, Edit::Disconnect { to: "c.w".into() });
+    assert!(app.diagram.problem().is_some());
+    // Typed equations, with a mistake: both are kept.
+    app.editor = editor("b", "input u [m]\nparam g = 2\ny = g*u + [m]");
+    app.apply_equations();
+    assert!(app.editor.as_ref().unwrap().error.is_some());
+    let has = |app: &SimApp, wire: bool, line: &str| {
+        let (f, _) = simsandbox_file::ModelFile::from_json(&app.saved_text().unwrap()).unwrap();
+        assert_eq!(f.connections.iter().any(|c| c.to == "c.w"), wire);
+        assert!(
+            f.blocks[1].equations.iter().any(|l| l == line),
+            "{:?}",
+            f.blocks[1].equations
+        );
+    };
+    has(&app, false, "y = g*u + [m]");
+    // A value set on the run is the document's too; the run went on.
+    let set = |app: &mut SimApp, key: &str, v: f64| {
+        let m = app.session.as_ref().unwrap().model();
+        let r = m.params.iter().find(|r| r.key == key).unwrap().clone();
+        app.apply_changes(vec![(r, v)]);
+        app.session.as_ref().unwrap().sync();
+    };
+    set(&mut app, "a.k", 0.5);
+    let value = |app: &SimApp| app.diagram.document().unwrap().file.blocks[0].params["k"].number();
+    assert_eq!(value(&app), Some(0.5));
+    assert!(app.session.as_ref().unwrap().status().time > 0.9);
+    // And one typed on the canvas goes to the run.
+    app.edit_at(
+        Scope::Model,
+        Edit::SetParam {
+            block: "a".into(),
+            param: "k".into(),
+            value: 0.25,
+        },
+    );
+    app.session.as_ref().unwrap().sync();
+    let m = app.session.as_ref().unwrap().model();
+    assert_eq!(
+        m.params.iter().find(|r| r.key == "a.k").unwrap().value,
+        0.25
+    );
+    drop(m);
+    // Saved as it is, and nothing is unsaved then.
+    let dir = std::env::temp_dir().join(format!("simsandbox-waits-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    assert!(app.has_unsaved());
+    app.save_to(&dir.join("chain.ssbx.json"));
+    assert!(app.error.is_none(), "{:?}", app.error);
+    let saved = std::fs::read_to_string(dir.join("chain.ssbx.json")).unwrap();
+    assert!(
+        saved.contains("y = g*u + [m]") && !saved.contains("c.w"),
+        "{saved}"
+    );
+    assert!(!app.has_unsaved());
+    std::fs::remove_dir_all(&dir).unwrap();
+    // Back to the running version, which goes on; Undo brings them back.
+    app.through_diagram(|d, _, current| {
+        d.back_to_run(current).unwrap();
+        Vec::new()
+    });
+    assert!(app.diagram.problem().is_none());
+    has(&app, true, "y = g*u [m]");
+    app.undo_step(true);
+    has(&app, false, "y = g*u + [m]");
+    app.undo_step(true);
+    app.undo_step(true);
+    has(&app, true, "y = g*u [m]");
+    assert!(app.diagram.problem().is_none());
+    assert!(
+        app.session.as_ref().unwrap().status().time > 0.9,
+        "the run went on"
+    );
+}
+
+#[test]
+fn equations_left_by_picking_another_block_are_kept() {
+    let mut app = chain();
+    app.select("a");
+    let type_in = "param k [1/s] = 1\nstate p [m] = 1\ndp/dt = -k*p [m/s]";
+    let lines = app.entry_of("a").unwrap().equations;
+    app.editor = Some(Editor::new("a", &lines));
+    app.editor.as_mut().unwrap().text = type_in.into();
+    assert!(app.has_unsaved());
+    app.select("b");
+    painted(&mut app, |app, ui| app.definitions_tab(ui));
+    assert!(app.editor.is_none(), "taken");
+    assert_eq!(app.entry_of("a").unwrap().equations.join("\n"), type_in);
+    // The sheet shows them, and says that the run does not have them.
+    app.select("a");
+    let shown = painted(&mut app, |app, ui| app.definitions_tab(ui));
+    assert!(
+        shown.contains("dp/dt") && shown.contains("Not in the run yet"),
+        "{shown}"
     );
 }
 
@@ -1854,7 +2141,7 @@ fn conversions_change_their_units_from_the_panel() {
     // A different kind of quantity does not load: the edit waits as a
     // draft, and the running model stays.
     set(&mut app, "kg");
-    let problem = app.diagram.draft_problem().unwrap();
+    let problem = app.diagram.problem().unwrap();
     assert!(problem.contains("measure different things"), "{problem}");
     assert_eq!(unit(&app, "to"), "mm");
 }
@@ -1883,9 +2170,9 @@ fn a_file_reader_added_on_the_canvas_reads_from_the_models_folder() {
             at: [0.0, 0.0],
         },
     );
-    let problem = app.diagram.draft_problem().unwrap();
+    let problem = app.diagram.problem().unwrap();
     assert!(problem.contains("settings.file"), "{problem}");
-    let name = app.diagram.draft_file().unwrap().blocks[1].name.clone();
+    let name = app.diagram.document().unwrap().file.blocks[1].name.clone();
     app.edit_at(
         Scope::Model,
         Edit::SetSetting {
@@ -1895,9 +2182,9 @@ fn a_file_reader_added_on_the_canvas_reads_from_the_models_folder() {
         },
     );
     assert!(
-        app.diagram.draft_problem().is_none(),
+        app.diagram.problem().is_none(),
         "{:?}",
-        app.diagram.draft_problem()
+        app.diagram.problem()
     );
     let live = app.session.as_ref().unwrap();
     let key = format!("{name}.F");
@@ -2078,6 +2365,11 @@ fn a_used_model_is_edited_from_the_model_using_it() {
             start(&again)
         };
         assert_eq!(reopened, 5.0, "{how:?} reopened");
+        // Undone after saving, the model is as it was before, and the
+        // used file on disk has yet to follow (ADR 0125).
+        canvas_step(&mut app, true);
+        assert_eq!(start(&app), 0.0, "{how:?} undone after saving");
+        assert!(app.has_unsaved(), "{how:?}");
         // Back to the start for the next answer.
         write("hold.ssbx.json", serde_json::from_str(&hold).unwrap());
         write(
@@ -2849,14 +3141,14 @@ fn a_model_reading_outside_its_folder_asks_first() {
             text: "../other/wind.csv".into(),
         },
     );
-    assert!(app.diagram.draft_problem().is_some());
+    assert!(app.diagram.problem().is_some());
     app.ask_after_edits();
     assert!(matches!(
         app.modal,
         Some(Modal::AllowReading { open: None, .. })
     ));
     app.answer_reading(&ctx, true);
-    assert_eq!(app.diagram.draft_problem(), None);
+    assert_eq!(app.diagram.problem(), None);
     assert!(app.saved_text().unwrap().contains("../other/wind.csv"));
     std::fs::remove_dir_all(&root).ok();
 }

@@ -1,5 +1,5 @@
 //! Values shown and set: the Controls (ADR 0053); in Definitions, a
-//! block's intent and parameters, the model's own definition, a draft's,
+//! block's intent and parameters, the model's own definition,
 //! and a selection of several blocks or of a block inside a used model or
 //! a study (ADR 0118); what a study can vary (ADR 0070); and applying what
 //! they change to the running model. (Before ADR 0118 point 6, the
@@ -41,8 +41,12 @@ macro_rules! edits {
 mod intent;
 
 impl SimApp {
-    /// Apply typed or dragged parameter values to the running model.
-    pub(super) fn apply_changes(&self, changes: Vec<(ParamRow, f64)>) {
+    /// Apply typed or dragged parameter values to the running model, and to
+    /// the document where it differs (ADR 0125).
+    pub(super) fn apply_changes(&mut self, changes: Vec<(ParamRow, f64)>) {
+        for (row, v) in &changes {
+            self.diagram.value_set(&row.key, *v);
+        }
         let Some(live) = self.session.as_ref() else {
             return;
         };
@@ -265,7 +269,7 @@ impl SimApp {
     }
 
     /// The blocks picked: their values and forms, from the running model,
-    /// the diagram's draft or the used model they are inside.
+    /// the model as edited or the used model they are inside.
     fn selected_section(
         &mut self,
         ui: &mut egui::Ui,
@@ -280,7 +284,7 @@ impl SimApp {
             [(None, name)] => format!("Selected: {name}"),
             many => format!("Selected: {} blocks", many.len()),
         };
-        let draft = self.diagram.draft_file().cloned();
+        let edited = self.diagram.document().map(|d| d.file.clone());
         egui::CollapsingHeader::new(egui::RichText::new(title).strong())
             .id_salt("selected")
             .default_open(true)
@@ -290,8 +294,9 @@ impl SimApp {
                     if picked.len() > 1 {
                         ui.strong(name);
                     }
-                    let running = block_entry(&m.file, scope.as_deref(), name);
-                    let drafted = draft
+                    let waits = scope.is_none() && self.waits(name);
+                    let running = block_entry(&m.file, scope.as_deref(), name).filter(|_| !waits);
+                    let drafted = edited
                         .as_ref()
                         .and_then(|f| block_entry(f, scope.as_deref(), name));
                     let mut shown = false;
@@ -343,12 +348,18 @@ impl SimApp {
                         shown |= b.type_name == simsandbox_eq::convert::CONVERT
                             || b.type_name == simsandbox_eq::file_input::FILE
                             || b.type_name == simsandbox_file::STUDY;
-                    } else if let (Some(b), Some(f)) = (drafted, &draft) {
-                        ui.weak("Not in the running model yet: it joins when the model loads")
-                            .on_hover_text(self.diagram.draft_problem().unwrap_or_default());
+                    } else if let (Some(b), Some(f)) = (drafted, &edited) {
+                        ui.weak("As edited: the run has it once the model works")
+                            .on_hover_text(self.diagram.problem().unwrap_or_default());
                         let d = Diagram::of(f, &at, &self.registry);
                         if let Some(n) = d.nodes.iter().find(|n| n.name == *name) {
-                            for e in draft_rows(ui, n, &mut self.param_edits, &mut self.error) {
+                            for e in edited_rows(
+                                ui,
+                                b,
+                                &n.values,
+                                &mut self.param_edits,
+                                &mut self.error,
+                            ) {
                                 c.canvas.push((at.clone(), e));
                             }
                         }
@@ -405,11 +416,34 @@ impl SimApp {
                 c.canvas.push((Scope::Model, e));
             }
         }
+        // Declared or removed by edits the run does not have (ADR 0125).
+        let edited = self.diagram.document().map(|d| d.file.params.clone());
+        let there = |r: &ParamRow| {
+            !m.file.params.contains_key(&r.key)
+                || edited.as_ref().is_none_or(|p| p.contains_key(&r.key))
+        };
+        for (name, p) in edited.iter().flatten() {
+            if m.file.params.contains_key(name) {
+                continue;
+            }
+            ui.horizontal(|ui| {
+                ui.label(format!("{name} = {} {}", format_value(p.value), p.unit));
+                ui.weak("not in the run yet");
+                if ui
+                    .small_button("×")
+                    .on_hover_text("Remove this parameter")
+                    .clicked()
+                {
+                    c.canvas
+                        .push((Scope::Model, Edit::RemoveParam { name: name.clone() }));
+                }
+            });
+        }
         egui::Grid::new("model")
             .num_columns(4)
             .spacing([6.0, 4.0])
             .show(ui, |ui| {
-                for row in &o.model {
+                for row in o.model.iter().filter(|r| there(r)) {
                     let used = o.used_by.get(&row.key);
                     param_row(ui, m, row, Place::Tree, used, edits!(self, c));
                 }
@@ -477,36 +511,31 @@ impl SimApp {
         self.apply_collected(c);
     }
 
-    /// A block added on the diagram that waits, as a draft, for the model
-    /// to load (ADR 0118 point 4): why, and its values.
-    pub(super) fn draft_definition(&mut self, ui: &mut egui::Ui, name: &str) -> bool {
-        let Some(f) = self.diagram.draft_file().cloned() else {
+    /// Whether `block`, by its path, is other than the run has it: added,
+    /// or its equations, bodies, settings or formulas changed, by edits the
+    /// run does not have (ADR 0125). Inside a used model, whenever there
+    /// are such edits.
+    pub(super) fn waits(&mut self, block: &str) -> bool {
+        if self.diagram.document().is_none() {
             return false;
+        }
+        if block.contains('/') {
+            return true;
+        }
+        let form = |b: &simsandbox_file::BlockEntry| {
+            let mut b = b.clone();
+            b.canvas = None;
+            b.agent = false;
+            b.show.clear();
+            b.params.retain(|_, v| v.number().is_none());
+            b
         };
-        let d = Diagram::of(&f, &Scope::Model, &self.registry);
-        let Some(n) = d.nodes.iter().find(|n| n.is_block() && n.name == name) else {
-            return false;
-        };
-        let mut c = Collected::default();
-        ui.horizontal(|ui| {
-            ui.heading(name);
-            ui.weak(format!("{}, not running yet", n.type_name));
-        });
-        if let Some(p) = self.diagram.draft_problem() {
-            ui.label("It joins the run once the model loads, which waits for:");
-            ui.colored_label(ui.visuals().warn_fg_color, p);
-        }
-        ui.separator();
-        for e in draft_rows(ui, n, &mut self.param_edits, &mut self.error) {
-            c.canvas.push((Scope::Model, e));
-        }
-        if let Some(b) = f.blocks.iter().find(|b| b.name == n.name) {
-            for e in unit_fields(ui, b, &mut self.param_edits) {
-                c.canvas.push((Scope::Model, e));
-            }
-        }
-        self.apply_collected(c);
-        true
+        let run = self
+            .session
+            .as_ref()
+            .and_then(|l| block_entry(&l.model().file, None, block).map(form));
+        let edited = self.entry_of(block).map(|b| form(&b));
+        run != edited
     }
 
     /// A block in Definitions, by its path, first (ADR 0118 point 2): an
@@ -545,7 +574,8 @@ impl SimApp {
         let Some(b) = self.entry_of(name) else {
             return;
         };
-        if b.is_use() || b.type_name == simsandbox_file::STUDY {
+        let waits = self.waits(name);
+        if b.type_name == simsandbox_file::STUDY || b.is_use() && !waits {
             return;
         }
         let folder = self
@@ -556,7 +586,8 @@ impl SimApp {
         let rows: Vec<(String, ParamRow)> = m
             .params
             .iter()
-            .filter(|r| r.owner == *name && (self.show_computed || r.formula.is_none()))
+            .filter(|r| !waits && r.owner == *name)
+            .filter(|r| self.show_computed || r.formula.is_none())
             .map(|r| (r.name.clone(), r.clone()))
             .collect();
         let (path, node) = super::place::split(name);
@@ -570,8 +601,9 @@ impl SimApp {
         } else {
             self.level(&path).and_then(|f| f.folder.clone())
         };
-        // Inside a study nothing runs: the values as written.
-        let written = if rows.is_empty() && !path.is_empty() {
+        // Inside a study nothing runs, nor does what waits: the values as
+        // written.
+        let written = if waits || rows.is_empty() && !path.is_empty() {
             self.diagram_of(name)
                 .and_then(|d| d.node(node).map(|k| d.nodes[k].values.clone()))
                 .unwrap_or_default()
@@ -585,9 +617,17 @@ impl SimApp {
             .show(ui, |ui| {
                 ui.checkbox(&mut self.show_computed, "computed")
                     .on_hover_text("Also list the values formulas set (shown, not edited)");
-                let mut shown = !rows.is_empty() || !written.is_empty();
+                let mut shown = !rows.is_empty() || !written.is_empty() || waits;
                 self.intent_rows(ui, &m, &format!("definition {name}"), &rows, None, &mut c);
-                if !written.is_empty() {
+                if waits {
+                    ui.weak("As edited: the run has them once the model works");
+                    let mut entry = b.clone();
+                    entry.name = node.to_string();
+                    let (text, error) = (&mut self.param_edits, &mut self.error);
+                    for e in edited_rows(ui, &entry, &written, text, error) {
+                        c.canvas.push((Scope::Model, e));
+                    }
+                } else if !written.is_empty() {
                     ui.weak("As written: this model does not run here");
                     for e in studied_rows(ui, name, &written, &mut self.param_edits) {
                         c.canvas.push((Scope::Model, e));
@@ -658,7 +698,7 @@ impl SimApp {
                         b.update = Some(u.name().into());
                     }
                 },
-                &format!("Update order is now {}; the run restarted", u.name()),
+                &format!("Update order is now {}", u.name()),
             );
         }
     }

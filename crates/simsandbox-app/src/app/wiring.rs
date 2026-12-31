@@ -38,8 +38,7 @@ pub(super) fn dropped(response: &egui::Response) -> Option<String> {
 impl SimApp {
     /// The model's diagram at its own level, for what fits where.
     fn wiring_diagram(&self) -> Option<Diagram> {
-        let live = self.session.as_ref()?;
-        Some(Diagram::new(&live.model().file, &self.registry))
+        Some(Diagram::new(&*self.edited_file()?, &self.registry))
     }
 
     /// `from` dropped on `to`: the connections that fit, to choose from.

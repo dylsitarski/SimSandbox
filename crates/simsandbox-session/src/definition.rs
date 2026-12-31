@@ -108,7 +108,7 @@ fn observer_definition(s: &Session, node: &str) -> Option<Result<Value, String>>
 /// leading to it (`inside`), the `file` holding its model (none: this one)
 /// and the `model` defined there (none: the file itself), and, for one
 /// defined in this file, how many `uses` it has.
-fn written_in(file: &simsandbox_file::ModelFile, path: &str, target: &Target) -> Value {
+pub fn written_in(file: &simsandbox_file::ModelFile, path: &str, target: &Target) -> Value {
     let mut at = json!({"inside": path});
     if let Some(f) = &target.file {
         at["file"] = json!(f.display().to_string());
@@ -190,25 +190,38 @@ pub fn definition(s: &Session, block: &str) -> Result<Value, String> {
                 w["inside"].as_str().unwrap_or("")
             ),
         })?;
-    let mut d = defined(s, block, entry, file.folder.as_deref());
+    let mut d = defined(s, block, entry, file.folder.as_deref(), false);
     if let Some(w) = written {
         d["written"] = w;
     }
     Ok(d)
 }
 
-/// The definition of `entry`, which the run knows as `block`, its files
-/// found from `folder`.
-fn defined(
+/// The definition of `entry`, `block` as edited and not running yet (ADR
+/// 0125): with the values the run has for it, else those written.
+pub fn edited(
     s: &Session,
     block: &str,
     entry: &simsandbox_file::BlockEntry,
     folder: Option<&std::path::Path>,
 ) -> Value {
+    defined(s, block, entry, folder, true)
+}
+
+/// The definition of `entry`, which the run knows as `block`, its files
+/// found from `folder`; `edited` when it is not the one running.
+fn defined(
+    s: &Session,
+    block: &str,
+    entry: &simsandbox_file::BlockEntry,
+    folder: Option<&std::path::Path>,
+    edited: bool,
+) -> Value {
     let params = s.params();
     let outputs = s.outputs_of(block);
-    // Inside a study nothing runs here: the values as written.
-    let still = if block.contains('/') && !s.ids.contains_key(block) {
+    // Inside a study nothing runs here, nor what waits: the values as
+    // written.
+    let still = if edited || block.contains('/') && !s.ids.contains_key(block) {
         as_written(entry, folder)
     } else {
         Default::default()

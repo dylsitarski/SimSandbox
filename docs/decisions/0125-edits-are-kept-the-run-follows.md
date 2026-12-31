@@ -1,16 +1,16 @@
 # 0125 — Edits are always kept; the run follows when the model works
 
-- **Status:** Proposed (2026-12-31), waiting for the owner; three [choices](#for-the-owner-to-decide) at the end
+- **Status:** Accepted (the owner, 2026-12-31, with the three recommendations at the [end](#decided-by-the-owner)); step 1 [built](#built) 2026-12-31
 - **Date:** 2026-12-31
-- **When accepted, amends:** [ADR 0042](0042-node-canvas.md) (edits and drafts), [ADR 0050](0050-data-layer-and-canvas-undo.md) (undo), [ADR 0056](0056-formulas-and-parameters-in-the-app.md) and [ADR 0066](0066-models-nest-as-blocks.md) step 4c (failing edits refused), [ADR 0059](0059-run-files.md) (what a run starts from)
+- **Amends:** [ADR 0042](0042-node-canvas.md) (edits and drafts), [ADR 0050](0050-data-layer-and-canvas-undo.md) (undo), [ADR 0056](0056-formulas-and-parameters-in-the-app.md) and [ADR 0066](0066-models-nest-as-blocks.md) step 4c (failing edits refused), [ADR 0059](0059-run-files.md) (what a run starts from)
 
 ## Context
 
 The owner (2026-12-31): many changes need several blocks edited, and each alone breaks the model. The app refuses them one by one, so the change cannot be made, though it would work as a whole. This matters most in interactive models, where a person should be able to change things as the model runs.
 
-[ADR 0042](0042-node-canvas.md) meant this to work: an edit that does not load is kept as a draft while the run goes on. That holds for edits on the canvas only. What the app does today, tried on three blocks in a row (`a.x → b.u`, `b.y → c.w`):
+[ADR 0042](0042-node-canvas.md) meant this to work: an edit that does not load is kept as a draft while the run goes on. That holds for edits on the canvas only. What the app did then, tried on three blocks in a row (`a.x → b.u`, `b.y → c.w`):
 
-| Edit | Today |
+| Edit | Before |
 | --- | --- |
 | Remove a wire, add a block, change a mechanism | Kept as a draft, with one problem shown |
 | Equations: rename the output `x`; give it another unit; add an input | **Refused**: "'a' has no port 'x'", "unit mismatch", "input 'b.v' is not connected" |
@@ -35,7 +35,7 @@ The cause is one: **the app has no model of its own, only the one that runs.** A
 
 Automatic edits are still useful as offers on top (point 7).
 
-## Decision (proposed)
+## Decision
 
 ### 1. The model on screen is the document, and it takes every edit
 
@@ -89,6 +89,20 @@ One button beside the problem, never by itself:
 
 A file is a document already: an agent or a script writes several changes at once and then checks. `check` lists every problem with its path, also in models that use models, which is what they need from this. `render --diagram` draws a model that does not work with its problems marked.
 
+## Built
+
+**Step 1, the document (2026-12-31).** `DiagramTab` holds a `Document` (the model as edited, why it does not run, and the running model when they were last brought together) while the two differ. Every model edit goes through it: the canvas, equations, values and formulas in Definitions, used models, the update order, fusion, a schedule.
+
+- **An edit is kept if it can be written down**, and the run takes the document as soon as it works, from t = 0 until step 3.
+- **What changes on the run meanwhile** (sliders, pins, places, views) is brought into the document before each use of it (`undo::follow`): the difference between the running model then and now, applied to the document. A value whose unit an edit changed is not carried over.
+- **Values** set while they differ go into both (point 5), and are no undo step, as before.
+- **Undo** covers all of it. Undoing back to what runs does not restart the run. **Back to the running version** can be undone.
+- **Equations** enter the document when the text is left or with Ctrl+Enter, a mistake included; Save takes what is being typed.
+- **Save** writes the document and says if it does not run. Such a file **cannot be opened in the app again until step 2**, and Save says that too.
+- **Shown:** the reason on the Diagram, in Definitions and once in the log; Definitions shows blocks as edited; the Overview says that it shows the running version.
+
+Left out of it: the forms of filters, probes, the recorder and scenes still apply or refuse by themselves, keeping what is typed; a slider moved on a block that a waiting edit has renamed does not follow the new name.
+
 ## Order of building
 
 1. **The document:** every edit through one path, kept if it does not work; one undo history; Save writes it; no draft lost. This alone removes the refusals and both losses.
@@ -106,7 +120,9 @@ Tests, among others: each row of the table in Context, made in any order and end
 
 **Concepts added or removed** ([concept list](../architecture/overview.md#concepts)): adds *the document*, the model as edited, which the running model follows; "model file" alone does not say that it may differ from what runs. Adds *held changes*. Removes *draft* (canvas edits, scenes), which becomes the document.
 
-## For the owner to decide
+## Decided by the owner
+
+Each as recommended (2026-12-31).
 
 1. **Go on or restart when an edit is taken?** Recommended: go on from the present state, with Restart beside it. Restarting is simpler and always gives a run from t = 0, but loses the situation the person was working in.
 2. **Take edits by themselves or on a button?** Recommended: by themselves as soon as the model works, with Hold changes for the rest. A button every time is more predictable but slows each small change.

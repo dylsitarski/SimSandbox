@@ -6,33 +6,45 @@ use super::*;
 
 impl SimApp {
     /// A block's equations as text, in place in Definitions (ADR 0118
-    /// step 3): the syntax help, the text, a mistake shown at its line,
-    /// Apply and Cancel.
+    /// step 3): the syntax help, the text and a mistake shown at its line.
+    /// They enter the model when the field is left or with Ctrl+Enter, with
+    /// a mistake too (ADR 0125); Undo takes them back.
     pub(super) fn equation_text(&mut self, ui: &mut egui::Ui) {
+        let Some(block) = self.editor.as_ref().map(|e| e.block.clone()) else {
+            return;
+        };
+        // Changed elsewhere, undone say, while none were being typed.
+        let now = self.entry_of(&block).map(|b| b.equations);
+        let old = |e: &Editor| !e.typed() && now.as_ref().is_some_and(|n| n.join("\n") != e.base);
+        if self.editor.as_ref().is_some_and(old) {
+            self.open_equations(&block);
+        }
         let Some(editor) = self.editor.as_mut() else {
             return;
         };
-        let (mut apply, mut cancel) = (false, false);
+        let (mut enter, mut sheet) = (false, false);
         ui.horizontal(|ui| {
             ui.strong("Equations");
-            apply = ui
-                .button("Apply")
-                .on_hover_text("Rebuild the model with these equations (Ctrl+Enter)")
+            sheet = ui
+                .button("Show as a sheet")
+                .on_hover_text("Take them as typed and show each with its value")
                 .clicked();
-            cancel = ui.button("Cancel").clicked();
+            if editor.typed() {
+                ui.weak("Ctrl+Enter, or leaving the text, puts them in the model");
+            }
         });
         egui::CollapsingHeader::new("How to write equations")
             .id_salt("equation help")
             .show(ui, |ui| {
                 ui.label(SYNTAX_HELP);
             });
-        // Ctrl+Enter applies: taken before the field sees it as a newline.
+        // Ctrl+Enter: taken before the field sees it as a newline.
         let id = egui::Id::new(EQUATION_TEXT);
         if ui.memory(|m| m.has_focus(id)) {
             let run = egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::Enter);
-            apply |= ui.input_mut(|i| i.consume_shortcut(&run));
+            enter |= ui.input_mut(|i| i.consume_shortcut(&run));
         }
-        ui.add(
+        let field = ui.add(
             egui::TextEdit::multiline(&mut editor.text)
                 .id(id)
                 .code_editor()
@@ -55,118 +67,103 @@ impl SimApp {
                 }
             }
         }
-        if cancel {
+        let left = field.lost_focus();
+        if enter {
+            self.apply_equations();
+        } else if left || sheet {
+            self.leave_equations();
+        }
+        if sheet && self.editor.as_ref().is_some_and(|e| !e.typed()) {
             self.editor = None;
-        } else if apply {
+        }
+    }
+
+    /// Open the equations of `block`, by its path, as text.
+    pub(super) fn open_equations(&mut self, block: &str) {
+        let Some(b) = self.entry_of(block) else {
+            return;
+        };
+        let error = self.mistake_in(block);
+        self.editor = Some(Editor {
+            error,
+            ..Editor::new(block, &b.equations)
+        });
+    }
+
+    /// The mistake in the equations of `block` as the model has them, if
+    /// there is one; files they name are found from its model's folder.
+    fn mistake_in(&mut self, block: &str) -> Option<String> {
+        let (path, name) = super::place::split(block);
+        let folder = match path.is_empty() {
+            true => self.diagram.folder.clone(),
+            false => self.level(&path).and_then(|f| f.folder.clone()),
+        };
+        let lines = self.entry_of(block)?.equations;
+        simsandbox_core::reading::in_folder(folder.as_deref(), || {
+            simsandbox_eq::EquationSet::parse(name, &lines)
+        })
+        .err()
+        .map(|e| e.to_string())
+    }
+
+    /// The equations' text is left: what was typed enters the model, unless
+    /// the person was asked where it goes and said nowhere.
+    pub(super) fn leave_equations(&mut self) {
+        let take = |e: &Editor| e.typed() && !e.waiting && e.asked.as_ref() != Some(&e.text);
+        if self.editor.as_ref().is_some_and(take) {
             self.apply_equations();
         }
     }
 
-    /// Run the editor's equations as the new equations of its block,
-    /// keeping the values of parameters that still exist.
+    /// Put the editor's equations in the model as those of its block, as
+    /// any edit (ADR 0125): parameters that still exist keep their values,
+    /// and a mistake is kept as typed. Inside a used model it may ask where
+    /// they go (ADR 0068).
     pub(super) fn apply_equations(&mut self) {
-        let Some(editor) = self.editor.as_ref() else {
+        let Some(editor) = self.editor.as_mut() else {
             return;
         };
-        let lines: Vec<String> = editor.text.lines().map(str::to_string).collect();
+        editor.asked = Some(editor.text.clone());
         let block = editor.block.clone();
-        // Inside a used model: an edit there, which may ask where it goes
-        // (ADR 0068). A mistake is shown first.
-        let (path, name) = super::place::split(&block);
-        if !path.is_empty() {
-            let folder = self.level(&path).and_then(|f| f.folder.clone());
-            let read = simsandbox_core::reading::in_folder(folder.as_deref(), || {
-                simsandbox_eq::EquationSet::parse(name, &lines)
-            });
-            if let Err(e) = read {
-                if let Some(ed) = self.editor.as_mut() {
-                    ed.error = Some(e.to_string());
-                }
-                return;
-            }
-            let before = self.error.take();
-            let edit = Edit::SetEquations {
-                block: name.to_string(),
-                equations: lines,
-            };
-            self.edit_in(&path, vec![edit]);
-            self.equations_settled(before);
-            return;
-        }
-        let result = self.edited_model(&block, lines);
-        let (title, text) = match result {
-            Ok(v) => v,
-            Err(e) => {
-                if let Some(ed) = self.editor.as_mut() {
-                    ed.error = Some(e);
-                }
-                return;
-            }
+        let edit = Edit::SetEquations {
+            block: block.clone(),
+            equations: editor.text.lines().map(str::to_string).collect(),
         };
-        let previous_error = self.error.take();
-        self.open_text(&title, &text);
-        self.equations_settled(previous_error);
+        self.edit_block(&block, edit);
+        self.equations_settled();
     }
 
-    /// After applying the editor's equations: a mistake goes under their
-    /// text (the app's own error is `before` again); applied, the sheet is
-    /// back; waiting for the edit question, the text stays.
-    pub(super) fn equations_settled(&mut self, before: Option<String>) {
-        let mistake = self.error.take();
+    /// After the editor's equations entered the model: a mistake in them is
+    /// shown under the text, which stays; without one the sheet is back;
+    /// waiting for the edit question, the text stays.
+    pub(super) fn equations_settled(&mut self) {
         let waiting = self.diagram.asking.is_some();
-        if mistake.is_none() && !waiting {
-            self.editor = None;
-            self.log.info("Equations applied");
+        let Some(block) = self.editor.as_ref().map(|e| e.block.clone()) else {
+            return;
+        };
+        if waiting {
+            if let Some(e) = self.editor.as_mut() {
+                e.waiting = true;
+            }
             return;
         }
-        self.error = before;
-        if let Some(ed) = self.editor.as_mut() {
-            ed.waiting = waiting;
-            if mistake.is_some() {
-                ed.error = mistake;
-            }
-        }
-    }
-
-    /// The open model as a file, with the equations of `block` replaced and
-    /// parameters that no longer exist dropped.
-    pub(super) fn edited_model(
-        &mut self,
-        block: &str,
-        lines: Vec<String>,
-    ) -> Result<(String, String), String> {
-        let title = match &self.session {
-            Some(live) => live.model().title.clone(),
-            None => return Err("no model is open".into()),
+        let mistake = self.mistake_in(&block);
+        let Some(lines) = self.entry_of(&block).map(|b| b.equations) else {
+            return;
         };
-        let inner = block;
-        let set = simsandbox_eq::EquationSet::parse(inner, &lines).map_err(|e| e.to_string())?;
-        let keep: Vec<String> = simsandbox_eq::OdeSystem::spec(&set)
-            .params
-            .iter()
-            .map(|p| p.name.clone())
-            .collect();
-        let text = self.saved_text()?;
-        let (mut file, _) =
-            simsandbox_file::ModelFile::from_json(&text).map_err(|e| e.to_string())?;
-        let entry = file
-            .blocks
-            .iter_mut()
-            .find(|b| b.name == inner)
-            .ok_or_else(|| format!("no block '{block}'"))?;
-        entry.equations = lines;
-        entry.params.retain(|name, _| keep.contains(name));
-        // Switching between continuous equations, a map and formulas changes the method.
-        let method = entry.method.name.as_str();
-        let compatible = match set.kind() {
-            simsandbox_eq::Kind::Continuous => !matches!(method, "iterate" | "evaluate"),
-            simsandbox_eq::Kind::Map => method == "iterate",
-            simsandbox_eq::Kind::Formulas => method == "evaluate",
+        let Some(e) = self.editor.as_mut() else {
+            return;
         };
-        if !compatible {
-            entry.method = set.kind().default_method().into();
+        e.waiting = false;
+        let typed: Vec<String> = e.text.lines().map(str::to_string).collect();
+        if typed != lines {
+            return; // It could not be written: the error says why.
         }
-        Ok((title, file.to_json()))
+        e.base.clone_from(&e.text);
+        e.error = mistake;
+        if e.error.is_none() {
+            self.editor = None;
+        }
     }
 }
 
@@ -202,9 +199,34 @@ pub(super) struct Editor {
     /// a used model).
     pub(super) block: String,
     pub(super) text: String,
+    /// The text as the model has it.
+    pub(super) base: String,
+    /// The text last put in the model, or tried.
+    pub(super) asked: Option<String>,
+    /// The mistake in the text the model has.
     pub(super) error: Option<String>,
-    /// Applied, and waiting for the edit question's answer.
+    /// Waiting for the edit question's answer.
     pub(super) waiting: bool,
+}
+
+impl Editor {
+    /// The equations of `block`, not changed yet.
+    pub(super) fn new(block: &str, equations: &[String]) -> Self {
+        let text = equations.join("\n");
+        Editor {
+            block: block.to_string(),
+            error: None,
+            base: text.clone(),
+            text,
+            asked: None,
+            waiting: false,
+        }
+    }
+
+    /// Whether text was typed that the model does not have.
+    pub(super) fn typed(&self) -> bool {
+        self.text != self.base
+    }
 }
 
 /// The id of the equation text in Definitions: one at a time.

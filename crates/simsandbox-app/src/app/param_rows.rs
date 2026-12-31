@@ -322,7 +322,7 @@ pub(super) fn param_row(
             && row.block.is_none()
             && ui
                 .button("Remove this parameter")
-                .on_hover_text("Refused while a formula reads it")
+                .on_hover_text("A formula reading it then needs another")
                 .clicked()
         {
             edits.file.push((
@@ -437,29 +437,44 @@ pub(super) fn pin_button(ui: &mut egui::Ui, control: &mut simsandbox_file::Param
     }
 }
 
-/// The values of a block not in the running model yet (the diagram's
-/// draft), typed into the draft.
-pub(super) fn draft_rows(
+/// The values of a block as edited, where that is not what runs (ADR
+/// 0125), typed into the document: `values` as its node has them, then the
+/// formulas `entry` writes.
+pub(super) fn edited_rows(
     ui: &mut egui::Ui,
-    n: &simsandbox_session::diagram::Node,
+    entry: &simsandbox_file::BlockEntry,
+    values: &[simsandbox_session::diagram::NodeValue],
     text: &mut HashMap<String, String>,
     error: &mut Option<String>,
 ) -> Vec<Edit> {
     let mut out = Vec::new();
-    egui::Grid::new(("draft-rows", &n.name))
+    let formulas = entry.params.iter().filter_map(|(name, v)| match v {
+        simsandbox_file::ParamValue::Formula(f) => Some((name, f)),
+        simsandbox_file::ParamValue::Number(_) => None,
+    });
+    let numbers = values
+        .iter()
+        .filter(|v| !matches!(entry.params.get(&v.name), Some(p) if p.number().is_none()));
+    let row = |v: &simsandbox_session::diagram::NodeValue| {
+        let label = match v.initial {
+            true => format!("{} ↻", v.name),
+            false => v.name.clone(),
+        };
+        (label, v.name.clone(), v.value, None, v.unit.clone())
+    };
+    let rows: Vec<(String, String, f64, Option<String>, String)> = numbers
+        .map(row)
+        .chain(formulas.map(|(n, f)| (n.clone(), n.clone(), 0.0, Some(f.clone()), String::new())))
+        .collect();
+    egui::Grid::new(("edited-rows", &entry.name))
         .num_columns(3)
         .spacing([6.0, 4.0])
         .show(ui, |ui| {
-            for v in &n.values {
-                let label = if v.initial {
-                    format!("{} ↻", v.name)
-                } else {
-                    v.name.clone()
-                };
+            for (label, param, value, formula, unit) in rows {
                 ui.label(label);
-                let key = format!("draft:{}", v.key);
-                let (block, param) = (n.name.clone(), v.name.clone());
-                match value_entry(ui, &key, v.value, None, text, error) {
+                let block = entry.name.clone();
+                let key = format!("edited:{block}.{param}");
+                match value_entry(ui, &key, value, formula.as_deref(), text, error) {
                     Some(Typed::Number(value)) => out.push(Edit::SetParam {
                         block,
                         param,
@@ -472,7 +487,7 @@ pub(super) fn draft_rows(
                     }),
                     None => {}
                 }
-                ui.label(&v.unit);
+                ui.label(unit);
                 ui.end_row();
             }
         });

@@ -13,6 +13,10 @@ All notable user-visible changes are recorded here. The format follows [Keep a C
 
 ### Changed
 
+- **Edits in the app are kept, also when the model does not work with them yet** ([ADR 0125](docs/decisions/0125-edits-are-kept-the-run-follows.md)): a change that needs several blocks is made one edit after another, in any order. The run goes on with the last version that worked and takes the edits once they work together. Before, equations, formulas and edits inside used models were refused one by one.
+- Equations enter the model when you leave their text or press Ctrl+Enter, mistakes included; Apply and Cancel are gone. Undo takes back equations, the update order, fusion and schedules too, and going back to what runs does not restart the run.
+- Save writes unfinished edits, and says that the model does not run. The app cannot open such a file again yet.
+- After an edit the pane you are in stays in front, instead of the Overview.
 - `check` says so when an input is left unwired in a model that also uses other models; it said ok, and `run` refused the model.
 - `render` warns of a view that found something wrong while drawing.
 - A vector and a line of the same length can be wired to each other.
@@ -351,6 +355,7 @@ All notable user-visible changes are recorded here. The format follows [Keep a C
 
 ### Fixed
 
+- Applying a block's equations no longer drops diagram edits that were waiting, and Save no longer leaves them out.
 - **Formulas of the time run in time** ([ADR 0124](docs/decisions/0124-formulas-of-time-run-in-time.md)): a model without states whose formulas read `t`, such as `y = sin(w*t)`, stayed at t = 0 in the app. **A study of such a model gave its values at t = 0 for every run**, not those of the run; run such studies again. Used in another model with no link feeding it, its values were recorded at t = 0 only; it now runs at its file's step. A plugin's formula runs in time unless its manifest says `"reads_time": false`.
 - After choosing a copy for an edit inside a used model that then did not load, trying again failed looking for the copy; the question is asked again.
 - Opening the same built-in example in two windows at once could fail on a file half written.

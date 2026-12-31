@@ -1,6 +1,6 @@
 # 0056 — Formulas and model parameters made in the app
 
-- **Status:** Accepted; the Inspector's Model group moved to Definitions by [0118](0118-definitions-is-the-block-editor.md)
+- **Status:** Accepted; the Inspector's Model group moved to Definitions by [0118](0118-definitions-is-the-block-editor.md); a failing formula is kept, not refused, since [0125](0125-edits-are-kept-the-run-follows.md)
 - **Date:** 2026-10-24
 
 ## Context

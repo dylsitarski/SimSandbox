@@ -5,8 +5,7 @@ use super::*;
 
 impl SimApp {
     /// Make an edit through the diagram, as if on the canvas at `scope`:
-    /// it can be undone, and a model that does not load yet keeps it as a
-    /// draft.
+    /// it can be undone, and is kept if the model does not work with it.
     pub(super) fn edit_at(&mut self, scope: Scope, edit: Edit) {
         self.through_diagram(|d, registry, current| {
             let here = std::mem::replace(&mut d.scope, scope);
@@ -66,6 +65,17 @@ impl SimApp {
 
     /// Carry out what the canvas asked for.
     pub(super) fn diagram_outcomes(&mut self, m: &crate::live::Model, outcomes: Vec<Outcome>) {
+        // Said once, whatever pane the edit was made in.
+        let problem = self.diagram.problem().map(str::to_string);
+        if problem != self.waits_for {
+            if let (Some(p), None) = (&problem, &self.waits_for) {
+                self.log.warn(format!(
+                    "The edits are kept; the run goes on without them until the model works: {p}"
+                ));
+            }
+            self.waits_for = problem;
+        }
+        let mut ran = false;
         for o in outcomes {
             match o {
                 Outcome::Moved(scope, moves) => {
@@ -92,6 +102,7 @@ impl SimApp {
                     for n in notes.iter().filter(|n| !n.is_empty()) {
                         self.log.info(format!("{n}; restarted"));
                     }
+                    ran = true;
                 }
                 Outcome::Open(name) => {
                     self.show_definition(&name);
@@ -187,7 +198,8 @@ impl SimApp {
                     self.apply_data(m, (filters, views, probes), notes)
                 }
                 Outcome::SetValue { key, value } => {
-                    if let Some(row) = m.params.iter().find(|r| r.key == key) {
+                    // Not into a model just opened with it.
+                    if let Some(row) = m.params.iter().find(|r| r.key == key && !ran) {
                         self.apply_changes(vec![(row.clone(), value)]);
                     }
                 }

@@ -808,9 +808,9 @@ impl SimApp {
                 };
             },
             if on {
-                "Connected equation blocks are solved together; the run restarted"
+                "Connected equation blocks are solved together"
             } else {
-                "Each block is solved on its own (co-simulated); the run restarted"
+                "Each block is solved on its own (co-simulated)"
             },
         );
     }

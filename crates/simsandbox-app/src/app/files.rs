@@ -79,8 +79,11 @@ impl SimApp {
     }
 
     /// Whether the open model has changes a save would write: parameters,
-    /// edits, sliders, views, speed or step.
+    /// edits, sliders, views, speed or step; also equations being typed.
     pub(super) fn has_unsaved(&self) -> bool {
+        if self.editor.as_ref().is_some_and(Editor::typed) {
+            return true;
+        }
         // Used model files edited from here (ADR 0066 step 4c).
         if !self.diagram.edited.is_empty() {
             return true;
@@ -217,10 +220,16 @@ impl SimApp {
         };
         let (speed, views, layout) = (self.speed, self.views.entries(), self.layout());
         let flag = self.unsaved.clone();
+        let document = self.diagram.document().cloned();
+        let others = !self.diagram.edited.is_empty();
         live.send(Some("unsaved-check"), move |s, _| {
-            let differs = s
-                .save_json_with(speed, Some(views), Some(layout))
-                .is_ok_and(|t| t != base);
+            let differs = others
+                || s.save_json_with(speed, Some(views), Some(layout))
+                    .and_then(|t| match &document {
+                        Some(d) => d.text(&t),
+                        None => Ok(t),
+                    })
+                    .is_ok_and(|t| t != base);
             flag.store(differs, std::sync::atomic::Ordering::Relaxed);
         });
     }
@@ -244,15 +253,33 @@ impl SimApp {
     /// Save to the file the model came from, or ask where for a built-in
     /// example.
     pub(super) fn save(&mut self) {
+        if !self.equations_taken() {
+            return;
+        }
         match self.path.clone() {
             Some(path) => self.save_to(&path),
             None => self.save_as_dialog(),
         }
     }
 
+    /// Take the equations still being typed before saving: `false` if they
+    /// ask where they go first (inside a used model).
+    fn equations_taken(&mut self) -> bool {
+        self.leave_equations();
+        let asks = self.diagram.asking.is_some();
+        if asks {
+            self.log
+                .info("Not saved yet: first say where the equations typed go");
+        }
+        !asks
+    }
+
     /// Save to a file chosen in the system save dialog, which asks before
     /// overwriting.
     pub(super) fn save_as_dialog(&mut self) {
+        if !self.equations_taken() {
+            return;
+        }
         let Some(live) = &self.session else {
             return;
         };
@@ -335,7 +362,10 @@ impl SimApp {
                     None => Dock::standard(&tiles),
                 };
                 // The model's card opens first, for every model (ADR 0108).
-                self.dock.focus(|p| *p == Pane::Overview);
+                // An edit leaves the pane it was made in at the front.
+                if announce {
+                    self.dock.focus(|p| *p == Pane::Overview);
+                }
                 self.overview = None;
                 self.overview_part.clear();
                 self.top_card = None;
@@ -371,8 +401,8 @@ impl SimApp {
                 self.pending.clear();
                 self.diagram.reset();
                 if announce {
-                    // Opened, or rebuilt outside the canvas: canvas undo
-                    // starts afresh (ADR 0050).
+                    // Another model: undo starts afresh (ADR 0050).
+                    self.editor = None;
                     self.diagram.forget_history();
                     self.log.info(format!("Opened {title}"));
                 }
@@ -472,6 +502,7 @@ impl SimApp {
         if self.session.is_none() {
             return;
         }
+        let used = self.diagram.on_disk();
         let result = self
             .saved_text()
             .and_then(|text| std::fs::write(path, text).map_err(|e| e.to_string()));
@@ -499,7 +530,13 @@ impl SimApp {
                 for f in written {
                     self.log.info(format!("Saved {}", f.display()));
                 }
+                self.diagram.saved(used);
                 self.log.info(format!("Saved to {}", path.display()));
+                if let Some(p) = self.diagram.problem() {
+                    self.log.warn(format!(
+                        "Saved as it is, which does not run yet, nor open here again until it does: {p}"
+                    ));
+                }
                 self.path = Some(path.to_path_buf());
                 self.example_folder = None;
                 self.diagram.folder = path.parent().map(Path::to_path_buf);
@@ -511,43 +548,31 @@ impl SimApp {
         }
     }
 
-    /// The open model as a file, with the current parameters, step, speed
-    /// and views.
+    /// The open model as a file, as it is edited (ADR 0125), whether or not
+    /// it runs, with the current parameters, step, speed and views.
     pub(super) fn saved_text(&self) -> Result<String, String> {
+        let run = self.running_text()?;
+        match self.diagram.document() {
+            Some(d) => d.text(&run),
+            None => Ok(run),
+        }
+    }
+
+    /// The running model as a file.
+    fn running_text(&self) -> Result<String, String> {
         let live = self.session.as_ref().ok_or("no model is open")?;
         let (speed, views, layout) = (self.speed, self.views.entries(), self.layout());
         live.call(move |s, _| s.save_json_with(speed, Some(views), Some(layout)))?
     }
 
-    /// Change the open model's file with `edit` and open it again from t = 0,
-    /// keeping its path and whether it runs.
+    /// Change the open model by `edit`, as an edit on the diagram: undone
+    /// like one, and kept if the model does not work with it.
     pub(super) fn rebuild(
         &mut self,
         edit: impl FnOnce(&mut simsandbox_file::ModelFile),
         note: &str,
     ) {
-        let Some(live) = self.session.as_ref() else {
-            return;
-        };
-        let title = live.model().title.clone();
-        let running = live.status().running;
-        let result = self.saved_text().and_then(|text| {
-            simsandbox_file::ModelFile::from_json(&text).map_err(|e| e.to_string())
-        });
-        let mut file = match result {
-            Ok((file, _)) => file,
-            Err(e) => {
-                self.error = Some(e);
-                return;
-            }
-        };
-        edit(&mut file);
-        let path = self.path.clone();
-        self.open_text_with(&title, &file.to_json(), running);
-        self.path = path;
-        if self.error.is_none() {
-            self.log.info(note);
-        }
+        self.through_diagram(|d, registry, current| d.change_file(edit, note, registry, current));
     }
 
     /// Open a file dropped on the window, unless a question or form

@@ -2510,8 +2510,16 @@ fn edit_level(
                 .ok_or_else(|| format!("no block '{block}'"))?;
             // Files the equations start from are read from the thread's
             // folder: the app applies edits in the model's.
-            let set =
-                simsandbox_eq::EquationSet::parse(block, equations).map_err(|e| e.to_string())?;
+            let set = match simsandbox_eq::EquationSet::parse(block, equations) {
+                Ok(set) => set,
+                // A mistake is kept as typed (ADR 0125): the model does
+                // not load until it is put right, and what the block had
+                // is there when it is.
+                Err(_) => {
+                    entry.equations.clone_from(equations);
+                    return Ok(format!("Changed the equations of {block}"));
+                }
+            };
             let keep: Vec<String> = simsandbox_eq::OdeSystem::spec(&set)
                 .params
                 .iter()
