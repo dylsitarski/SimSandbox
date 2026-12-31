@@ -276,6 +276,17 @@ pub fn test(folder: &Path, registry: &Registry) -> Value {
                 format!("{n} counts as qualitative: no test compares it with a known solution")
             });
         notices.extend(unproven);
+        // What `check` warns of in the tests' models, such as a view that
+        // is not there: a run does not look at it.
+        let mut looked = std::collections::BTreeSet::new();
+        for t in m.tests.iter().filter(|t| looked.insert(&t.model)) {
+            let report = checked(&t.model, folder, registry).unwrap_or_default();
+            let warnings = report["warnings"].as_array().into_iter().flatten();
+            notices.extend(warnings.map(|w| {
+                let text = w["message"].as_str().map_or(w.to_string(), str::to_string);
+                format!("{}: {text}", t.model)
+            }));
+        }
         let tests: Vec<Value> = m.tests.iter().map(|t| run(t, folder, registry)).collect();
         ok &= tests.iter().all(|t| t["ok"] == true);
         json!({"ok": ok, "package": m.name, "version": m.version,

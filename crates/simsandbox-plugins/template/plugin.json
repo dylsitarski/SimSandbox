@@ -1,0 +1,71 @@
+{
+  "format": 1,
+  "name": "NAME",
+  "version": "0.1.0",
+  "summary": "A body that cools to the temperature around it: replace it with your own.",
+  "license": "MIT",
+  "code": {"wasm": "cooling.wasm", "contract": 1},
+  "blocks": {
+    "cooling": {
+      "summary": "A body that takes the temperature around it: dT/dt = k (room - T).",
+      "inputs": [
+        {"name": "room", "unit": "K", "description": "The temperature around it"}
+      ],
+      "outputs": [
+        {"name": "T", "unit": "K", "description": "Its temperature"}
+      ],
+      "states": ["T"],
+      "params": [
+        {
+          "name": "k",
+          "unit": "1/s",
+          "default": 0.01,
+          "range": [0, 0.1],
+          "description": "How fast it cools"
+        },
+        {
+          "name": "T0",
+          "unit": "K",
+          "default": 353.15,
+          "range": [250, 400],
+          "description": "Its temperature at the start",
+          "role": "start"
+        }
+      ]
+    }
+  },
+  "views": {
+    "thermometer": {
+      "summary": "The temperature now, as a thermometer.",
+      "slots": [
+        {"name": "T", "unit": "K", "description": "What it shows"}
+      ],
+      "style": [
+        {
+          "name": "low",
+          "unit": "K",
+          "default": 273.15,
+          "range": [0, 400],
+          "description": "The bottom of its scale"
+        },
+        {
+          "name": "high",
+          "unit": "K",
+          "default": 373.15,
+          "range": [0, 1000],
+          "description": "The top of its scale"
+        }
+      ]
+    }
+  },
+  "tests": [
+    {
+      "model": "tests/cooling.ssbx.json",
+      "source": "The exact solution, T = room + (T0 - room) exp(-k t)",
+      "expect": [
+        {"signal": "body.T", "t": 100, "value": 315.2227664702865, "tolerance": 1e-6},
+        {"signal": "body.T", "t": 300, "value": 296.1372241020718, "tolerance": 1e-6}
+      ]
+    }
+  ]
+}

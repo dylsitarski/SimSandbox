@@ -1,6 +1,7 @@
 //! One plugin module running in Wasmtime (ADR 0123 point 4): numbers in,
 //! numbers out, nothing else. It is offered no functions of ours, no
-//! clock, files or randomness, and its memory and time are bounded.
+//! clock, files or randomness (what it prints is dropped), and its memory
+//! and time are bounded.
 
 use crate::limits;
 use std::collections::HashMap;
@@ -157,9 +158,13 @@ pub fn compile(bytes: &[u8]) -> Result<Module> {
     }
     let m = Module::new(engine(), bytes)
         .map_err(|e| format!("not a WebAssembly module: {}", e.root_cause()))?;
-    if let Some(i) = m.imports().next() {
+    let asked = m
+        .imports()
+        .find(|i| i.module() != WASI || !QUIET.contains(&i.name()));
+    if let Some(i) = asked {
         return Err(format!(
-            "the module asks for '{}' from '{}'; a plugin is given nothing",
+            "the module asks for '{}' from '{}'; a plugin is given no files, clock, network \
+             or randomness: leave out the code that uses them",
             i.name(),
             i.module()
         ));
@@ -169,6 +174,66 @@ pub fn compile(bytes: &[u8]) -> Result<Module> {
     }
     kept.insert(bytes.to_vec(), m.clone());
     Ok(m)
+}
+
+/// The C library's name for the system it runs on.
+const WASI: &str = "wasi_snapshot_preview1";
+
+/// What a C library asks of a system to print and to end the program: code
+/// that exists does both, and the C++ library does as it fails. These are
+/// answered here, the same each time, and reach nothing: what is printed is
+/// dropped, and ending the program fails the call.
+const QUIET: [&str; 5] = [
+    "fd_write",
+    "fd_close",
+    "fd_seek",
+    "fd_fdstat_get",
+    "proc_exit",
+];
+
+/// The answers to what `module` asks for, all of it in [`QUIET`].
+fn quiet(store: &mut Store<Watch>, module: &Module) -> Vec<Extern> {
+    const BAD_FILE: i32 = 8;
+    const NOT_SEEKABLE: i32 = 29;
+    module
+        .imports()
+        .map(|i| {
+            let f = match i.name() {
+                "fd_write" => Func::wrap(&mut *store, dropped),
+                "fd_close" => Func::wrap(&mut *store, |_: i32| 0i32),
+                "fd_seek" => Func::wrap(&mut *store, |_: i32, _: i64, _: i32, _: i32| NOT_SEEKABLE),
+                "fd_fdstat_get" => Func::wrap(&mut *store, |_: i32, _: i32| BAD_FILE),
+                _ => Func::wrap(&mut *store, |code: i32| -> wasmtime::Result<()> {
+                    Err(Error::msg(format!(
+                        "it ended the program: exit({code}), or an error its library does not \
+                         return from"
+                    )))
+                }),
+            };
+            f.into()
+        })
+        .collect()
+}
+
+/// Says that all `n` pieces listed at `parts` were written.
+fn dropped(mut c: Caller<'_, Watch>, _: i32, parts: u32, n: u32, written: u32) -> i32 {
+    const BAD_ADDRESS: i32 = 21;
+    let Some(Extern::Memory(memory)) = c.get_export("memory") else {
+        return BAD_ADDRESS;
+    };
+    let mut sum = 0u32;
+    for k in 0..n as usize {
+        let mut size = [0; 4];
+        let at = parts as usize + 8 * k + 4;
+        if memory.read(&c, at, &mut size).is_err() {
+            return BAD_ADDRESS;
+        }
+        sum = sum.wrapping_add(u32::from_le_bytes(size));
+    }
+    match memory.write(&mut c, written as usize, &sum.to_le_bytes()) {
+        Ok(()) => 0,
+        Err(_) => BAD_ADDRESS,
+    }
 }
 
 /// A lock whose holder panicked is as good as any here: what it guards is
@@ -233,7 +298,13 @@ impl Running {
             Ok(UpdateDeadline::Continue(1))
         });
         begin(&mut store, limits::allowed());
-        let i = wasmtime::Instance::new(&mut store, module, &[]).map_err(|e| text(&e))?;
+        let given = quiet(&mut store, module);
+        let i = wasmtime::Instance::new(&mut store, module, &given).map_err(|e| text(&e))?;
+        // Sets up what a program does before it starts: C++'s global
+        // objects.
+        if let Ok(f) = i.get_typed_func::<(), ()>(&mut store, "_initialize") {
+            f.call(&mut store, ()).map_err(|e| text(&e))?;
+        }
         let memory = i
             .get_memory(&mut store, "memory")
             .ok_or("the module exports no memory")?;
@@ -429,6 +500,10 @@ impl Instance {
             };
             for (list, at) in [(c.p, places[0]), (c.u, places[1]), (x, places[2])] {
                 put_list(room, at, list);
+            }
+            // Not known before the run starts: a 0 would look like one.
+            if function == Function::Init {
+                put_list(room, places[1], &vec![f64::NAN; n.u]);
             }
         })?;
         self.read(|room| {

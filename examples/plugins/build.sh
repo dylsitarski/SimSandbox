@@ -1,5 +1,6 @@
 #!/bin/sh
-# Builds the example plugins' modules, which are committed: only who
+# Builds the modules of the example plugins and of the templates that
+# `simsandbox plugin new` writes, which are committed: only who
 # changes their code needs this. Needs clang and wasm-ld 18, wasi-libc
 # (Ubuntu: apt install clang lld wasi-libc libclang-rt-18-dev-wasm32) and
 # Rust's wasm32-unknown-unknown.
@@ -24,4 +25,15 @@ clang++ --target=wasm32-wasi -O2 -msimd128 -ffp-contract=off -fno-exceptions -fn
   $LINK -nostdlib++ satellite/satellite.cpp $KEPT/$SGP4/extension/SGP4.cpp -o satellite/satellite.wasm
 rustc --edition 2021 -O -C strip=symbols --crate-type cdylib \
   --target wasm32-unknown-unknown wander/lib.rs -o wander/wander.wasm
-ls -l */*.wasm
+# The templates, as their READMEs say.
+KEEP=../../crates/simsandbox-plugins/template
+WORK=../../target/plugin-templates
+rm -rf $WORK
+mkdir -p $WORK
+cp $SDK/* $KEEP/c/cooling.c $KEEP/rust/cooling.rs $WORK
+(cd $WORK && clang --target=wasm32-wasi -O2 -s -mexec-model=reactor -Wl,--stack-first cooling.c -o cooling.wasm)
+cp $WORK/cooling.wasm $KEEP/c/cooling.wasm
+(cd $WORK && rustc --edition 2021 -O -C strip=symbols --crate-type cdylib --target wasm32-unknown-unknown cooling.rs -o cooling.wasm)
+cp $WORK/cooling.wasm $KEEP/rust/cooling.wasm
+chmod 644 */*.wasm $KEEP/*/*.wasm
+ls -l */*.wasm $KEEP/*/*.wasm

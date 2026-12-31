@@ -408,6 +408,166 @@ fn an_input_read_and_not_listed_is_found() {
     assert_eq!(with("reads-openly", json!(["u"])), (true, "[]".into()));
 }
 
+/// Inputs are not known as a run starts: an init that uses one is told so,
+/// where it would have started from 0 (the trial of the authors' guide).
+#[test]
+fn an_init_that_uses_an_input_is_found() {
+    let tested = |p: &Path| {
+        let r = simsandbox_session::plugins::test(p, &registry());
+        r["blocks"]["b"]["errors"][0]["message"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    let takes = |to: &str| {
+        format!(
+            r#"{SHOWS} (func (export "b_init") (param i32)
+               (f64.store {to} (f64.load (i32.load offset=44 (local.get 0)))))"#
+        )
+    };
+    let state = "(i32.load offset=48 (local.get 0))";
+    let input = json!({"inputs": [{"name": "u"}]});
+    let p = stepping("starts-from-input", input.clone(), "");
+    write_module(
+        &p,
+        &format!(r#"{} (func (export "b_step") (param i32))"#, takes(state)),
+    );
+    let e = tested(&p);
+    assert!(e.contains("inputs are not known yet in init"), "{e}");
+    // Kept in its memory, it shows once a step uses it.
+    let mut saved = input;
+    saved["memory"] = json!("saved");
+    let p = stepping("remembers-input", saved, "");
+    write_module(
+        &p,
+        &format!(
+            r#"{} (func (export "b_step") (param i32)
+               (f64.store {state} (f64.load (i32.const 0))))"#,
+            takes("(i32.const 0)")
+        ),
+    );
+    let e = tested(&p);
+    assert!(
+        e.contains("step 1 gives NaN") && e.contains("\"role\": \"start\""),
+        "{e}"
+    );
+}
+
+/// `plugin test` passes on what `check` warns of in a test's model: a view
+/// that is not there leaves the run as it was.
+#[test]
+fn a_test_models_warnings_are_passed_on() {
+    let p = Path::new(env!("CARGO_TARGET_TMPDIR")).join("warned-plugin");
+    let _ = std::fs::remove_dir_all(&p);
+    use simsandbox_plugins::template::{create, Language};
+    create(&p, Language::C).unwrap();
+    let model = p.join("tests/cooling.ssbx.json");
+    let text = std::fs::read_to_string(&model).unwrap();
+    std::fs::write(&model, text.replace("own.thermometer", "own.nope")).unwrap();
+    let r = simsandbox_session::plugins::test(&p, &registry());
+    assert_eq!(r["ok"], true);
+    let w = r["warnings"][0].as_str().unwrap();
+    assert!(
+        w.starts_with("tests/cooling.ssbx.json: ") && w.contains("own.nope"),
+        "{w}"
+    );
+}
+
+/// A module may have what a C library brings: a start of its own, which
+/// runs, and printing, which goes nowhere (its writes are all taken).
+/// Ending the program fails the call; a clock is refused.
+#[test]
+fn what_a_c_library_asks_for_is_answered() {
+    let p = stepping("library", json!({}), "");
+    let of = |import: &str, body: &str| {
+        let text = format!(
+            r#"(module {import} (memory (export "memory") 2) (global $set (mut f64) (f64.const 0))
+               (func (export "_initialize") (global.set $set (f64.const 7)))
+               (func (export "simsandbox_memory") (param i32) (result i32) (i32.const 65536))
+               (func (export "b_init") (param i32))
+               (func (export "b_step") (param i32))
+               (func (export "b_outputs") (param $c i32) {body}))"#
+        );
+        std::fs::write(p.join("b.wasm"), wat::parse_str(text).unwrap()).unwrap();
+    };
+    let last = || {
+        let out = within(beside(&p), || outputs(beside(&p), &model_of(&p)));
+        f64::from_bits(*of_last(&out))
+    };
+    let give = |v: &str| format!("(f64.store (i32.load offset=56 (local.get $c)) {v})");
+    of("", &give("(global.get $set)"));
+    assert_eq!(last(), 7.0);
+    // Two pieces, of 5 and 6 bytes, listed at 128: written, 11 in all.
+    let write = r#"(import "wasi_snapshot_preview1" "fd_write"
+        (func $write (param i32 i32 i32 i32) (result i32)))"#;
+    let print = format!(
+        "(i32.store (i32.const 132) (i32.const 5)) (i32.store (i32.const 140) (i32.const 6))
+         (drop (call $write (i32.const 1) (i32.const 128) (i32.const 2) (i32.const 160))) {}",
+        give("(f64.convert_i32_u (i32.load (i32.const 160)))")
+    );
+    of(write, &print);
+    assert_eq!(last(), 11.0);
+    let exit = r#"(import "wasi_snapshot_preview1" "proc_exit" (func $exit (param i32)))"#;
+    of(exit, "(call $exit (i32.const 3))");
+    assert!(run_error(&p).contains("it ended the program: exit(3)"));
+    let clock = r#"(import "wasi_snapshot_preview1" "clock_time_get"
+        (func (param i32 i64 i32) (result i32)))"#;
+    of(clock, "");
+    let e = error(&p);
+    assert!(e.contains("asks for 'clock_time_get'"), "{e}");
+    let report = within(beside(&p), || check(&model_of(&p).to_string(), &registry()));
+    assert_eq!(report["errors"][0]["path"], "blocks[0].type", "{report}");
+}
+
+/// The last value of the only output.
+fn of_last(outputs: &[(String, Vec<u64>)]) -> &u64 {
+    outputs[0].1.last().unwrap()
+}
+
+/// A new plugin (ADR 0123, its order's step 4) works as it is, in both
+/// languages, and says how it is built.
+#[test]
+fn a_new_plugin_works_as_it_is() {
+    use simsandbox_plugins::template::{create, Language};
+    let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join("new-plugins");
+    let _ = std::fs::remove_dir_all(&root);
+    for (name, code) in [("c", "cooling.c"), ("rust", "cooling.rs")] {
+        let l = Language::named(name).unwrap();
+        let p = root.join(format!("my \"own\" {name}").replace('"', "'"));
+        let files = create(&p, l).unwrap();
+        assert!(files.contains(&code) && files.iter().all(|f| p.join(f).is_file()));
+        let r = simsandbox_session::plugins::test(&p, &registry());
+        assert_eq!(
+            (&r["ok"], &r["warnings"]),
+            (&json!(true), &json!([])),
+            "{r}"
+        );
+        assert_eq!(r["package"], format!("my 'own' {name}"));
+        let readme = std::fs::read_to_string(p.join("README.md")).unwrap();
+        assert!(readme.contains(l.build()) && readme.contains(code));
+        assert!(!readme.contains("NAME") && !readme.contains("FOLDER"));
+        let guide = include_str!("../../../docs/guides/writing-plugins.md");
+        let mut builds = vec![l.build().to_string()];
+        builds.extend(l.build_with_zig());
+        for b in builds {
+            assert!(guide.contains(&b), "the guide builds it otherwise: {b}");
+        }
+        let model = std::fs::read_to_string(p.join("tests/cooling.ssbx.json")).unwrap();
+        let (_, session) = within(&p.join("tests"), || {
+            let c = simsandbox_session::describe::check(&model, &registry());
+            assert_eq!(
+                (&c["ok"], &c["warnings"]),
+                (&json!(true), &json!([])),
+                "{c}"
+            );
+            (c, Session::load("m", &model, &registry()).unwrap())
+        });
+        assert!(!session.timeless());
+        assert!(create(&p, l).unwrap_err().contains("not an empty folder"));
+    }
+    assert!(Language::named("fortran").is_none());
+}
+
 /// A formula's code does not show whether it reads the time: it is taken
 /// to, unless its manifest says not, which is checked (ADR 0124).
 #[test]
@@ -638,7 +798,7 @@ fn a_module_is_given_nothing_and_must_hold_its_functions() {
     let p = stepping("asks", json!({}), "");
     let asks = r#"(module (import "wasi" "clock" (func (result f64))))"#;
     std::fs::write(p.join("b.wasm"), wat::parse_str(asks).unwrap()).unwrap();
-    assert!(error(&p).contains("given nothing"), "{}", error(&p));
+    assert!(error(&p).contains("no files, clock"), "{}", error(&p));
     write_module(&p, STARTS);
     let e = error(&p);
     assert!(e.contains("no function 'b_step'"), "{e}");

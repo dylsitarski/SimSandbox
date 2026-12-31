@@ -155,24 +155,31 @@ pub fn check(text: &str, registry: &Registry) -> Value {
     // What the model reports as it runs, as for a model without uses:
     // its parameters, groups, what each block shows, its templates and
     // pictures (ADR 0115, 0113, 0114). The composition's own keys stay.
-    if let Ok(s) = crate::Session::load_in("check", text, registry, None) {
-        if let (Some(o), Value::Object(more)) =
-            (out.as_object_mut(), crate::describe::session_report(&s))
-        {
-            for (k, v) in more {
-                if k == "warnings" {
-                    // Both: what views and templates say, once each.
-                    let list = o.entry("warnings").or_insert_with(|| json!([]));
-                    if let (Some(have), Some(new)) = (list.as_array_mut(), v.as_array()) {
-                        for w in new {
-                            if !have.contains(w) {
-                                have.push(w.clone());
-                            }
+    let s = match crate::Session::load_in("check", text, registry, None) {
+        Ok(s) => s,
+        // What building it alone finds, such as an input left unwired.
+        Err(e) => {
+            out["ok"] = json!(false);
+            out["errors"] = json!([{ "message": e }]);
+            return out;
+        }
+    };
+    if let (Some(o), Value::Object(more)) =
+        (out.as_object_mut(), crate::describe::session_report(&s))
+    {
+        for (k, v) in more {
+            if k == "warnings" {
+                // Both: what views and templates say, once each.
+                let list = o.entry("warnings").or_insert_with(|| json!([]));
+                if let (Some(have), Some(new)) = (list.as_array_mut(), v.as_array()) {
+                    for w in new {
+                        if !have.contains(w) {
+                            have.push(w.clone());
                         }
                     }
-                } else if k == "params" || !o.contains_key(&k) {
-                    o.insert(k, v);
                 }
+            } else if k == "params" || !o.contains_key(&k) {
+                o.insert(k, v);
             }
         }
     }

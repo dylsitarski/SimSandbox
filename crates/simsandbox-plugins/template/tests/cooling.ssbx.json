@@ -1,0 +1,26 @@
+{
+  "format": 1,
+  "description": "A hot body in a room of 20 °C: the plugin's test, and a model to open in the app.",
+  "agent": true,
+  "plugins": {"own": ".."},
+  "run": {"dt": 1, "t_end": 300},
+  "blocks": [
+    {
+      "name": "room",
+      "type": "input.value",
+      "settings": {"unit": "K", "min": "250", "max": "400"},
+      "agent": true,
+      "params": {"y": 293.15},
+      "notes": {"reasons": {"y": "20 °C, as the test's exact solution takes it."}}
+    },
+    {"name": "body", "type": "own.cooling", "agent": true}
+  ],
+  "connections": [{"from": "room.y", "to": "body.room"}],
+  "controls": {
+    "speed": 20,
+    "views": [
+      {"type": "own.thermometer", "bind": {"T": "body.T"}},
+      {"type": "plot.xy", "bind": {"x": "t", "y": ["body.T"]}}
+    ]
+  }
+}

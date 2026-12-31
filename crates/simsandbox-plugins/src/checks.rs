@@ -7,6 +7,11 @@ use simsandbox_core::block::{Block, Causality, StepContext, StepIo};
 use simsandbox_core::random;
 use simsandbox_core::registry::{BlockConfig, Registry};
 
+const STARTS_FROM_INPUT: &str = "its init leaves a state NaN, not a number: inputs are not \
+     known yet in init and read as NaN; start from a parameter with \"role\": \"start\"";
+const IF_INIT: &str = "if its init uses an input, which is not known yet and reads as NaN, \
+     start from a parameter with \"role\": \"start\" instead";
+
 /// How many steps are repeated.
 const STEPS: u64 = 20;
 
@@ -118,6 +123,9 @@ fn tried(r: &Registry, name: &str, c: &BlockConfig, trial: &Trial) -> Result<Vec
     let mut a = Held::new(r, name, c, trial)?;
     let saved = a.block.as_memory().is_some();
     let start = a.bits().0;
+    if a.x.iter().any(|x| x.is_nan()) {
+        return Ok(vec![STARTS_FROM_INPUT.into()]);
+    }
     let mut before = Vec::new();
     let mut after = Vec::new();
     for k in 0..STEPS {
@@ -128,6 +136,13 @@ fn tried(r: &Registry, name: &str, c: &BlockConfig, trial: &Trial) -> Result<Vec
         before.push((a.x.clone(), memory));
         a.step(k)?;
         after.push(a.bits());
+        // Its memory may have taken an input's NaN as it started.
+        if a.x.iter().chain(&a.y).any(|v| v.is_nan()) {
+            return Ok(vec![format!(
+                "step {} gives NaN, not a number; {IF_INIT}",
+                k + 1
+            )]);
+        }
     }
     // Each step again, by a copy that has seen none before it: it knows
     // only what the kernel saves.

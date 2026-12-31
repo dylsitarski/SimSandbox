@@ -3,13 +3,14 @@
 //! A model lists plugin packages; their manifests are read by
 //! `simsandbox-file`, and this crate runs their code: [`register`] tells a
 //! registry how, [`host`] is a module running, [`block`] its blocks as the
-//! kernel's, [`view`] its views as view types, [`checks`] finds what they may not do, and [`limits`] is what
-//! they may take.
+//! kernel's, [`view`] its views as view types, [`checks`] finds what they may not do,
+//! [`limits`] is what they may take, and [`template`] a new one.
 
 pub mod block;
 pub mod checks;
 pub mod host;
 pub mod limits;
+pub mod template;
 pub mod view;
 
 pub use block::register;

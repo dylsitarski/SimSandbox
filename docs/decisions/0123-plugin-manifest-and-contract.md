@@ -1,6 +1,6 @@
 # 0123 — The plugin package: its manifest, its contract and how a model names it
 
-- **Status:** Accepted (owner, 2026-12-30, with the four recommendations at the end). Steps 1, packages of models, 2, blocks in WebAssembly, and 3, views in WebAssembly, are [built](#built)
+- **Status:** Accepted (owner, 2026-12-30, with the four recommendations at the end). Its four steps are [built](#built)
 - **Date:** 2026-12-29
 - **When accepted:** views may be made from data ([ADR 0015](0015-pluggable-views.md)); point 6 replaces a suggestion of [ADR 0122](0122-plugins-packages-webassembly-processes.md)
 
@@ -195,7 +195,7 @@ All four were accepted as recommended on 2026-12-30.
 - A plugin's model resolves to its file when it is needed, so wires, studies, parameters, clocks and editing treat it as any used file. The tests compare the two bit for bit (`crates/simsandbox-session/tests/plugins.rs`).
 - A model defined in a file and moved to its own takes the plugins it names with it.
 
-**Step 2, blocks in WebAssembly** (2026-12-30): `crates/simsandbox-plugins` (the module running in Wasmtime, its blocks as the kernel's, the checks, the limits, the header for C and C++ and the file for Rust), `crates/simsandbox-file/src/packages/blocks.rs` (the manifest's blocks). The [guide](../guides/plugins.md#writing-a-block) says how to write one; the tests are `crates/simsandbox-session/tests/plugin_blocks.rs`, on the three packages of `examples/plugins`.
+**Step 2, blocks in WebAssembly** (2026-12-30): `crates/simsandbox-plugins` (the module running in Wasmtime, its blocks as the kernel's, the checks, the limits, the header for C and C++ and the file for Rust), `crates/simsandbox-file/src/packages/blocks.rs` (the manifest's blocks). The [guide](../guides/writing-plugins.md#blocks) says how to write one; the tests are `crates/simsandbox-session/tests/plugin_blocks.rs`, on the three packages of `examples/plugins`.
 
 - **Point 4:** the call also holds the lists' lengths. Its fields and their places are in `simsandbox_plugin.h`; `t` is the time everywhere, `dt`, `step` and `stream` mean something in `step` only.
 - **Point 5:** a block with a saved memory lists at least one state, since a block without states is evaluated and not stepped, and cannot start from a saved `start`. What a module keeps in WebAssembly globals is not saved; `check` finds it.
@@ -206,10 +206,19 @@ All four were accepted as recommended on 2026-12-30.
 - **Wiring:** a vector and a line of the same length now connect, so that a plugin's `[3]` feeds typed equations over an axis of 3.
 - `code.process` is refused, saying it is not built yet.
 
-**Step 3, views in WebAssembly** (2026-12-30): `crates/simsandbox-plugins/src/view.rs`, `crates/simsandbox-file/src/packages/views.rs` (the manifest's views). The [guide](../guides/plugins.md#writing-a-view) says how to write one; the tests are `crates/simsandbox-session/tests/plugin_views.rs`. `spikes/wasm-plugin` is removed.
+**Step 3, views in WebAssembly** (2026-12-30): `crates/simsandbox-plugins/src/view.rs`, `crates/simsandbox-file/src/packages/views.rs` (the manifest's views). The [guide](../guides/writing-plugins.md#views) says how to write one; the tests are `crates/simsandbox-session/tests/plugin_views.rs`. `spikes/wasm-plugin` is removed.
 
 - **Point 4:** a view's function is given the same structure as a block's, with one pointer more at its end to what only a view needs. SimSandbox adds the room for it to the module's memory, so an author reserves none.
 - **Point 7:** view types belong to the model that lists the plugin, as block types do. Their texts are kept for as long as the program runs, once for each version of a manifest, in place of being owned.
 - **Point 9:** the 0.2 s hold in the app only, where a view holds up the window; elsewhere a view has a block's limit. One that was stopped is not asked again until the user says so.
 - **Point 10:** a slot may name a unit, and signals are converted to it; one that cannot be is refused. The camera is given as the three directions of space on screen, so an author needs no trigonometry. At most 8,192 samples of each signal are given, evenly spaced. A filled shape must be convex.
 - A view keeps nothing between pictures: `plugin test` draws each in a fresh copy too, and compares.
+
+**Step 4, a template and a guide for authors** (2026-12-31): `simsandbox plugin new FOLDER [c|rust]` and Python `new_plugin` write a plugin that works as it is (`crates/simsandbox-plugins/src/template.rs`, `template/`); [Writing a plugin](../guides/writing-plugins.md) goes on from there.
+
+- **Compilers:** the guide gives Zig's compiler, from `pip`, for any system, and clang with a C library. Both were tried on Linux only.
+- **Point 4:** what a C library asks of a system to print and to end the program is answered, so that existing code builds unchanged: what it prints is dropped, and ending fails the call. A module still gets no files, clock, network or randomness. `_initialize`, where C++ sets up its global objects, is called.
+- **Tried by two fresh agents** with only the guide and the program: existing C with its variables in static arrays, and orbits in Rust with two blocks, a view and an offered model. Both worked, after 6 builds and 1. What they stumbled on is fixed in the guide or the program:
+  - Inputs read as 0 in `init`, so a block started from 0 and every test passed. They now read as NaN, and `check` says why.
+  - `plugin test` kept quiet about a test model whose view does not exist; it now passes on what `check` warns of.
+  - `check` said ok to an unwired input in a model that also uses models; it now says what `run` would.

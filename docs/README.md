@@ -210,7 +210,8 @@ This page is the map of every document in the repository and the rules for keepi
 | [guides/changing-the-file-format.md](guides/changing-the-file-format.md) | Guide | Adding to or changing the model file format without breaking older files |
 | [guides/building-a-mechanism.md](guides/building-a-mechanism.md) | Guide | Building a mechanism by drawing it in its sketcher, trying it, choosing its ports; the same headless |
 | [guides/headless.md](guides/headless.md) | Guide | Describe, check, run and render models from the CLI and Python, with the JSON formats |
-| [guides/plugins.md](guides/plugins.md) | Guide | Using a plugin in a model, and making one |
+| [guides/plugins.md](guides/plugins.md) | Guide | Using a plugin in a model |
+| [guides/writing-plugins.md](guides/writing-plugins.md) | Guide | Writing a plugin: blocks, views, existing code, tests, what goes wrong |
 | [guides/verification-policy.md](guides/verification-policy.md) | Guide | Rules and tests every numerical method must meet |
 | [guides/adding-an-integrator.md](guides/adding-an-integrator.md) | Guide | Worked steps for adding a method to the equation domain |
 | [guides/adding-a-block-type.md](guides/adding-a-block-type.md) | Guide | Making a model definition loadable from model files |
@@ -229,7 +230,7 @@ This page is the map of every document in the repository and the rules for keepi
 | [research/2026-12-29-plugin-interface.md](research/2026-12-29-plugin-interface.md) | Research | How users add blocks and views (Q28, Q37): WebAssembly, a separate process, Python in the app, native libraries; measured, with a recommendation and the choices for the owner |
 | [sessions/README.md](sessions/README.md) | Session note | Index of session notes and how to write one |
 | [sessions/_template.md](sessions/_template.md) | Session note | Template |
-| [sessions/2026-12-30-plugin-packages.md](sessions/2026-12-30-plugin-packages.md) | Session note | ADR 0123 accepted; plugin packages of models, blocks and views in WebAssembly built (steps 1 to 3) |
+| [sessions/2026-12-30-plugin-packages.md](sessions/2026-12-30-plugin-packages.md) | Session note | ADR 0123 accepted; plugin packages of models, blocks and views in WebAssembly built, and a guide for authors (steps 1 to 4) |
 | [sessions/2026-12-29-adr-status-audit.md](sessions/2026-12-29-adr-status-audit.md) | Session note | ADRs compared with STATUS.md and the code; the bodies table removed; the work found placed (ADR 0120); four checks built; what a model may read (ADR 0092); Definitions inside used models (ADR 0118); labels where results are read (ADR 0121); plugins decided and tried (ADR 0122) |
 | [sessions/2026-11-20-mechanism-block.md](sessions/2026-11-20-mechanism-block.md) | Session note | The mechanism block built (ADR 0103, ADR 0105): `simsandbox-mech`, the `bodies` field, the cart-pole example |
 | [sessions/2026-11-25-encapsulation.md](sessions/2026-11-25-encapsulation.md) | Session note | The interface direction revisited; ADRs 0110 (encapsulated models) and 0111 (a declarative modelling language) accepted |

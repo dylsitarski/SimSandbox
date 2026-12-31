@@ -1214,6 +1214,26 @@ fn a_plugin_is_described_tested_and_used() {
     assert!(run.status.success());
     let schema = json(&simsandbox(&["schema", "plugin"]));
     assert_eq!(schema["properties"]["format"]["const"], 1);
+    // A new one, which works.
+    let root = std::env::temp_dir().join(format!("new-plugin-{}", std::process::id()));
+    let new = root.join("heater");
+    let new = new.to_str().unwrap();
+    let made = json(&simsandbox(&["plugin", "new", new, "rust"]));
+    assert!(made["build"].as_str().unwrap().starts_with("rustc "));
+    assert_eq!(
+        json(&simsandbox(&["plugin", "test", new]))["package"],
+        "heater"
+    );
+    assert_eq!(
+        simsandbox(&["plugin", "new", new]).status.code(),
+        Some(3),
+        "there already"
+    );
+    std::fs::remove_dir_all(root).unwrap();
+    assert_eq!(
+        simsandbox(&["plugin", "new", new, "basic"]).status.code(),
+        Some(2)
+    );
     // Not a plugin, and not an action.
     assert_eq!(
         simsandbox(&["plugin", "test", folder]).status.code(),

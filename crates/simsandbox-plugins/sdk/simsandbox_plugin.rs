@@ -29,6 +29,8 @@
 //! rustc --edition 2021 -O -C strip=symbols --crate-type cdylib \
 //!       --target wasm32-unknown-unknown lib.rs -o noise.wasm
 //! ```
+//!
+//! `simsandbox plugin new FOLDER rust` makes a plugin to start from.
 #![allow(dead_code)]
 
 use core::slice;

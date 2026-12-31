@@ -27,8 +27,18 @@
  *     simsandbox_disc(c, red, v->width / 2 + 100 * x[v->n - 1], v->height / 2, 8);
  *   }
  *
- *   clang --target=wasm32 -mbulk-memory -O2 -nostdlib -nostartfiles -Wl,--no-entry \
- *         -Wl,--gc-sections -Wl,--strip-all spring.c -o spring.wasm
+ * To build, with a clang that has a C library for WebAssembly:
+ *
+ *   clang --target=wasm32-wasi -O2 -s -mexec-model=reactor -Wl,--stack-first \
+ *         spring.c -o spring.wasm
+ *
+ * or, on any system, after `python -m pip install ziglang`:
+ *
+ *   python -m ziglang cc --target=wasm32-wasi -O2 -s -mexec-model=reactor \
+ *         spring.c -o spring.wasm
+ *
+ * What it prints goes nowhere. `simsandbox plugin new FOLDER` makes a
+ * plugin to start from.
  */
 #ifndef SIMSANDBOX_PLUGIN_H
 #define SIMSANDBOX_PLUGIN_H

@@ -32,6 +32,8 @@ Commands:
   explain FILE      the model's card: its parts, equations, methods, parameters and views
   schema [run|plugin]
                     the JSON Schema of model files, run files or a plugin's manifest
+  plugin new DIR [c|rust]
+                    write a new plugin that works, to start from
   plugin test DIR   check a plugin's blocks and models and run its tests
   plugin header [c|rust]
                     the file a plugin's code includes
@@ -147,8 +149,13 @@ of a plugin's manifest, plugin.json (ADR 0123).",
     ),
     (
         "plugin",
-        "usage: simsandbox plugin test FOLDER
+        "usage: simsandbox plugin new FOLDER [c | rust]
+       simsandbox plugin test FOLDER
        simsandbox plugin header [c | rust]
+
+new: write a new plugin into FOLDER, which is made, its code in C (default) or Rust: an
+example block, a view and a test, which works as it is. Prints, as JSON, its files and the
+command that builds it, to run in FOLDER. docs/guides/writing-plugins.md goes on from there.
 
 test: test the plugin in FOLDER (ADR 0123) and print a JSON report: steps of every block
 are repeated in a fresh copy, to find one that remembers more than it says, and its inputs
@@ -911,6 +918,9 @@ fn describe_types(args: &[String]) -> Result<()> {
 /// Test a plugin (ADR 0123): its models checked, its tests run.
 fn plugin(args: &[String]) -> Result<()> {
     if let [action, rest @ ..] = args {
+        if action == "new" {
+            return new_plugin(rest);
+        }
         if action == "header" {
             let text = match rest {
                 [] => simsandbox_plugins::C_HEADER,
@@ -924,12 +934,12 @@ fn plugin(args: &[String]) -> Result<()> {
     }
     let [action, folder] = args else {
         return Err(Failure::usage(
-            "plugin takes `test` and a plugin's FOLDER, or `header`",
+            "plugin takes `new` or `test` and a plugin's FOLDER, or `header`",
         ));
     };
     if action != "test" {
         return Err(Failure::usage(format!(
-            "plugin takes `test` and a plugin's FOLDER, or `header`, not '{action}'"
+            "plugin takes `new` or `test` and a plugin's FOLDER, or `header`, not '{action}'"
         )));
     }
     let package = simsandbox_session::plugins::package_at(folder).ok_or_else(|| {
@@ -946,6 +956,27 @@ fn plugin(args: &[String]) -> Result<()> {
     } else {
         Err(Failure::model(format!("{folder} fails its tests"), folder))
     }
+}
+
+/// Write a new plugin to start from, and say how to build and test it.
+fn new_plugin(args: &[String]) -> Result<()> {
+    use simsandbox_plugins::template::{create, Language};
+    let (folder, language) = match args {
+        [folder] => (folder, Some(Language::C)),
+        [folder, l] => (folder, Language::named(l)),
+        _ => (&String::new(), None),
+    };
+    let Some(language) = language else {
+        return Err(Failure::usage(
+            "plugin new takes a FOLDER, then `c` (default) or `rust`",
+        ));
+    };
+    let files = create(std::path::Path::new(folder), language)
+        .map_err(|e| Failure::new(Kind::Io, e).with("file", folder.as_str()))?;
+    print_json(
+        &json!({"folder": folder, "files": files, "build": language.build(), "build_with_zig": language.build_with_zig(),
+        "test": format!("simsandbox plugin test {folder}")}),
+    )
 }
 
 fn schema(args: &[String]) -> Result<()> {

@@ -310,7 +310,18 @@ fn it_is_added_and_used_by_edits() {
         assert!(node.inputs.iter().any(|p| p.name == "push"));
         let study = Edit::Study { block: name };
         apply_in(&mut f, &Scope::Model, &r, &study).unwrap();
+        // Its input is then to be wired, and `check` says so as `run` does.
         let report = check(&f.to_json(), &r);
+        assert_eq!(report["ok"], false, "{report}");
+        assert_eq!(
+            report["errors"][0]["message"],
+            "input 'damped1_study.push' is not connected"
+        );
+        let mut v: Value = serde_json::from_str(&f.to_json()).unwrap();
+        let push = json!({"name": "push", "type": "input.value", "settings": {"unit": "N"}});
+        v["blocks"].as_array_mut().unwrap().push(push);
+        v["connections"] = json!([{"from": "push.y", "to": "damped1_study.push"}]);
+        let report = check(&v.to_string(), &r);
         assert_eq!(report["ok"], true, "{report}");
     });
 }

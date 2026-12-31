@@ -72,6 +72,18 @@ fn test_plugin(py: Python<'_>, folder: &str) -> PyResult<String> {
     Ok(py.detach(|| json(&simsandbox_session::plugins::test(&package, &registry()))))
 }
 
+/// Write a new plugin into `folder`, its code in `language`. The command
+/// that builds it.
+#[pyfunction]
+fn new_plugin(folder: &str, language: &str) -> PyResult<&'static str> {
+    use simsandbox_plugins::template::{create, Language};
+    let l = Language::named(language).ok_or_else(|| {
+        ModelError::new_err(format!("language is 'c' or 'rust', not '{language}'"))
+    })?;
+    create(std::path::Path::new(folder), l).map_err(ModelError::new_err)?;
+    Ok(l.build())
+}
+
 /// List the plugin in `folder` in a model (ADR 0123), as "Add plugin…" on
 /// the canvas does. Returns the changed model file and a note.
 #[pyfunction]
@@ -1091,6 +1103,7 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("ModelError", m.py().get_type::<ModelError>())?;
     m.add_function(wrap_pyfunction!(describe, m)?)?;
     m.add_function(wrap_pyfunction!(test_plugin, m)?)?;
+    m.add_function(wrap_pyfunction!(new_plugin, m)?)?;
     m.add_function(wrap_pyfunction!(add_plugin, m)?)?;
     m.add_function(wrap_pyfunction!(plugin_types, m)?)?;
     m.add_function(wrap_pyfunction!(promote, m)?)?;

@@ -45,6 +45,7 @@ __all__ = [
     "ModelError",
     "describe",
     "test_plugin",
+    "new_plugin",
     "schema",
     "check",
     "explain",
@@ -65,6 +66,14 @@ def describe(type_name: str | None = None) -> dict[str, Any]:
     gives every unit symbol and prefix files accept; a plugin's folder
     (it holds ``plugin.json``, ADR 0123) gives what the plugin offers."""
     return cast("dict[str, Any]", json.loads(_native.describe(type_name)))
+
+
+def new_plugin(folder: "str | os.PathLike[str]", language: str = "c") -> str:
+    """Write a new plugin into ``folder``, which is made, to start from
+    (docs/guides/writing-plugins.md): an example block, a view and a test
+    that work as they are, the code in ``"c"`` or ``"rust"``. Returns the
+    command that builds it, to run in the folder."""
+    return _native.new_plugin(os.fspath(folder), language)
 
 
 def test_plugin(folder: "str | os.PathLike[str]") -> dict[str, Any]:

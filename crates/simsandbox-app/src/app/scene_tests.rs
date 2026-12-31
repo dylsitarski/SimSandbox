@@ -743,15 +743,21 @@ fn the_definitions_pane_shows_the_selected_block_where_it_is_defined() {
 }
 
 /// Each of the plugins' examples runs when it is opened, as a person does
-/// it: SGP4 has no states, but it reads the time (ADR 0124).
+/// it: SGP4 has no states, but it reads the time (ADR 0124). So does what
+/// `simsandbox plugin new` makes.
 #[test]
 fn the_plugins_examples_run_in_the_app() {
-    for name in ["satellite", "spring", "wander"] {
+    use simsandbox_plugins::template::{create, Language};
+    let new = std::env::temp_dir().join(format!("app-new-plugin-{}", std::process::id()));
+    create(&new, Language::C).unwrap();
+    let examples = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/plugins");
+    let mut files = ["satellite", "spring", "wander"]
+        .map(|n| format!("{examples}/{n}.ssbx.json"))
+        .to_vec();
+    files.push(format!("{}/tests/cooling.ssbx.json", new.display()));
+    for name in files {
         let mut app = SimApp::new(None, None, None);
-        app.open_path(&format!(
-            "{}/../../examples/plugins/{name}.ssbx.json",
-            env!("CARGO_MANIFEST_DIR")
-        ));
+        app.open_path(&name);
         assert!(app.error.is_none(), "{:?}", app.error);
         let live = app.session.as_ref().unwrap();
         assert!(!live.model().timeless, "{name}");
@@ -763,6 +769,7 @@ fn the_plugins_examples_run_in_the_app() {
         }
         assert!(live.status().time > 0.0);
     }
+    std::fs::remove_dir_all(new).unwrap();
 }
 
 /// A plugin's view (ADR 0123): opened with its model, offered with the

@@ -1786,6 +1786,7 @@ dependencies = [
  "simsandbox-compiled",
  "simsandbox-core",
  "simsandbox-file",
+ "simsandbox-plugins",
  "simsandbox-session",
  "simsandbox-views",
 ]

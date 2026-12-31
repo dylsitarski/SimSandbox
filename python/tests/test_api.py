@@ -1201,6 +1201,15 @@ def test_a_plugin_is_added_and_used(tmp_path):
         m.add_plugin(tmp_path / "springs")
 
 
+def test_a_new_plugin_works(tmp_path):
+    assert ss.new_plugin(tmp_path / "heater").startswith("clang ")
+    assert ss.test_plugin(tmp_path / "heater")["ok"]
+    with pytest.raises(ss.ModelError, match="not an empty folder"):
+        ss.new_plugin(tmp_path / "heater")
+    with pytest.raises(ss.ModelError, match="'c' or 'rust'"):
+        ss.new_plugin(tmp_path / "other", "basic")
+
+
 def test_a_plugins_block_is_added_and_run(tmp_path):
     """A block in WebAssembly (ADR 0123): SGP4's published first line."""
     import shutil

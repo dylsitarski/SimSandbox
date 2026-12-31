@@ -2923,7 +2923,11 @@ impl ModelFile {
         let block = registry
             .build(&entry.type_name, &entry.name, &config)
             .map_err(|e| match e {
-                SimError::InvalidDefinition(_) => invalid(format!("{path}.equations"), e),
+                // What is wrong in a plugin's block is wrong in its type.
+                SimError::InvalidDefinition(_) if entry.type_name.starts_with("eq.") => {
+                    invalid(format!("{path}.equations"), e)
+                }
+                SimError::InvalidDefinition(_) => invalid(format!("{path}.type"), e),
                 SimError::InvalidSetting { ref setting, .. } => {
                     invalid(format!("{path}.{setting}"), e)
                 }
