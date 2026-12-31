@@ -183,6 +183,7 @@ This page is the map of every document in the repository and the rules for keepi
 | [decisions/0122-plugins-packages-webassembly-processes.md](decisions/0122-plugins-packages-webassembly-processes.md) | ADR | How plugins run: packages, WebAssembly, separate processes; what the spike showed |
 | [decisions/0123-plugin-manifest-and-contract.md](decisions/0123-plugin-manifest-and-contract.md) | ADR | The plugin manifest, contract and how a model names a plugin |
 | [decisions/0124-formulas-of-time-run-in-time.md](decisions/0124-formulas-of-time-run-in-time.md) | Decision record | Formulas of the time run in time, in the app, studies and used models |
+| [decisions/0125-edits-are-kept-the-run-follows.md](decisions/0125-edits-are-kept-the-run-follows.md) | Decision record | Edits that break the model for a while are kept; the run follows the document when it works |
 | [decisions/0088-activation.md](decisions/0088-activation.md) | Decision record | Activation of used models and studies: `activate` modes and `restart` |
 | [decisions/0089-native-code-for-typed-equations.md](decisions/0089-native-code-for-typed-equations.md) | Decision record | Native code for typed equations: generated Rust compiled where a toolchain exists |
 | [decisions/0090-one-engine-for-nested-models.md](decisions/0090-one-engine-for-nested-models.md) | Decision record | One engine for nested models: the merged simulator |
@@ -231,6 +232,7 @@ This page is the map of every document in the repository and the rules for keepi
 | [sessions/README.md](sessions/README.md) | Session note | Index of session notes and how to write one |
 | [sessions/_template.md](sessions/_template.md) | Session note | Template |
 | [sessions/2026-12-30-plugin-packages.md](sessions/2026-12-30-plugin-packages.md) | Session note | ADR 0123 accepted; plugin packages of models, blocks and views in WebAssembly built, and a guide for authors (steps 1 to 4) |
+| [sessions/2026-12-31-editing-several-blocks.md](sessions/2026-12-31-editing-several-blocks.md) | Session note | ADR 0125 proposed; where the app refuses or loses edits |
 | [sessions/2026-12-29-adr-status-audit.md](sessions/2026-12-29-adr-status-audit.md) | Session note | ADRs compared with STATUS.md and the code; the bodies table removed; the work found placed (ADR 0120); four checks built; what a model may read (ADR 0092); Definitions inside used models (ADR 0118); labels where results are read (ADR 0121); plugins decided and tried (ADR 0122) |
 | [sessions/2026-11-20-mechanism-block.md](sessions/2026-11-20-mechanism-block.md) | Session note | The mechanism block built (ADR 0103, ADR 0105): `simsandbox-mech`, the `bodies` field, the cart-pole example |
 | [sessions/2026-11-25-encapsulation.md](sessions/2026-11-25-encapsulation.md) | Session note | The interface direction revisited; ADRs 0110 (encapsulated models) and 0111 (a declarative modelling language) accepted |
