@@ -2,6 +2,7 @@
 //! edits ask for (ADR 0050), including edits made elsewhere through it.
 
 use super::*;
+use simsandbox_session::offers::Offer;
 
 impl SimApp {
     /// Make an edit through the diagram, as if on the canvas at `scope`:
@@ -73,6 +74,22 @@ impl SimApp {
             At::Wire { .. } => crate::dock::Pane::Diagram,
             _ => crate::dock::Pane::Definitions,
         }));
+    }
+
+    /// Take an offer for a problem of the model used at `inside`.
+    pub(super) fn take_offer(&mut self, inside: &[String], offer: Offer) {
+        // Equations being typed go in first; the offer may be gone then.
+        self.leave_equations();
+        let stands = !self.diagram.checking()
+            && self
+                .diagram
+                .document()
+                .is_some_and(|d| d.offers.iter().flatten().any(|o| *o == offer));
+        if stands {
+            self.through_diagram(|d, registry, current| {
+                d.take_offer(inside, offer, registry, current)
+            });
+        }
     }
 
     /// Carry out what the canvas asked for.
@@ -147,6 +164,7 @@ impl SimApp {
                     ran = true;
                 }
                 Outcome::Problem(p) => self.go_to_problem(&p),
+                Outcome::Offer(inside, offer) => self.take_offer(&inside, offer),
                 Outcome::Open(name) => {
                     self.show_definition(&name);
                 }

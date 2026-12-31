@@ -2056,6 +2056,27 @@ pub enum Edit {
     MakeInput { key: String },
     /// "Make it a parameter": the reverse, refused while a wire feeds it.
     MakeParameter { key: String },
+    /// What names `block`'s port `from`, which is gone, names `to` instead:
+    /// wires, filters, views, probes, outputs (ADR 0125 point 7).
+    MovePort {
+        block: String,
+        from: String,
+        to: String,
+    },
+    /// Put a conversion between these units in the wire from `from` to `to`
+    /// (ADR 0125 point 7).
+    Convert {
+        from: String,
+        to: String,
+        units: [String; 2],
+    },
+    /// Give the input `to` a value: a new input block `name`, in `unit`
+    /// (ADR 0125 point 7).
+    Feed {
+        to: String,
+        name: String,
+        unit: String,
+    },
     /// The ports block `block`'s node shows (ADR 0115 point 5): its `show`.
     /// Empty shows what its type suggests. Only the layout: never restarts
     /// the run.
@@ -2149,6 +2170,18 @@ fn apply_in_level(
     }
     if let Edit::AddUse { file: path, at } = edit {
         return add_use(file, scope, path, *at);
+    }
+    match edit {
+        Edit::MovePort { block, from, to } => {
+            return crate::offers::move_port(file, block, from, to)
+        }
+        Edit::Convert { from, to, units } => {
+            return crate::offers::convert(file, registry, (from, to), units)
+        }
+        Edit::Feed { to, name, unit } => {
+            return crate::offers::feed(file, registry, to, name, unit)
+        }
+        _ => {}
     }
     // Wires to and from used models (ADR 0066 step 4c).
     if *scope == Scope::Model {
@@ -3117,6 +3150,9 @@ fn edit_level(
         | Edit::Promote { .. }
         | Edit::PromoteConnect { .. }
         | Edit::AddPlugin { .. }
+        | Edit::MovePort { .. }
+        | Edit::Convert { .. }
+        | Edit::Feed { .. }
         | Edit::AddUse { .. } => unreachable!("handled before"),
     }
 }
@@ -5695,7 +5731,7 @@ mod inside_tests {
 }
 
 /// The line of typed equations declaring `word name` (`param k …`).
-fn declaring_line(lines: &[String], word: &str, name: &str) -> Option<usize> {
+pub(crate) fn declaring_line(lines: &[String], word: &str, name: &str) -> Option<usize> {
     lines.iter().position(|l| {
         l.trim_start()
             .strip_prefix(word)

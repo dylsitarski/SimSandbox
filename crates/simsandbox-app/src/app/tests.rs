@@ -3522,3 +3522,111 @@ fn the_run_goes_on_and_is_changed_while_an_edit_is_checked() {
     assert_eq!((param(&app, "a.k"), param(&app, "c.r")), (2.5, 0.25));
     assert!((time(&app) - 1.5).abs() < 1e-9);
 }
+
+/// The offer of the document's problems with this label, and the uses
+/// leading to the model it is for.
+fn offer(app: &SimApp, label: &str) -> (Vec<String>, simsandbox_session::offers::Offer) {
+    let d = app.diagram.document().unwrap();
+    let mut all = d.problems.iter().zip(&d.offers);
+    let found = all.find_map(|(p, offers)| {
+        let o = offers.iter().find(|o| o.label == label)?;
+        Some((p.inside.clone(), o.clone()))
+    });
+    found.unwrap_or_else(|| panic!("no '{label}' in {:?}", d.offers))
+}
+
+#[test]
+fn an_offer_puts_a_problem_right_as_one_edit_and_the_run_goes_on() {
+    // ADR 0125 point 7.
+    let mut app = chain();
+    app.session
+        .as_ref()
+        .unwrap()
+        .call(|s, _| s.run_until(1.0))
+        .unwrap()
+        .unwrap();
+    let (t, x) = (time(&app), states(&app, &["a.x"]));
+    let before = model_of(&app);
+    let lines = [
+        "param k [1/s] = 1",
+        "state pos [m] = 1",
+        "dpos/dt = -k*pos [m/s]",
+    ];
+    app.edit_at(Scope::Model, equations("a", &lines));
+    let broken = model_of(&app);
+    // A button beside the problem, on the diagram and in Definitions.
+    for draw in [SimApp::diagram_tab, SimApp::definitions_tab] {
+        let said = painted(&mut app, draw);
+        assert!(said.contains("Use a.pos for a.x"), "{said}");
+    }
+    let (inside, o) = offer(&app, "Use a.pos for a.x");
+    app.take_offer(&inside, o.clone());
+    assert!(app.error.is_none() && app.diagram.document().is_none());
+    assert_eq!((time(&app), states(&app, &["a.pos"])), (t, x));
+    // Gone meanwhile, it does nothing.
+    let now = model_of(&app);
+    app.take_offer(&inside, o);
+    assert_eq!(model_of(&app), now);
+    // One undo step, then the edit's own.
+    app.undo_step(true);
+    // (Values stay as set.)
+    assert_eq!(model_of(&app).1, broken.1);
+    assert!(app.diagram.problem().is_some());
+    app.undo_step(true);
+    assert!(app.diagram.document().is_none());
+    assert_eq!(model_of(&app).1, before.1);
+
+    // A value given to an input is selected, to be set.
+    let lines = [
+        "input u [m]",
+        "input push [m]",
+        "param g = 2",
+        "y = g*u + push [m]",
+    ];
+    app.edit_at(Scope::Model, equations("b", &lines));
+    let (inside, o) = offer(&app, "Give b.push a value");
+    app.take_offer(&inside, o);
+    assert!(app.diagram.document().is_none());
+    assert_eq!(
+        app.diagram.canvas.selected,
+        Some(crate::canvas::Selection::Block("push".into()))
+    );
+    slide(&mut app, "push.y", 3.0);
+    assert_eq!(param(&app, "push.y"), 3.0);
+}
+
+#[test]
+fn an_offer_inside_a_used_model_changes_that_model() {
+    let mut app = SimApp::new(None, None, None);
+    let chain: serde_json::Value = serde_json::from_str(CHAIN).unwrap();
+    let twice = serde_json::json!({"format": 1, "models": {"chain": {
+            "blocks": chain["blocks"], "connections": chain["connections"]}},
+        "blocks": [{"name": "m", "model": "chain"}, {"name": "n", "model": "chain"}]});
+    app.open_text("twice", &twice.to_string());
+    assert!(app.error.is_none(), "{:?}", app.error);
+    app.session.as_ref().unwrap().set_running(false);
+    let lines = [
+        "param k [1/s] = 1",
+        "state pos [m] = 1",
+        "dpos/dt = -k*pos [m/s]",
+    ];
+    app.diagram.enter(vec!["m".into()]);
+    app.through_diagram(|d, r, current| d.begin_edit(vec![equations("a", &lines)], r, current));
+    // Used twice, it asks where the edit goes: into the original.
+    app.through_diagram(|d, r, current| {
+        d.answer_asked(simsandbox_session::edit_use::How::Original, r, current)
+    });
+    app.diagram.enter(Vec::new());
+    let (inside, o) = offer(&app, "Use a.pos for a.x");
+    assert_eq!(inside, ["m"]);
+    app.take_offer(&inside, o);
+    assert!(app.diagram.asking.is_none(), "answered already");
+    assert!(
+        app.diagram.document().is_none(),
+        "{:?}",
+        app.diagram.problem()
+    );
+    assert!(app.diagram.inside.is_empty(), "the level shown stays");
+    let v: serde_json::Value = serde_json::from_str(&app.saved_text().unwrap()).unwrap();
+    assert_eq!(v["models"]["chain"]["connections"][0]["from"], "a.pos");
+}

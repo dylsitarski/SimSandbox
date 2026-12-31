@@ -7,6 +7,7 @@
 //! `explain --definition` prints it.
 
 use super::*;
+use crate::diagram::Picked;
 use serde_json::Value;
 use simsandbox_session::sketch_paint::drawing::{self, Draw, Join};
 use simsandbox_session::sketch_paint::{Fit, Handle, Part, Sketch};
@@ -53,10 +54,13 @@ impl SimApp {
         }
         // The model as edited is not the one running: why.
         if let Some(d) = self.diagram.document() {
-            let clicked = crate::diagram::problem_list(ui, d);
+            let ready = !self.diagram.checking();
+            let picked = crate::diagram::problem_list(ui, d, ready);
             ui.separator();
-            if let Some(p) = clicked {
-                self.go_to_problem(&p);
+            match picked {
+                Some(Picked::Place(p)) => self.go_to_problem(&p),
+                Some(Picked::Offer(inside, offer)) => self.take_offer(&inside, offer),
+                None => {}
             }
         }
         let top = self.diagram.inside.is_empty();

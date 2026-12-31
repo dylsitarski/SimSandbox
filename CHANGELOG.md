@@ -14,6 +14,7 @@ All notable user-visible changes are recorded here. The format follows [Keep a C
 ### Changed
 
 - **A running model goes on through an edit** ([ADR 0125](docs/decisions/0125-edits-are-kept-the-run-follows.md)): the time stays, and every state that is still there keeps its value, renamed ones too; new ones start. The curves so far stay, with a dashed line at the edit. Before, each edit restarted the run at t = 0. Where a run cannot go on (its clocks or a state's size changed) it restarts and the log says why. Restart starts the new version from its beginning.
+- **Buttons beside a problem** offer the usual way to put it right: use the new output or input for one that is gone (everything that named it follows), put a unit conversion in the wire or change the input's unit, give an unwired input a value, declare a parameter that a formula names. Each can be undone.
 - **Hold changes**, beside Run: edits and values are collected, and the run gets them together with Apply.
 - A run saved after an edit replays from that edit, in the app, `simsandbox run` and Python (`Run.went_on`); run files have a new part for it, `from`.
 - Edits are checked in the background: the window no longer waits for large models.

@@ -7,7 +7,9 @@ use simsandbox_core::registry::Registry;
 use simsandbox_file::compose;
 use simsandbox_file::ModelFile;
 use simsandbox_session::edit_use::Edited;
+use simsandbox_session::offers::{offers, Offer, Running};
 use simsandbox_session::problems::{of_failed, Problem};
+use simsandbox_session::renames::Renames;
 use simsandbox_session::Session;
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, TryRecvError};
@@ -23,8 +25,13 @@ pub struct Check {
     pub run: ModelFile,
 }
 
-/// A version that works, its studies not run yet, or why it does not.
-pub type Verdict = Result<Box<Session>, Vec<Problem>>;
+/// A version that works, its studies not run yet, or why it does not: every
+/// problem, with what is offered for it (ADR 0125 point 7).
+pub type Verdict = Result<Box<Session>, Vec<(Problem, Vec<Offer>)>>;
+
+/// What runs beside the version checked, to tell what was edited: what its
+/// blocks were called in it, and its used files. `None` if nothing does.
+pub type Beside = Option<(Renames, Edited)>;
 
 impl Check {
     /// Check `file`, whose used files are `edited`, in `folder`.
@@ -33,9 +40,10 @@ impl Check {
         revision: u64,
         registry: &Registry,
         (folder, edited): (Option<PathBuf>, Edited),
+        beside: Beside,
     ) -> Self {
         let (tx, done) = mpsc::channel();
-        let (checked, registry) = (file.clone(), registry.clone());
+        let (checked, running, registry) = (file.clone(), run.clone(), registry.clone());
         // What it names and may not read is asked about (ADR 0092).
         let reading = reading::current();
         std::thread::Builder::new()
@@ -49,7 +57,16 @@ impl Check {
                 });
                 let verdict = match loaded {
                     Ok(session) => Ok(Box::new(session)),
-                    Err(e) => Err(of_failed(&checked, &registry, folder, e)),
+                    Err(e) => {
+                        let found = of_failed(&checked, &registry, folder, e);
+                        let run = beside.as_ref().map(|(renames, edited)| Running {
+                            file: &running,
+                            edited,
+                            renames,
+                        });
+                        let offered = offers(&checked, &found, &registry, folder, run);
+                        Err(found.into_iter().zip(offered).collect())
+                    }
                 };
                 let _ = tx.send(verdict);
             })
@@ -65,10 +82,11 @@ impl Check {
     /// What came of it, waiting up to `wait`, or until it is done.
     pub fn verdict(&self, wait: Option<Duration>) -> Option<Verdict> {
         let stopped = || {
-            Err(vec![Problem {
+            let p = Problem {
                 message: "checking the model stopped unexpectedly".into(),
                 ..Default::default()
-            }])
+            };
+            Err(vec![(p, Vec::new())])
         };
         match wait {
             None => Some(self.done.recv().unwrap_or_else(|_| stopped())),

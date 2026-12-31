@@ -1,6 +1,6 @@
 # 0125 — Edits are always kept; the run follows when the model works
 
-- **Status:** Accepted (the owner, 2026-12-31, with the three recommendations at the [end](#decided-by-the-owner)); steps 1 to 3 [built](#built) 2026-12-31
+- **Status:** Accepted (the owner, 2026-12-31, with the three recommendations at the [end](#decided-by-the-owner)); [built](#built) 2026-12-31
 - **Date:** 2026-12-31
 - **Amends:** [ADR 0042](0042-node-canvas.md) (edits and drafts), [ADR 0050](0050-data-layer-and-canvas-undo.md) (undo), [ADR 0056](0056-formulas-and-parameters-in-the-app.md) and [ADR 0066](0066-models-nest-as-blocks.md) step 4c (failing edits refused), [ADR 0059](0059-run-files.md) (what a run starts from)
 
@@ -124,6 +124,15 @@ Left out of it: the forms of filters, probes, the recorder and scenes still appl
 - **A saved run** has `from` ([ADR 0059](0059-run-files.md)). Replaying it with a model other than its own applies only its input, with a warning.
 - **Checking has a thread** (`checking.rs`). An edit waits 8 ms for it, so a small model has the edit in the same frame. One check runs at a time; the newest version is checked after it and what was found of an older one is dropped. The checked model is the one that runs, so nothing is loaded twice.
 - **Hold changes** holds edits of the model and values, typed or slid; the panes show the held values. Problems are still looked for, and Apply waits until there are none. What is not an edit of the model applies at once: keys and pointers driving inputs, filters and views (unless model edits are held too), places, speed and step. A value counts as one change however often it is set. Opening another model turns it off.
+
+**Step 4, the offers (2026-12-31).**
+
+- **What is offered** (`simsandbox-session`'s `offers.rs`) is found with the problems, on the checking thread. Each offer is an edit of the model the problem is in, one undo step, made as if on the canvas; in a used model it asks where edits go, as any other. `Edit::MovePort`, `Edit::Convert` and `Edit::Feed` are new.
+- **"Use `a.pos` for `a.x`"** only if exactly one port is new, on the same side, with the same unit and shape as the one that is gone had in the running version. In a file opened without running, or if the running version never had that port, "new" means that nothing names it, and the unit is that of the wire's other end. All that names the port at that level follows: wires, filters, views, probes, the model's outputs, the schedule. What a user of the model reads inside it by path (`car1/a.x`) does not, as when a block is renamed there.
+- **A conversion** goes between the two blocks; what is right of there makes room. Changing the input's unit is offered only if the equations still balance with it and the input has no default, whose number would then mean something else.
+- **A value** starts at 0 and its block is selected, to be set. For scalar inputs only.
+- **A parameter** named alone (`= rate`) gets the value and unit the block's parameter had; in a longer formula it is 1, in the parameter's unit if the formula then balances, else without one.
+- A button waits while a newer version is checked, so an offer always fits what is shown.
 
 ## Order of building
 

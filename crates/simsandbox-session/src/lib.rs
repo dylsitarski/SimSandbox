@@ -16,6 +16,7 @@
 //! - [`diagram_paint`]: the node canvas drawn with egui; the app edits it.
 //! - [`problems`]: what keeps a model from running, each at its place
 //!   (ADR 0125).
+//! - [`offers`]: the usual ways to put a problem right, as edits.
 //! - [`describe`]: the catalogue of types and model checks, as JSON
 //!   (ADR 0039).
 //! - [`examples`]: the built-in example models and the registries of every
@@ -33,6 +34,7 @@ pub mod expand;
 pub mod filters;
 pub mod labels;
 pub mod observers;
+pub mod offers;
 pub mod plugins;
 pub mod probe;
 pub mod problems;

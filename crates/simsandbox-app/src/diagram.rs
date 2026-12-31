@@ -19,6 +19,7 @@ use simsandbox_file::{FilterEntry, ModelFile, ProbeEntry, ViewEntry};
 use simsandbox_session::diagram::{apply_in, Diagram, Edit, NodeKind, Port, Scope};
 use simsandbox_session::diagram_paint::Detail;
 use simsandbox_session::edit_use::{self, Edited, How, Target};
+use simsandbox_session::offers::Offer;
 use simsandbox_session::problems::{At, Problem};
 use simsandbox_session::renames::Renames;
 use simsandbox_session::undo::{
@@ -88,6 +89,8 @@ pub enum Outcome {
     },
     /// Go to this problem of the document.
     Problem(Problem),
+    /// Take this offer for a problem of the model used there.
+    Offer(Vec<String>, Offer),
     /// Open a block's definition, by its path (`car1/car` inside a use).
     Open(String),
     Error(String),
@@ -113,6 +116,8 @@ pub struct Document {
     /// Why it does not run: every problem. None while it is checked, or
     /// works and is held.
     pub problems: Vec<Problem>,
+    /// What is offered for each of them (ADR 0125 point 7).
+    pub offers: Vec<Vec<Offer>>,
     /// The first of them, as it is said.
     problem: Option<String>,
     /// What its blocks and states were called in the running one.
@@ -879,6 +884,7 @@ impl DiagramTab {
                 run: self.run.take().unwrap_or_default(),
                 file,
                 problems: Vec::new(),
+                offers: Vec::new(),
                 problem: None,
                 renames: Renames::default(),
                 opened: false,
@@ -1072,7 +1078,7 @@ impl DiagramTab {
         let mut out = Vec::new();
         let mut edits = Vec::new();
         if let Some(d) = self.document.as_ref().filter(|_| self.waits()) {
-            let mut revert = false;
+            let (mut revert, mut picked) = (false, None);
             let held = self.held_changes();
             egui::Frame::new()
                 .fill(ui.visuals().warn_fg_color.gamma_multiply(0.15))
@@ -1085,11 +1091,7 @@ impl DiagramTab {
                                 changes_text(held)
                             ));
                         }
-                        false => {
-                            if let Some(p) = problem_list(ui, d) {
-                                out.push(Outcome::Problem(p));
-                            }
-                        }
+                        false => picked = problem_list(ui, d, !self.checking()),
                     }
                     revert = !d.opened
                         && ui
@@ -1097,6 +1099,11 @@ impl DiagramTab {
                             .on_hover_text("Drop the edits since then; Undo brings them back")
                             .clicked();
                 });
+            match picked {
+                Some(Picked::Place(p)) => out.push(Outcome::Problem(p)),
+                Some(Picked::Offer(inside, offer)) => out.push(Outcome::Offer(inside, offer)),
+                None => {}
+            }
             if revert {
                 if let Err(e) = self.back_to_run(current) {
                     out.push(Outcome::Error(e));
@@ -1632,6 +1639,45 @@ impl DiagramTab {
                 top
             }
         };
+        out.extend(self.edit_top(edits, registry, current));
+        out
+    }
+
+    /// Take an offer for a problem of the model used at `inside` (ADR 0125
+    /// point 7): one edit, asked about as any edit there is.
+    pub fn take_offer(
+        &mut self,
+        inside: &[String],
+        offer: Offer,
+        registry: &Registry,
+        current: &dyn Fn() -> Result<String, String>,
+    ) -> Vec<Outcome> {
+        let out = match inside {
+            [] => self.edit_top(offer.edits, registry, current),
+            _ => {
+                let here = std::mem::replace(&mut self.inside, inside.to_vec());
+                let out = self.begin_edit(offer.edits, registry, current);
+                self.inside = here;
+                self.cache = None;
+                out
+            }
+        };
+        if let Some(block) = offer.select {
+            if self.inside == inside && self.asking.is_none() {
+                self.canvas.selected = Some(Selection::Block(block));
+            }
+        }
+        out
+    }
+
+    /// [`DiagramTab::handle`] for edits of the model itself.
+    fn edit_top(
+        &mut self,
+        edits: Vec<Edit>,
+        registry: &Registry,
+        current: &dyn Fn() -> Result<String, String>,
+    ) -> Vec<Outcome> {
+        let mut out = Vec::new();
         // A person's change to a block's content is a review of what an
         // agent made there (ADR 0107).
         let mut edits = edits;
@@ -1864,12 +1910,14 @@ impl DiagramTab {
         renames.follow(before.as_ref().map_or(&run, |d| &d.file), &file);
         file.folder.clone_from(&self.folder);
         // What was wrong is shown until it is known what is now.
-        let (opened, problems, problem) = before.map_or((false, Vec::new(), None), |d| {
-            (d.opened, d.problems, d.problem)
-        });
+        let (opened, problems, offers, problem) = before
+            .map_or((false, Vec::new(), Vec::new(), None), |d| {
+                (d.opened, d.problems, d.offers, d.problem)
+            });
         self.document = Some(Document {
             file,
             problems,
+            offers,
             problem,
             renames,
             run,
@@ -1897,6 +1945,7 @@ impl DiagramTab {
             self.revision,
             registry,
             (self.folder.clone(), self.edited.clone()),
+            (!d.opened).then(|| (d.renames.clone(), self.run_edited.clone())),
         ));
     }
 
@@ -1971,14 +2020,15 @@ impl DiagramTab {
         self.inside_cache = None;
         let mut session = match verdict {
             Ok(session) => session,
-            Err(problems) => {
-                d.problem = problems.first().map(Problem::to_string);
-                d.problems = problems;
+            Err(found) => {
+                (d.problems, d.offers) = found.into_iter().unzip();
+                d.problem = d.problems.first().map(Problem::to_string);
                 self.release = false;
                 return Ok(());
             }
         };
         d.problems.clear();
+        d.offers.clear();
         d.problem = None;
         if holds {
             return Ok(());
@@ -2032,6 +2082,7 @@ impl DiagramTab {
         self.document = Some(Document {
             file: file.clone(),
             problems: Vec::new(),
+            offers: Vec::new(),
             problem: None,
             renames: Renames::default(),
             run,
@@ -2104,21 +2155,36 @@ pub fn changes_text(n: usize) -> String {
     }
 }
 
-/// What is wrong with the document, each a link to its place: the one
-/// clicked.
-pub fn problem_list(ui: &mut egui::Ui, d: &Document) -> Option<Problem> {
+/// What was clicked in the list of problems.
+pub enum Picked {
+    /// The place of one.
+    Place(Problem),
+    /// An offer for one, and the uses leading to the model it is in.
+    Offer(Vec<String>, Offer),
+}
+
+/// What is wrong with the document, each a link to its place with what is
+/// offered for it, unless a newer version is being checked (not `ready`).
+pub fn problem_list(ui: &mut egui::Ui, d: &Document, ready: bool) -> Option<Picked> {
     const SHOWN: usize = 4;
     let mut clicked = None;
-    let mut line = |ui: &mut egui::Ui, p: &Problem| {
+    let mut line = |ui: &mut egui::Ui, k: usize| {
+        let p = &d.problems[k];
         ui.horizontal_wrapped(|ui| {
             let place = p.place();
             if place.is_empty() {
                 ui.label(p.to_string());
             } else {
                 if ui.link(place).on_hover_text("Go to it").clicked() {
-                    clicked = Some(p.clone());
+                    clicked = Some(Picked::Place(p.clone()));
                 }
                 ui.label(&p.message);
+            }
+            for o in d.offers.get(k).into_iter().flatten() {
+                let button = ui.add_enabled(ready, egui::Button::new(&o.label));
+                if button.on_hover_text(&o.hint).clicked() {
+                    clicked = Some(Picked::Offer(p.inside.clone(), o.clone()));
+                }
             }
         });
     };
@@ -2133,13 +2199,14 @@ pub fn problem_list(ui: &mut egui::Ui, d: &Document) -> Option<Problem> {
             false => "· the run uses the version before these edits",
         });
     });
-    for p in d.problems.iter().take(SHOWN) {
-        line(ui, p);
+    let n = d.problems.len();
+    for k in 0..n.min(SHOWN) {
+        line(ui, k);
     }
-    if let Some(more) = d.problems.get(SHOWN..).filter(|m| !m.is_empty()) {
-        egui::CollapsingHeader::new(format!("{} more", more.len()))
+    if n > SHOWN {
+        egui::CollapsingHeader::new(format!("{} more", n - SHOWN))
             .id_salt("more problems")
-            .show(ui, |ui| more.iter().for_each(|p| line(ui, p)));
+            .show(ui, |ui| (SHOWN..n).for_each(|k| line(ui, k)));
     }
     clicked
 }
