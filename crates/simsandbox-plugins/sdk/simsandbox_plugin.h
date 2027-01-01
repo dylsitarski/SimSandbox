@@ -15,7 +15,7 @@
  *   no states           outputs
  *
  * Keep nothing between calls in variables of your own: SimSandbox saves and
- * rewinds x only, unless plugin.json says "memory": "saved".
+ * rewinds x only, unless plugin.json says "memory".
  *
  * A view is one function, which draws a picture of recorded signals:
  *
@@ -39,9 +39,34 @@
  *
  * What it prints goes nowhere. `simsandbox plugin new FOLDER` makes a
  * plugin to start from.
+ *
+ * Code that needs threads, a library of the machine or a graphics card runs
+ * as a program instead (ADR 0126). The source stays as it is, with one line
+ * more, in one file, which names each block by its kind:
+ *
+ *   SIMSANDBOX_MAIN(SIMSANDBOX_EQUATIONS(spring))
+ *
+ * Any compiler builds it, `cc -O2 spring.c -o spring -lm`, and plugin.json
+ * names it: "code": {"process": {"program": "./spring", "needs": ...}}.
+ * What it prints is shown by the app, and where the program crashes. Built to
+ * WebAssembly the line is nothing.
  */
 #ifndef SIMSANDBOX_PLUGIN_H
 #define SIMSANDBOX_PLUGIN_H
+
+#ifndef __wasm__ /* a program of its own */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#ifdef _WIN32
+#include <fcntl.h>
+#include <io.h>
+#else
+#include <errno.h>
+#include <fcntl.h>
+#include <unistd.h>
+#endif
+#endif
 
 #ifdef __cplusplus
 extern "C" {
@@ -98,6 +123,7 @@ typedef simsandbox_view view;
 typedef simsandbox_colour colour;
 #endif
 
+#ifdef __wasm__
 #define SIMSANDBOX_EXPORT(name) __attribute__((export_name(#name), used))
 
 /* Room for the call and its lists, in doubles; define more before
@@ -122,6 +148,19 @@ void *simsandbox_memory(simsandbox_u32 bytes) {
 /* Declares a view's function. */
 #define SIMSANDBOX_VIEW(name) \
   __attribute__((export_name(#name "_draw"))) void name##_draw(const simsandbox_call *c);
+
+#define SIMSANDBOX_MAIN(...)
+#else
+#define SIMSANDBOX_BLOCK(name)                    \
+  void name##_init(const simsandbox_call *c);     \
+  void name##_rhs(const simsandbox_call *c);      \
+  void name##_step(const simsandbox_call *c);     \
+  void name##_outputs(const simsandbox_call *c);  \
+  void name##_save(const simsandbox_call *c);     \
+  void name##_restore(const simsandbox_call *c);
+/* A program has no views: their functions are left as they are. */
+#define SIMSANDBOX_VIEW(name) void name##_draw(const simsandbox_call *c);
+#endif
 
 /* The step, or the picture, fails, giving this reason; return after it. */
 static inline void simsandbox_fail(const simsandbox_call *c, const char *reason) {
@@ -253,6 +292,322 @@ static inline void simsandbox_number(const simsandbox_call *c, simsandbox_colour
   s[4] = value;
   s[5] = decimals;
 }
+
+/* For a program whose block keeps more than its states and says "memory":
+ * "saved" ("replayed" needs nothing here). NAME_save gives SimSandbox all
+ * that changed since init, piece by piece, and NAME_restore, always called
+ * after init, takes the same pieces back in the same order:
+ *
+ *   void heat_save(const call *c)    { simsandbox_keep(c, field, sizeof field); }
+ *   void heat_restore(const call *c) { simsandbox_take(c, field, sizeof field); }
+ *
+ * A module's memory is saved whole, without them. */
+#ifdef __wasm__
+static inline void simsandbox_keep(const simsandbox_call *c, const void *from,
+                                   simsandbox_u64 bytes) {
+  (void)c, (void)from, (void)bytes;
+}
+static inline void simsandbox_take(const simsandbox_call *c, void *into, simsandbox_u64 bytes) {
+  (void)c, (void)into, (void)bytes;
+}
+#else
+
+/* A call as the program holds it: more behind what the function sees. */
+typedef struct simsandbox_held {
+  simsandbox_call call; /* first */
+  char *bytes;          /* save: what is kept; restore: what is given back */
+  simsandbox_u64 n, at, room;
+} simsandbox_held;
+
+static inline void simsandbox_keep(const simsandbox_call *c, const void *from,
+                                   simsandbox_u64 bytes) {
+  simsandbox_held *h = (simsandbox_held *)c;
+  if (c->failure || !bytes) return;
+  if (bytes > h->room - h->n) {
+    simsandbox_u64 room = 2 * h->n + bytes;
+    char *more = (char *)realloc(h->bytes, (size_t)room);
+    if (!more) {
+      simsandbox_fail(c, "no memory left for what it keeps");
+      return;
+    }
+    h->bytes = more;
+    h->room = room;
+  }
+  memcpy(h->bytes + h->n, from, (size_t)bytes);
+  h->n += bytes;
+}
+
+static inline void simsandbox_take(const simsandbox_call *c, void *into, simsandbox_u64 bytes) {
+  simsandbox_held *h = (simsandbox_held *)c;
+  if (c->failure || !bytes) return;
+  if (bytes > h->n - h->at) {
+    simsandbox_fail(c, "it takes back more than it kept");
+    return;
+  }
+  memcpy(into, h->bytes + h->at, (size_t)bytes);
+  h->at += bytes;
+}
+
+/* A block's functions: init, rhs, step, outputs, save, restore. */
+typedef struct simsandbox_entry {
+  const char *name;
+  void (*f[6])(const simsandbox_call *c);
+} simsandbox_entry;
+
+/* A block by its kind, in SIMSANDBOX_MAIN. */
+#define SIMSANDBOX_EQUATIONS(name) /* states, no method */ \
+  { #name, { name##_init, name##_rhs, 0, name##_outputs, 0, 0 } }
+#define SIMSANDBOX_STEPS(name) /* states and a method */ \
+  { #name, { name##_init, 0, name##_step, name##_outputs, 0, 0 } }
+#define SIMSANDBOX_SAVED(name) /* the same, with "memory": "saved" */ \
+  { #name, { name##_init, 0, name##_step, name##_outputs, name##_save, name##_restore } }
+#define SIMSANDBOX_FORMULA(name) /* no states */ \
+  { #name, { 0, 0, 0, name##_outputs, 0, 0 } }
+
+/* The program's main, once, after the functions: its blocks, with commas
+ * between them. */
+#define SIMSANDBOX_MAIN(...)                                                    \
+  int main(void) {                                                              \
+    static const simsandbox_entry blocks[] = {__VA_ARGS__};                     \
+    return simsandbox_serve(blocks, (int)(sizeof blocks / sizeof blocks[0]));   \
+  }
+
+/* All of n bytes; 0 if the input ends first. */
+static inline int simsandbox_read(int from, void *into, simsandbox_u64 n) {
+  char *to = (char *)into;
+  while (n > 0) {
+    unsigned some = n > 0x40000000 ? 0x40000000u : (unsigned)n;
+#ifdef _WIN32
+    int got = _read(from, to, some);
+#else
+    int got = (int)read(from, to, some);
+    if (got < 0 && errno == EINTR) continue;
+#endif
+    if (got <= 0) return 0;
+    to += got;
+    n -= (simsandbox_u64)got;
+  }
+  return 1;
+}
+
+static inline int simsandbox_write(int into, const void *from, simsandbox_u64 n) {
+  const char *at = (const char *)from;
+  while (n > 0) {
+    unsigned some = n > 0x40000000 ? 0x40000000u : (unsigned)n;
+#ifdef _WIN32
+    int put = _write(into, at, some);
+#else
+    int put = (int)write(into, at, some);
+    if (put < 0 && errno == EINTR) continue;
+#endif
+    if (put <= 0) return 0;
+    at += put;
+    n -= (simsandbox_u64)put;
+  }
+  return 1;
+}
+
+/* What follows "key": in the line SimSandbox begins with; 0 if none. */
+static inline const char *simsandbox_after(const char *line, const char *key) {
+  size_t n = strlen(key);
+  for (const char *s = line; (s = strchr(s, '"')) != 0; s++) {
+    const char *end = s + 1 + n;
+    if (strncmp(s + 1, key, n) != 0 || *end != '"') continue;
+    for (end++; *end == ' '; end++) {
+    }
+    if (*end != ':') continue;
+    for (end++; *end == ' '; end++) {
+    }
+    return end;
+  }
+  return 0;
+}
+
+static inline simsandbox_u32 simsandbox_size(const char *line, const char *key) {
+  const char *s = simsandbox_after(line, key);
+  return s ? (simsandbox_u32)strtoul(s, 0, 10) : 0;
+}
+
+/* Answers SimSandbox's calls until its input ends. */
+static inline int simsandbox_serve(const simsandbox_entry *blocks, int n_blocks) {
+  static const char *const names[6] = {"init", "rhs", "step", "outputs", "save", "restore"};
+  const unsigned short one = 1;
+  char line[4096], hello[1024], compiler[200];
+  const char *name;
+  const simsandbox_entry *b = 0;
+  simsandbox_held h;
+  simsandbox_call *c = &h.call;
+  double *data = 0, *answer;
+  simsandbox_u64 data_room = 0, lists, longest;
+  size_t n;
+  int into, out, nothing;
+
+  if (!getenv("SIMSANDBOX_PACKAGE")) {
+    fputs("SimSandbox starts this program: `simsandbox plugin test FOLDER` tries the plugin\n",
+          stderr);
+    return 1;
+  }
+  if (*(const unsigned char *)&one != 1 || sizeof(double) != 8) {
+    fputs("simsandbox_plugin.h does not know this processor's order of bytes\n", stderr);
+    return 1;
+  }
+  /* The pipes are kept apart: what the code prints goes to the messages,
+   * and what it reads is empty. */
+#ifdef _WIN32
+  into = _dup(0);
+  out = _dup(1);
+  nothing = _open("NUL", _O_RDONLY);
+  _dup2(2, 1);
+  _dup2(nothing, 0);
+  _close(nothing);
+  _setmode(into, _O_BINARY);
+  _setmode(out, _O_BINARY);
+  setvbuf(stdout, 0, _IONBF, 0);
+#else
+  into = dup(0);
+  out = dup(1);
+  nothing = open("/dev/null", O_RDONLY);
+  dup2(2, 1);
+  dup2(nothing, 0);
+  close(nothing);
+  setvbuf(stdout, 0, _IOLBF, BUFSIZ);
+#endif
+
+  for (n = 0;; n++) {
+    if (n == sizeof line) {
+      fputs("SimSandbox's first line is too long\n", stderr);
+      return 1;
+    }
+    if (!simsandbox_read(into, line + n, 1)) return 0;
+    if (line[n] == '\n') break;
+  }
+  line[n] = 0;
+  name = simsandbox_after(line, "block");
+  for (int i = 0; name && i < n_blocks; i++) {
+    n = strlen(blocks[i].name);
+    if (name[0] == '"' && !strncmp(name + 1, blocks[i].name, n) && name[1 + n] == '"') {
+      b = &blocks[i];
+    }
+  }
+  memset(&h, 0, sizeof h);
+  c->size = sizeof *c;
+  c->n_p = simsandbox_size(line, "p");
+  c->n_u = simsandbox_size(line, "u");
+  c->n_x = simsandbox_size(line, "x");
+  c->n_y = simsandbox_size(line, "y");
+
+  /* What the numbers may depend on, for the run's record. */
+#if defined(__VERSION__) && defined(__clang__)
+  snprintf(compiler, sizeof compiler, "%s", __VERSION__);
+#elif defined(__VERSION__)
+  snprintf(compiler, sizeof compiler, "GCC %s", __VERSION__);
+#elif defined(_MSC_FULL_VER)
+  snprintf(compiler, sizeof compiler, "MSVC %d", _MSC_FULL_VER);
+#else
+  snprintf(compiler, sizeof compiler, "unknown");
+#endif
+  for (char *s = compiler; *s; s++) {
+    if (*s == '"' || *s == '\\' || (unsigned char)*s < 32) *s = ' ';
+  }
+  strcpy(hello, "{\"simsandbox\": 1, \"functions\": [");
+  for (int i = 0, some = 0; b && i < 6; i++) {
+    if (!b->f[i]) continue;
+    n = strlen(hello);
+    snprintf(hello + n, sizeof hello - n, "%s\"%s\"", some++ ? ", " : "", names[i]);
+  }
+  n = strlen(hello);
+  snprintf(hello + n, sizeof hello - n, "], \"runs\": {\"compiler\": \"%s\"}}\n", compiler);
+  if (!simsandbox_write(out, hello, strlen(hello))) return 1;
+
+  lists = (simsandbox_u64)c->n_p + c->n_u + c->n_x;
+  /* An answer: its head, 2 numbers long, then x and y at most. */
+  longest = 2 + (simsandbox_u64)c->n_x + c->n_y;
+  answer = (double *)malloc((size_t)(8 * longest));
+  if (!answer) {
+    fputs("no memory left for the block's numbers\n", stderr);
+    return 1;
+  }
+  for (;;) {
+    struct {
+      simsandbox_u32 code, zero;
+      simsandbox_u64 size;
+    } head;
+    double *body = answer + 2;
+    const void *given = body;
+    void (*f)(const simsandbox_call *);
+    if (!simsandbox_read(into, &head, 16)) return 0;
+    if (head.size > data_room) {
+      free(data);
+      data = (double *)malloc((size_t)head.size);
+      if (!data) {
+        fputs("no memory left for a call\n", stderr);
+        return 1;
+      }
+      data_room = head.size;
+    }
+    if (!simsandbox_read(into, data, head.size)) return 0;
+    f = b && head.code >= 1 && head.code <= 6 ? b->f[head.code - 1] : 0;
+    c->failure = 0;
+    c->p = c->u = c->x = c->dx = c->y = 0;
+    if (!f) {
+      simsandbox_fail(c, "the program has no such function");
+    } else if (head.code == 5) {
+      h.n = 0;
+      f(c);
+      given = h.bytes;
+      head.size = h.n;
+    } else if (head.code == 6) {
+      char *kept = h.bytes;
+      h.bytes = (char *)data;
+      h.n = head.size;
+      h.at = 0;
+      f(c);
+      if (h.at < h.n && !c->failure) simsandbox_fail(c, "it takes back less than it kept");
+      h.bytes = kept;
+      head.size = 0;
+    } else if (head.size != 32 + 8 * lists) {
+      simsandbox_fail(c, "the call has another size than the block's lists");
+    } else {
+      memcpy(&c->t, data, 8);
+      memcpy(&c->dt, data + 1, 8);
+      memcpy(&c->step, data + 2, 8);
+      memcpy(&c->stream, data + 3, 8);
+      c->p = data + 4;
+      c->u = c->p + c->n_p;
+      c->x = data + 4 + c->n_p + c->n_u;
+      memset(body, 0, (size_t)(8 * (longest - 2)));
+      c->dx = head.code == 2 ? body : 0;
+      c->y = head.code == 4 ? body : 0;
+      f(c);
+      head.size = 8 * (simsandbox_u64)(head.code == 4 ? c->n_y : c->n_x);
+      if (head.code == 1) {
+        given = c->x;
+      } else if (head.code == 3 && !c->failure) {
+        /* The outputs at the end of the step, along with it. */
+        memcpy(body, c->x, (size_t)head.size);
+        head.size += 8 * (simsandbox_u64)c->n_y;
+        c->t += c->dt;
+        c->y = body + c->n_x;
+        b->f[3](c);
+      }
+    }
+    head.code = c->failure != 0;
+    head.zero = 0;
+    if (c->failure) {
+      given = c->failure;
+      head.size = strlen(c->failure);
+      if (head.size > 10000) head.size = 10000;
+    }
+    /* In one piece if it is short, as each write wakes SimSandbox. */
+    memcpy(answer, &head, 16);
+    if (given == body) {
+      if (!simsandbox_write(out, answer, 16 + head.size)) return 1;
+    } else if (!simsandbox_write(out, answer, 16) || !simsandbox_write(out, given, head.size)) {
+      return 1;
+    }
+  }
+}
+#endif
 
 #ifdef __cplusplus
 }

@@ -1,6 +1,6 @@
 # 0126 — Plugins that run a program: allowed by their contents, spoken to over pipes
 
-- **Status:** Accepted (owner, 2027-01-01, with every recommendation under [the choices](#choices-for-the-owner)); steps 1 to 3 built 2027-01-01 ([as built](#as-built))
+- **Status:** Accepted (owner, 2027-01-01, with every recommendation under [the choices](#choices-for-the-owner)); steps 1 to 3 and the C and C++ `main` of step 4 built 2027-01-01 ([as built](#as-built)); left: the guide tried by someone with an existing Python code
 - **Date:** 2026-12-31
 - **Builds on:** [ADR 0122](0122-plugins-packages-webassembly-processes.md) point 3, [ADR 0123](0123-plugin-manifest-and-contract.md) point 12
 - **Amends:** [ADR 0082](0082-exactness-is-labelled.md) point 3 (what a run file keeps of a run that is not exact) and ADR 0123 points 5 and 9 (memory and limits, for programs only)
@@ -209,6 +209,13 @@ Tests run on the three systems: a program that hangs, crashes, prints, answers t
 - **The calls in a run file** may come from another machine, so there an answer that differs is no error.
 - **A run file's `ended`** holds the level, system, processor, the programs' versions, the time and each single-number output. The app writes it, for a run past its start. A replay compares at that time and names the output furthest off, relative to its size, and what differs in the system and versions: `run` in its notes, `render` and probes as a warning if it differs, Python in `notes`, the app in its log. With another step (`--dt`), or once input is changed, nothing is compared.
 - **Remembered runs** of studies ([ADR 0078](0078-adaptive-studies.md)) needed nothing: they are remembered only while the model is open, so always on the same machine, and a study carries its model's level.
+
+**Step 4, the `main` for C and C++** (2027-01-01), in `sdk/simsandbox_plugin.h`. Tests: `crates/simsandbox-session/tests/plugin_native.rs`, which build with the machine's compilers.
+
+- **One line names the blocks by kind,** `SIMSANDBOX_MAIN(SIMSANDBOX_EQUATIONS(cooling), …)`. The header cannot find by itself which functions a source has: that needs weak symbols, which work differently or not at all on Windows and macOS. A missing function is so an error of the compiler or linker. In WebAssembly the line is nothing.
+- **`save` and `restore` take and give pieces,** `simsandbox_keep` and `simsandbox_take`. Taking back more or less than was kept is an error.
+- **A program may lie beside the manifest,** `./solver`, and on Windows `solver.exe` goes by the same name, so that one manifest serves each system.
+- **No template of its own:** a built program runs on one kind of system only, so none can be written out that works as it is. The guide starts from the C template.
 
 ## Consequences
 

@@ -151,10 +151,17 @@ impl Package {
     fn find(&self) -> Result<PathBuf, String> {
         if let Some(own) = self.process.own_file() {
             let at = self.folder.join(own);
-            return if at.is_file() {
+            // Compilers on Windows add `.exe`: one manifest names both.
+            let exe = self.folder.join(format!("{own}.exe"));
+            return if cfg!(windows) && exe.is_file() {
+                Ok(exe)
+            } else if at.is_file() {
                 Ok(at)
             } else {
-                Err(format!("{}: {own} is not in the package", self.label))
+                Err(format!(
+                    "{} needs {}: {own} is not in its folder",
+                    self.label, self.process.needs
+                ))
             };
         }
         look_up(&self.process.program).ok_or_else(|| self.missing(&self.process.program))

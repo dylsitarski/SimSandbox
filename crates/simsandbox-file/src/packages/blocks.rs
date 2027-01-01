@@ -48,9 +48,11 @@ pub struct Process {
 }
 
 impl Process {
-    /// Its program as a file of the package, if it is one.
+    /// Its program as a file of the package, if it is one: `bin/solver`, or
+    /// `./solver` beside the manifest.
     pub fn own_file(&self) -> Option<&str> {
-        self.program.contains('/').then_some(self.program.as_str())
+        let file = self.program.strip_prefix("./").unwrap_or(&self.program);
+        self.program.contains('/').then_some(file)
     }
 
     /// What of it bears on what is computed, for a model's hash.
@@ -66,7 +68,7 @@ impl Process {
         if !named {
             return Err(format!(
                 "program: '{}' is neither a name to look up, such as python3, nor a file in \
-                 the package, such as bin/solver",
+                 the package, such as ./solver",
                 self.program
             ));
         }

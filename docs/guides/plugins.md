@@ -61,6 +61,7 @@ simsandbox plugin disallow heat                               # take it back
 - **Allow only what you would install.** What is allowed is exactly the files the folder holds: the same plugin in another project runs too, and a changed file is asked for again. `--while-changing` allows the folder whatever it will hold, for a plugin you are writing.
 - **For one command:** `simsandbox run m.ssbx.json --allow-program plugins/heat`.
 - **In Python:** `simsandbox.allow_plugin("plugins/heat")`, `allowed_plugins()`, `disallow_plugin("heat")`; for one model, `Model.load("m.ssbx.json", allow_program=["plugins/heat"])`.
+- **One in C or C++** may come as source: its `needs`, which SimSandbox shows, says how to build it. Build it before you allow it.
 - **Until it is allowed,** or where the program is not installed, the model still opens, is edited and checks as ok; `check` lists the plugin under `unavailable` with what to do, and running the model stops at once with the same words. Checking, describing and editing never start a program.
 - **In the app** a model that needs one opens, with a strip that names the plugin and the program. **Look at its files** shows what the plugin holds; **Allow** lets it run, and the model starts. Until then you can edit the model, and it does not run. An edit that adds such a plugin to a running model waits the same way, while the run goes on.
 - **What it prints** is under **Printed**, beside the log. If the program ends by itself, the step fails with its last lines; **Run** or **Restart** starts another.

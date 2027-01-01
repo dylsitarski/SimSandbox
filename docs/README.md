@@ -234,6 +234,7 @@ This page is the map of every document in the repository and the rules for keepi
 | [sessions/_template.md](sessions/_template.md) | Session note | Template |
 | [sessions/2026-12-30-plugin-packages.md](sessions/2026-12-30-plugin-packages.md) | Session note | ADR 0123 accepted; plugin packages of models, blocks and views in WebAssembly built, and a guide for authors (steps 1 to 4) |
 | [sessions/2026-12-31-plugin-processes-design.md](sessions/2026-12-31-plugin-processes-design.md) | Session note | ADR 0126 proposed: plugins that run a program |
+| [sessions/2027-01-01-programs-in-c.md](sessions/2027-01-01-programs-in-c.md) | Session note | ADR 0126 step 4, in part: plugins' programs in C and C++ |
 | [sessions/2027-01-01-programs-that-keep-more.md](sessions/2027-01-01-programs-that-keep-more.md) | Session note | ADR 0126 step 3: programs that keep more than their states, what run files record |
 | [sessions/2027-01-01-plugin-programs-in-the-app.md](sessions/2027-01-01-plugin-programs-in-the-app.md) | Session note | ADR 0126 step 2: plugins that run a program, in the app |
 | [sessions/2027-01-01-plugin-programs.md](sessions/2027-01-01-plugin-programs.md) | Session note | ADR 0126 step 1: plugins that run a program, headless |

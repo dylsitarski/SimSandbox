@@ -1,6 +1,6 @@
 # Writing a plugin
 
-A plugin adds blocks, views and models to SimSandbox without rebuilding it. It is a folder with a manifest, `plugin.json`, which says what the plugin offers, and a WebAssembly module, which computes it, or [a program](#a-plugin-in-python), such as one in Python. This guide is for its author; [using one](plugins.md) is a guide of its own.
+A plugin adds blocks, views and models to SimSandbox without rebuilding it. It is a folder with a manifest, `plugin.json`, which says what the plugin offers, and a WebAssembly module, which computes it, or a program, such as one [in Python](#a-plugin-in-python) or [in C](#a-program-in-c-or-c). This guide is for its author; [using one](plugins.md) is a guide of its own.
 
 **First ask whether you need code.** Typed equations and model files do most things and are easier to read. A plugin is for code that exists already, for methods equations cannot state (an iteration, a table lookup, a search) and for pictures. A plugin may also hold [models only](#models-in-a-plugin), with no code.
 
@@ -172,7 +172,7 @@ void heat_outputs(const call *c) { c->y[0] = c->x[19]; }
 - **It reads a file:** build the numbers in, as an array or as parameters.
 - **It prints:** nothing to do. **It calls `exit`:** the run stops with an error.
 - **It throws exceptions:** it does not build with `-fno-exceptions`; replace them with `simsandbox_fail`.
-- **It needs threads, a graphics card or a licence server**, or is written in Python or Julia: it cannot be a WebAssembly plugin. It runs beside SimSandbox as [a program](#a-plugin-in-python).
+- **It needs threads, a graphics card or a licence server**, or is written in Python or Julia: it cannot be a WebAssembly plugin. It runs beside SimSandbox as a program: [C and C++](#a-program-in-c-or-c), [Python](#a-plugin-in-python), [others](#another-language).
 - Put its licence in the folder and name it in `license`.
 
 ## A plugin in Python
@@ -198,7 +198,7 @@ Any program can be a plugin's code; Python has a helper, `simsandbox_plugin.py`,
 }
 ```
 
-- `program` is a name that is looked up on each user's machine, or a file in the package with a `/`, `bin/solver`. `args` that are files of the package are given in full. `needs` is what a user is told to install. `seconds_per_call`, 10 if absent, is for code that is slow.
+- `program` is a name that is looked up on each user's machine, or a file in the package with a `/`, `./solver` or `bin/solver`. `args` that are files of the package are given in full. `needs` is what a user is told to install. `seconds_per_call`, 10 if absent, is for code that is slow.
 - **Each block says `"exactness"`:** `"here"` if the same call gives the same bits again on the same machine, as most code does; `"approximate"` if not, as with threads that add in any order or a graphics card.
 - Everything else of a block is [as above](#blocks): its kind, ports, states, parameters and `method`. Views stay WebAssembly, and cannot be in the same package.
 
@@ -221,7 +221,7 @@ run()                                  # last
 - `c.t`, `c.p`, `c.u`, `c.x`, `c.dx`, `c.y`, `c.dt` and `c.step` are what the [table](#blocks) says: numpy arrays if numpy is installed, else Python's own. **Write into them**, `c.x[:] = …`; `c.fail("why")` stops the run with that reason, and so does an exception, with its line.
 - `c.unit(id, purpose)`, `c.below(id, purpose, n)` and `c.normal(id, purpose)` are random numbers, in `step` only. Python's own and numpy's are not put back by a rewind.
 - **Keep nothing between calls** but what never changes, made once before `run()`: a mesh, a factorised matrix, a library loaded. SimSandbox keeps the program running, and lends it to one block after another. For a code that keeps more, see [below](#a-code-that-keeps-more).
-- **Print what you like.** It is shown where a call fails.
+- **Print what you like.** The app shows it under **Printed**; elsewhere it is shown if the program crashes.
 - **Files:** it starts in an empty folder that is removed afterwards. Its own files are in `os.environ["SIMSANDBOX_PACKAGE"]`. Do not write there: the plugin is allowed by what that folder holds. A model passes numbers only, no names of files.
 - **Speed:** a call costs about 20 µs beside the work itself, and equations solved by SimSandbox take several calls a step.
 
@@ -251,6 +251,45 @@ def heat_restore(data):
 - **List one state at least,** such as a clock, `c.x[0] += c.dt`: a block without states is evaluated, not stepped.
 - **For `replayed`, the same calls must do the same.** What reads a clock or draws its own random numbers does not; use `c.unit` and the like. With `"exactness": "here"` a different answer stops the run. With `"approximate"` it goes on from about there.
 - `plugin test` starts the program again and tells you if something was left out.
+
+### A program in C or C++
+
+For code that uses threads, a library of the machine, exceptions or a graphics card. The source is written [as for WebAssembly](#blocks), with one line more at its end, which names every block by its kind:
+
+```c
+SIMSANDBOX_MAIN(SIMSANDBOX_EQUATIONS(cooling), SIMSANDBOX_STEPS(heat))
+```
+
+| In `plugin.json` | In the line |
+| --- | --- |
+| `states`, no `method` | `SIMSANDBOX_EQUATIONS(name)` |
+| `states` and a `method` | `SIMSANDBOX_STEPS(name)` |
+| the same with `"memory": "saved"` | `SIMSANDBOX_SAVED(name)` |
+| no `states` | `SIMSANDBOX_FORMULA(name)` |
+
+1. Start from `simsandbox plugin new heater`, and add the line to `cooling.c`.
+2. In `plugin.json`, put this in place of `"code"`, give each block its `"exactness"`, and take out `"views"`, which a program cannot have (and what shows them in `tests/`):
+
+   ```json
+   "code": {"process": {"program": "./heater", "needs": "a C compiler: cc -O2 cooling.c -o heater"}, "contract": 1}
+   ```
+3. Build it with any compiler, then allow and test it:
+
+   ```sh
+   cc -O2 cooling.c -o heater -lm           # C++: c++ -O2 …; Windows: cl /O2 cooling.c /Fe:heater.exe
+   simsandbox plugin allow . --while-changing
+   simsandbox plugin test .
+   ```
+
+- **The program runs only on the kind of system it was built on.** Give the source away with it, and say in `needs` how to build it. On Windows, `./heater` finds `heater.exe`. Saved runs name the model as changed after it is built anew, since the program is part of it.
+- The same source still builds to WebAssembly, where the line is nothing.
+- **Several source files:** the line goes in one of them.
+- **A code that keeps more** hands it over piece by piece, and takes the same pieces back in the same order:
+
+  ```c
+  void heat_save(const call *c)    { simsandbox_keep(c, field, sizeof field); }
+  void heat_restore(const call *c) { simsandbox_take(c, field, sizeof field); }
+  ```
 
 ### Another language
 
@@ -373,6 +412,7 @@ It sees only what happens in those few steps, with the default parameters.
 | wasm trap: … unreachable | The code gave up: a failed check, `abort`, a Rust panic such as an index past the end |
 | stopped: one call took more than 10 s | A loop without end, or a step that needs `--plugin-time SECONDS` |
 | the module has less room than its … bytes | `#define SIMSANDBOX_ROOM` as it says |
+| does not start: Exec format error (or: not a valid application) | The program was built on another kind of system. Build it here |
 | … is not allowed to run here | Its code is a program: `simsandbox plugin allow FOLDER`, with `--while-changing` for your own |
 | … needs …: 'python3' is not found here | Install it, or name it with `plugin allow FOLDER --program PATH` |
 | answered what is no answer | The program writes to its standard output beside the helper: import `simsandbox_plugin` before anything that prints |

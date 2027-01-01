@@ -25,7 +25,7 @@
           "additionalProperties": false,
           "description": "A program each user installs, and allows once (ADR 0126).",
           "properties": {
-            "program": { "type": "string", "minLength": 1, "description": "A name looked up on the machine, python3, or a file in the package, with a /: bin/solver." },
+            "program": { "type": "string", "minLength": 1, "description": "A name looked up on the machine, python3, or a file in the package, with a /: ./solver, bin/solver. On Windows, solver.exe is found by the same name." },
             "args": { "type": "array", "items": { "type": "string" }, "description": "Its arguments; those that are files of the package are given in full." },
             "needs": { "type": "string", "minLength": 1, "description": "What to install, said where the program is missing." },
             "seconds_per_call": { "type": "number", "exclusiveMinimum": 0, "description": "How long one call may take where the user does not say; 10 if absent." }
