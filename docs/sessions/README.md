@@ -12,6 +12,7 @@ One note per non-trivial working session (human or agent): what was done, what w
 
 | Date | Note | Summary |
 | --- | --- | --- |
+| 2027-01-01 | [Implicit equations and steady states: the design](2027-01-01-implicit-equations-design.md) | ADR 0127 proposed, with what each search finds measured |
 | 2027-01-01 | [Plugins' programs in C and C++](2027-01-01-programs-in-c.md) | ADR 0126 step 4, in part: a `main` in `simsandbox_plugin.h` |
 | 2027-01-01 | [Programs that keep more than their states](2027-01-01-programs-that-keep-more.md) | ADR 0126 step 3: saved and replayed memory, where a run ended in its run file |
 | 2027-01-01 | [Plugins that run a program, in the app](2027-01-01-plugin-programs-in-the-app.md) | ADR 0126 step 2: the question in the window, runs that wait for a program, what programs print, stopping |

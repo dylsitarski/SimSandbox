@@ -1,0 +1,139 @@
+# 0127 — Implicit equations and steady states
+
+- **Status:** Proposed ([choices for the owner](#choices-for-the-owner))
+- **Date:** 2027-01-01
+- **Builds on:** [ADR 0019](0019-equations-without-time.md) (implicit equations and steady states come, by Newton's method), [ADR 0020](0020-methods-for-approximations.md) (derivatives for Jacobians are a method choice), [ADR 0040](0040-feedthrough-and-algebraic-loops.md) (loops), [ADR 0097](0097-implicit-steps-relative-tolerances-and-fallback.md) (relative tolerances)
+- **Amends:** ADR 0019 (how a steady state is searched for), ADR 0020 (where exact derivatives are the default), [ADR 0070](0070-studies-are-blocks.md) point 6 (loop solving leaves the kernel, here)
+
+## Context
+
+Two things cannot be written today:
+
+- **An implicit equation:** a value known only by an equation it satisfies. Kepler's `M = E - e*sin(E)`, the friction factor of a pipe, how a linkage closes, a chemical equilibrium that is fast beside everything else.
+- **A steady state:** where `dx/dt = f(x)` comes to rest, without running there. It is what one plots against a parameter.
+
+ADR 0019 decided that both come, solved by Newton's method. It left open how they are written, which solution is taken where there are several, and what happens when none is found.
+
+**What works today:**
+
+- **Wiring a block to itself.** `E = M + e*sin(Ei)` with a wire from `E` to `Ei` is an algebraic loop, and Newton's method solves it: tried for e = 0.3 to 0.99, the equation holds to 1e-9. But nobody would guess it, and the block alone is not what it says.
+- **Running until it settles.** The continuation example runs 50 s for each parameter value, and is less exact near a fold, where settling is slow.
+
+### Measured
+
+**Which steady state is found?** Seven systems with several starts each: a bistable state, the Lorenz system at ρ = 10, a genetic switch, a reactor that heats itself, a closed chain of reactions, predators and prey, and a damped pendulum. All 356 starts settle in a long run. Each search was given the same start:
+
+| Search | The state the run settles at | Another one | None |
+| --- | --- | --- | --- |
+| Newton's method | 179 (50%) | 171 | 6 |
+| Newton's method, damped | 180 (51%) | 169 | 7 |
+| **Following the run** in growing steps, which end as Newton's | **343 (96%)** | 13 | 0 |
+
+Newton's method goes to any solution near, often one the system would leave at once, such as a pendulum standing on its head. On the closed chain it never found the right one: what is there at the start decides where it ends, and Newton's method does not keep it. Following costs 35 to 90 evaluations, where Newton's method takes 10 to 35 and a run tens of thousands.
+
+**Where should an implicit equation's search start?** Kepler's equation at 801 times over four turns, and a four-bar linkage turned twice:
+
+| Start | Kepler, e = 0.99, plain | Kepler, e = 0.99, damped | Linkage, damped |
+| --- | --- | --- | --- |
+| A fixed guess | 134 to 534 of 801 wrong or none | none wrong, 7 to 8 iterations | with 1 guess of 4 it jumps between the two ways to close, 68 times |
+| **The last solution** | none wrong, 3.6 iterations | none wrong, 3.6 iterations | never jumps |
+
+## Options considered
+
+**How an implicit equation is written**
+
+| Option | Pros | Cons |
+| --- | --- | --- |
+| **Declare the unknown, write the equation as it stands:** `unknown E = 1`, `M = E - e*sin(E)` | Reads as in a book; several unknowns together; units are checked as in any line | A new word in the language |
+| A function: `E = root(E - e*sin(E) - M, E, 1)` | No new kind of line | One unknown only; a name that exists inside one call |
+| Any name used in its own definition is an unknown | Nothing to learn | A slip (`x = x + 1`) becomes an equation without a solution instead of an error |
+
+**How a steady state is asked for**
+
+| Option | Pros | Cons |
+| --- | --- | --- |
+| **A method of the block,** `"method": "steady"`, in place of `rk4` | The equations stay as they are; switching is one click; works in studies, so a plot against a parameter needs nothing else | The block no longer moves in time |
+| A new design of study | Separate from running | Every other use (a steady part feeding a moving one) is left out |
+| An action, "find the steady state" | Simple | Nothing in the model file: not repeatable, no studies |
+
+## Proposal
+
+### 1. Implicit equations
+
+```text
+unknown E [rad] = 1          # where the search starts; 1 if not given
+M = E - e*sin(E)
+x = a*(cos(E) - e)
+```
+
+- `unknown NAME [axes] [unit] [= number]` declares a value that equations determine. Like a state's `x0`, its start is a parameter, `E0`, with the role `start`.
+- In a block with unknowns, **a line is an equation if its left side is anything but a new name:** `M = E - e*sin(E)` with `M` a parameter or input, `x^2 + y^2 = L^2`, `0 = …`, or an unknown itself, `f = g(f)`. A new name on the left is a formula, as now. Both sides must have the same dimension.
+- There must be as many equations as unknown values. Else the error says how many there are of each. An array's equations count one for each cell.
+- An unknown is an output. Formulas, rates and a map's lines may use it; equations may use states, inputs, `t` and other unknowns. So a moving system with constraints that determine its unknowns can be written (an index-1 DAE). One whose constraints do not (a pendulum in `x` and `y` with its tension) is refused as singular, as [ADR 0084](0084-where-typed-equations-stop.md) leaves it to Modelica.
+- `E = M + e*sin(E)` without the declaration stays an error, which then says: "declare it: `unknown E`".
+
+### 2. Which solution
+
+- **In a run, the search starts from the last solution,** the first from `E0`. The solution follows its branch, and does not jump to another one that is nearer to a fixed guess.
+- The last solution is kept with the block's state and saved with it. All evaluations within a step start from the one at the step's beginning. So rewinding, replaying and going on give the same bits.
+- **In a model with nothing in time,** and at each point of a study, it starts from `E0`. To find other solutions, study `E0`.
+- A block whose only memory is this still counts as having no states, so a model of formulas and unknowns is evaluated, not run ([ADR 0124](0124-formulas-of-the-time-run-in-time.md)).
+
+### 3. The solver
+
+- **Newton's method, damped:** a step that does not bring the equations closer is halved. Where full steps do, as is usual, it is plain Newton.
+- **Converged** when the last correction is below 1e-10 of each unknown's size (option `rtol`), whatever its unit, as ADR 0097 has it for implicit steps.
+- **No solution is an error, never a number:** it names the block, the unknown, the time and how far the equations are from holding. The reason is one of: no convergence, singular (the equations do not determine the unknowns there), or not a number.
+
+### 4. Steady states
+
+- `"method": "steady"` on a block with `dx/dt` lines: its states are where it comes to rest with its inputs, parameters and `t` as they are at that instant. `x0` is where the search starts.
+- **The search follows the run:** backward Euler steps, each grown while it stays true to the run, until they are so long that they are Newton's steps. This is the implicit methods' code that exists, with their sparse matrices, so a grid of a diffusion works too. ADR 0019 said Newton's method; the table above is why not.
+- `{"name": "steady", "search": "nearest"}` takes damped Newton instead. It also finds states that are not stable, which a continuation over a fold's far side needs.
+- **The block is then like a formula:** its outputs depend on its inputs at the same instant. Blocks with `steady` that are wired together are solved as one system, as blocks with any same method are. It starts each time from `x0`, or in a run from its last solution, as an unknown does.
+- Where nothing is at rest (an oscillation, growth), the error says so and suggests a run.
+- Results are labelled quantitative, and responsive in speed. `describe` and the guide say that the state found is where the run from `x0` most likely settles, not that it is the only one or that it is stable.
+
+### 5. Derivatives
+
+- **Exact derivatives** come from the compiled equations: each instruction also carries its derivative along. Typed equations can always give them; blocks in code and plugins cannot, and use differences.
+- They are the **default for unknowns and `steady`,** with `"jacobian": "differences"` as the other choice, as ADR 0020 asks.
+- **`backward_euler` and `trbdf2` get the same option, and keep differences as their default.** There the matrix decides only how fast a step converges, not what it converges to; changing it would change the last bits of every such run for nothing. If exact ones prove clearly faster when built, that is a decision of its own.
+
+### 6. Loops
+
+- The solver of `run.loops` moves out of the kernel, which ADR 0070 asked for when it is next changed. The kernel keeps finding loops and the order of outputs, and is given a solver by `simsandbox-eq`, which then has one Newton for all three uses.
+- `run.loops` keeps its names and results, bit for bit where they converge today. Damping only acts where the plain method fails.
+- A model with a loop shows the solver's labels with the others.
+
+### 7. Left out
+
+- **Whether a steady state is stable,** as an output. It needs eigenvalues, which [ADR 0080](0080-named-axes.md) leaves until a model needs them.
+- **Following a branch round a fold** (pseudo-arclength). With unknowns a model can state it itself: the parameter becomes an unknown, and the distance along the branch an equation. It can become an example.
+- Bounds on unknowns, complementarity, fixed points of maps, constraints that need differentiating.
+
+## Order of building
+
+1. **Unknowns:** the lines, the damped solver with differences, the last solution kept; Kepler's equation as an example.
+2. **`steady`:** the search, fused groups, studies over it; the bistable state's plot against its parameter as an example.
+3. **Exact derivatives,** and the option.
+4. **Loops** moved onto the same solver.
+
+Tests against known solutions ([verification policy](../guides/verification-policy.md)): Kepler's equation against its series; a linkage against its closed form; the cubic's roots up to the fold; a rod's steady temperature; the closed reaction chain; the same in units 1e9 apart; each way to fail; a rewind and a replay to the same bits; `run.loops` unchanged on every example.
+
+## Consequences
+
+- A plot of steady states against a parameter takes some tens of evaluations a point, not a run.
+- Two searches can land on different solutions, and the one that is found depends on the start. The start is therefore a visible parameter, and the guide says so.
+- A block with unknowns costs several evaluations for one. In RK4 that is four solves a step.
+- Documents to update when built: the [typed equations reference](../reference/typed-equations.md), [method classification](../architecture/method-classification.md), [block contract](../architecture/block-contract.md), the [headless guide](../guides/headless.md), [adding an integrator](../guides/adding-an-integrator.md).
+
+**Concepts added or removed** ([concept list](../architecture/overview.md#concepts)): none. An unknown is a kind of line in typed equations, beside states and formulas; `steady` is a method.
+
+## Choices for the owner
+
+1. **`unknown NAME`, then the equation as it stands** (point 1). Recommended. The alternative is a `root(…)` function: nothing new to declare, but one unknown at a time.
+2. **Follow the last solution during a run** (point 2). Recommended: a linkage does not flip. The alternative, always from the fixed start, makes a value depend on nothing before it, but jumps between solutions.
+3. **A steady state is a method of the block** (point 4). Recommended. The alternative is a design of study.
+4. **`steady` follows the run by default, and the nearest solution is the option** (point 4). Recommended by the measurement: 96% against 50%.
+5. **The stiff methods keep differences as their default** (point 5). Recommended: no run changes. ADR 0020 as written would switch them to exact derivatives.
