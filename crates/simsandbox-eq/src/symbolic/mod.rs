@@ -150,6 +150,9 @@ pub struct EquationSet {
     initial: Vec<(usize, Option<usize>)>,
     /// Register buffers of the programs: outputs, rates, initial values.
     scratch: RefCell<[Vec<f64>; 4]>,
+    /// The outputs' and the rates' derivatives, each with respect to all
+    /// it is given and to the states alone, made when first asked for.
+    carried: RefCell<[Option<Box<evaluate::Carried>>; 4]>,
     /// What the outputs and rates programs need copied, the rest of their
     /// large arrays read from the states and written to the results where
     /// they are.

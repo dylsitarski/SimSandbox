@@ -95,6 +95,7 @@ impl EquationSet {
             init,
             initial,
             scratch,
+            carried: Default::default(),
             outputs_copy,
             rates_copy,
             row_states,

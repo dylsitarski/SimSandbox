@@ -1,6 +1,6 @@
 # 0127 — Implicit equations and steady states
 
-- **Status:** Proposed ([choices for the owner](#choices-for-the-owner))
+- **Status:** Accepted (owner, 2027-01-01: all five recommendations, the stiff methods first). Built: step 3, for the stiff methods ([as built](#as-built))
 - **Date:** 2027-01-01
 - **Builds on:** [ADR 0019](0019-equations-without-time.md) (implicit equations and steady states come, by Newton's method), [ADR 0020](0020-methods-for-approximations.md) (derivatives for Jacobians are a method choice), [ADR 0040](0040-feedthrough-and-algebraic-loops.md) (loops), [ADR 0097](0097-implicit-steps-relative-tolerances-and-fallback.md) (relative tolerances)
 - **Amends:** ADR 0019 (how a steady state is searched for), [ADR 0097](0097-implicit-steps-relative-tolerances-and-fallback.md) points 1 and 6 (each state its own tolerance), [ADR 0070](0070-studies-are-blocks.md) point 6 (loop solving leaves the kernel, here)
@@ -153,3 +153,16 @@ Tests against known solutions ([verification policy](../guides/verification-poli
 3. **A steady state is a method of the block** (point 4). Recommended. The alternative is a design of study, which could feed moving blocks too, as an array and apart from them.
 4. **`steady` follows the run by default, and the nearest solution is the option** (point 4). Recommended by the measurement: 96% against 50%.
 5. **The stiff methods switch to exact derivatives, with a tolerance for each state** (point 5). Recommended: it corrects wrong results. The owner accepts that runs change once (2027-01-01).
+
+## As built
+
+**Exact derivatives and a tolerance for each state in `backward_euler` and `trbdf2`** (step 3, built first, 2027-01-01).
+
+- **Derivatives.** The compiled equations carry changes along with values, four directions at once (`Program::along` in `simsandbox-expr`), and the block gives them through the capability trait `Derivatives` ([block contract](../architecture/block-contract.md)). At a kink (`abs(0)`, `max` of equals) one side's derivative is taken. Where a derivative does not exist (`sqrt` at 0), that column of the Jacobian is taken by differences.
+- **Fused groups** carry changes through their wires and formulas. A member that cannot give its derivatives takes differences for itself only. **A group with an algebraic loop inside takes differences as a whole**; that is left for step 4, which moves the loops.
+- **Options:** `"jacobian": "exact"` (the default) or `"differences"`; `"atol"`, one number for all states of the block or group (default 0).
+- **Converged** means every state's last correction is below 1e-10 of that state's largest size in the step, or below `atol`, or within what rounding leaves. Where corrections stop shrinking above that, the step is accepted only if the rates are seen to move in steps of their rounding there; otherwise it is an error. Fresh Jacobians are taken up to 50 times (20 before).
+- **Everything at rest at 0.** Where all states go to 0 and the rates hold large numbers that cancel (`(x + 7.3) - 7.3`), nothing in the model says how small is near enough. Such a run can stop with "did not converge", as it did before; the message names `atol`.
+- **A stage without a solution is an error.** The first stage of TR-BDF2 can have none for a state that falls far faster than the step: `dy/dt = a - b*y^2` from far above its balance. Such runs went on before, with a wrong value. The message names shorter steps and `backward_euler`.
+
+Measured on the trace beside a temperature ([Measured](#measured)), whose balance is 8e-13: `backward_euler` at dt 0.1 now gives 7.97e-13, before 3.68e-11. Speed is in [performance](../design/performance.md#exact-derivatives-in-the-stiff-methods-2027-01-01).

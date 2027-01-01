@@ -246,8 +246,22 @@ fn implicit_methods_have_their_order_in_time_on_the_grid() {
     let mode = &MODES[0];
     let exact = |x: f64| (mode.shape)(x) * (discrete_rate(cells) * t_end).exp();
     for (method, low, high) in [
-        (Integrator::BackwardEuler { substeps: 1 }, 1.8, 2.2),
-        (Integrator::TrBdf2 { substeps: 1 }, 3.6, 4.4),
+        (
+            Integrator::BackwardEuler {
+                substeps: 1,
+                newton: Default::default(),
+            },
+            1.8,
+            2.2,
+        ),
+        (
+            Integrator::TrBdf2 {
+                substeps: 1,
+                newton: Default::default(),
+            },
+            3.6,
+            4.4,
+        ),
     ] {
         let errors: Vec<f64> = [0.4, 0.2, 0.1]
             .into_iter()
@@ -283,8 +297,14 @@ fn implicit_methods_take_steps_far_beyond_the_explicit_limit() {
     };
     // The fast mode is gone (L-stable); the slow one is followed to the
     // method's accuracy at this step.
-    let be = error(Integrator::BackwardEuler { substeps: 1 });
-    let tr = error(Integrator::TrBdf2 { substeps: 1 });
+    let be = error(Integrator::BackwardEuler {
+        substeps: 1,
+        newton: Default::default(),
+    });
+    let tr = error(Integrator::TrBdf2 {
+        substeps: 1,
+        newton: Default::default(),
+    });
     assert!(be < 0.02, "backward Euler {be}");
     assert!(tr < 1e-4, "TR-BDF2 {tr}");
     let rk4 = error(Integrator::Rk4 { substeps: 1 });
@@ -311,7 +331,10 @@ fn implicit_runs_rewind_and_replay_bit_for_bit() {
         40,
         "amp*sin(pi*x/length)",
         "edge T: x- = 0, x+ = 0",
-        Integrator::TrBdf2 { substeps: 2 },
+        Integrator::TrBdf2 {
+            substeps: 2,
+            newton: Default::default(),
+        },
     );
     run(&mut sim, 1.0, 0.1);
     let snap = sim.snapshot();
@@ -336,7 +359,10 @@ fn implicit_runs_rewind_and_replay_bit_for_bit() {
         40,
         "amp*sin(pi*x/length)",
         "edge T: x- = 0, x+ = 0",
-        Integrator::TrBdf2 { substeps: 2 },
+        Integrator::TrBdf2 {
+            substeps: 2,
+            newton: Default::default(),
+        },
     );
     run(&mut fresh, 2.0, 0.1);
     let fresh: Vec<u64> = fresh
@@ -355,7 +381,10 @@ fn the_built_in_rod_runs_implicitly_without_its_structure() {
     let mut m = Model::new();
     let b = m.add(Box::new(OdeBlock::new(
         HeatRod::new("rod"),
-        Integrator::TrBdf2 { substeps: 1 },
+        Integrator::TrBdf2 {
+            substeps: 1,
+            newton: Default::default(),
+        },
     )));
     let mut sim = Simulator::new(m, 0.0).unwrap();
     run(&mut sim, 2.0, 0.5);

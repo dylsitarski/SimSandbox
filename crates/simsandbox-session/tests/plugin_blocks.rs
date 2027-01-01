@@ -130,7 +130,9 @@ fn results_are_the_same_bits_everywhere() {
 }
 
 /// A plugin's equations are fused with typed ones: the bits of the same
-/// spring written as typed equations.
+/// spring written as typed equations. By the stiff methods' own choice the
+/// typed spring's derivatives are exact and the plugin's are differences,
+/// so there the two agree to what each step is solved to.
 #[test]
 fn a_plugins_equations_are_solved_with_their_neighbours() {
     let plugin = example("spring.ssbx.json");
@@ -145,16 +147,32 @@ fn a_plugins_equations_are_solved_with_their_neighbours() {
     let labels = s.labels().unwrap();
     assert!(labels.held.is_empty(), "no wire is held over the step");
     assert!(labels.stated.is_empty(), "its method is SimSandbox's");
-    for method in ["rk4", "trbdf2", "dopri5"] {
+    let both = |method: Value| {
         let with = |mut v: Value| {
             for b in v["blocks"].as_array_mut().unwrap() {
-                b["method"] = json!({"name": method});
+                b["method"] = method.clone();
             }
             outputs(&examples(), &v)
         };
-        let (a, b) = (with(plugin.clone()), with(typed.clone()));
+        (with(plugin.clone()), with(typed.clone()))
+    };
+    for method in [
+        json!({"name": "rk4"}),
+        json!({"name": "trbdf2", "jacobian": "differences"}),
+        json!({"name": "dopri5"}),
+    ] {
+        let (a, b) = both(method.clone());
         for n in ["spring.x", "controller.push"] {
             assert_eq!(of(&a, n), of(&b, n), "{n} by {method}");
+        }
+    }
+    let (a, b) = both(json!({"name": "trbdf2"}));
+    for n in ["spring.x", "controller.push"] {
+        let (a, b) = (of(&a, n), of(&b, n));
+        assert_eq!(a.len(), b.len());
+        for (a, b) in a.into_iter().zip(b) {
+            let (a, b) = (f64::from_bits(a), f64::from_bits(b));
+            assert!((a - b).abs() < 1e-10, "{n}: {a} vs {b}");
         }
     }
 }

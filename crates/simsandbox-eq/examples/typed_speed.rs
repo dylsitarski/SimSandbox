@@ -128,7 +128,10 @@ fn stiff() {
             best
         };
         let rk4 = time(Integrator::Rk4 { substeps });
-        let tr = time(Integrator::TrBdf2 { substeps: 1 });
+        let tr = time(Integrator::TrBdf2 {
+            substeps: 1,
+            newton: Default::default(),
+        });
         println!(
             "{cells:4} cells: RK4 × {substeps:5} substeps {rk4:8.3}  TR-BDF2 × 1 {tr:7.3}  ratio {:.1}",
             rk4 / tr

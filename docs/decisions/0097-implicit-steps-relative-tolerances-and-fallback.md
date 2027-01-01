@@ -1,6 +1,6 @@
 # 0097 — Implicit steps: tolerances relative to the state, fresh Jacobians when a stage fails
 
-- **Status:** Accepted (owner, 2026-11-14: asked for the review's work item W5)
+- **Status:** Accepted (owner, 2026-11-14: asked for the review's work item W5); points 1, 2 and 6 amended by [ADR 0127](0127-implicit-equations-and-steady-states.md) (each state its own tolerance, `atol`, 50 fresh Jacobians)
 - **Date:** 2026-11-14
 - **Builds on:** [ADR 0060](0060-arrays-in-typed-equations.md) (implicit methods), [ADR 0087](0087-implicit-lu-on-the-matrix-pattern.md); [review](../research/2026-11-14-code-review.md) W5
 

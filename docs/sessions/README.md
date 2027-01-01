@@ -12,6 +12,7 @@ One note per non-trivial working session (human or agent): what was done, what w
 
 | Date | Note | Summary |
 | --- | --- | --- |
+| 2027-01-01 | [Stiff methods: exact derivatives, a tolerance for each state](2027-01-01-stiff-methods-exact.md) | ADR 0127 accepted and its step 3 built for `backward_euler` and `trbdf2` |
 | 2027-01-01 | [Implicit equations and steady states: the design](2027-01-01-implicit-equations-design.md) | ADR 0127 proposed, with what each search finds measured |
 | 2027-01-01 | [Plugins' programs in C and C++](2027-01-01-programs-in-c.md) | ADR 0126 step 4, in part: a `main` in `simsandbox_plugin.h` |
 | 2027-01-01 | [Programs that keep more than their states](2027-01-01-programs-that-keep-more.md) | ADR 0126 step 3: saved and replayed memory, where a run ended in its run file |

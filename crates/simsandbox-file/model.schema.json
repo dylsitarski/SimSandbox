@@ -390,9 +390,12 @@
             }
           },
           "additionalProperties": {
-            "type": "number"
+            "type": [
+              "number",
+              "string"
+            ]
           },
-          "description": "Method name plus numeric options, e.g. {\"name\": \"rk4\", \"substeps\": 4}. Left out, the type's first method (for 'eq.equations', the one its equations call for)."
+          "description": "Method name plus options, e.g. {\"name\": \"rk4\", \"substeps\": 4}: numbers, or for a choice its name. Left out, the type's first method (for 'eq.equations', the one its equations call for)."
         },
         "canvas": {
           "type": "array",

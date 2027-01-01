@@ -9,7 +9,7 @@
 //!
 //! [`PortSpec::feedthrough`]: crate::block::PortSpec::feedthrough
 
-use crate::block::{BlockSpec, Causality};
+use crate::block::{BlockSpec, Causality, Lanes, LANES};
 use crate::{Result, SimError};
 
 /// How algebraic loops are solved (`run.loops`, ADR 0040).
@@ -98,6 +98,9 @@ enum Item {
     One(Vec<Port>),
     Loop(Vec<Port>),
 }
+
+/// Evaluates the changes of a unit's outputs from those of its inputs.
+type EvalAlong<'a> = dyn FnMut(usize, &[Lanes], &mut [Lanes]) + 'a;
 
 /// The order feedthrough outputs are computed in, with their loops.
 #[derive(Debug, Clone, Default)]
@@ -355,6 +358,40 @@ impl OutputPlan {
             }
         }
         Ok(())
+    }
+
+    /// Whether some outputs depend on themselves.
+    pub fn has_loops(&self) -> bool {
+        self.items.iter().any(|i| matches!(i, Item::Loop(_)))
+    }
+
+    /// As [`OutputPlan::solve`], on the changes of outputs and inputs
+    /// (ADR 0127 point 5): `eval` gives those of a unit's outputs from
+    /// those of its inputs. For plans without loops.
+    pub fn along(
+        &self,
+        outputs: &mut [Vec<Lanes>],
+        inputs: &mut [Vec<Lanes>],
+        scratch: &mut Vec<Lanes>,
+        eval: &mut EvalAlong<'_>,
+    ) {
+        for item in &self.items {
+            let Item::One(ports) = item else { continue };
+            let unit = ports[0].unit;
+            for l in &self.into[unit] {
+                for k in 0..l.len {
+                    inputs[unit][l.to_offset + k] =
+                        outputs[l.from][l.from_offset + k].map(|v| l.factor * v);
+                }
+            }
+            scratch.clear();
+            scratch.resize(outputs[unit].len(), [0.0; LANES]);
+            eval(unit, &inputs[unit], scratch);
+            for p in ports {
+                outputs[p.unit][p.offset..p.offset + p.len]
+                    .copy_from_slice(&scratch[p.offset..p.offset + p.len]);
+            }
+        }
     }
 
     /// Route a unit's inputs from the current outputs and evaluate it into

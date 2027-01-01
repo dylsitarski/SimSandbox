@@ -1,10 +1,11 @@
 //! [`ExplicitBlock`]: maps and formulas as a kernel Block (ADR 0019).
 
 use super::{CellTransfer, EquationSet, Kind, RuleKind, RuleRun, EVALUATE, ITERATE};
+use crate::implicit::System;
 use crate::ode::OdeSystem;
 use simsandbox_core::block::{
-    AccuracyClass, Block, BlockSpec, Equations, GeneratedCode, MethodLabels, MethodSpec,
-    SpeedClass, StepContext, StepIo,
+    AccuracyClass, At, Block, BlockSpec, Changes, Derivatives, Equations, GeneratedCode, Lanes,
+    MethodLabels, MethodSpec, SpeedClass, StepContext, StepIo,
 };
 use simsandbox_core::registry::MethodSettings;
 use simsandbox_core::table::RowsFrame;
@@ -383,7 +384,20 @@ impl ExplicitBlock {
                 next.copy_from_slice(&x);
                 let f = |t: f64, x: &[f64], dx: &mut [f64]| set.rhs(t, x, &u, p, dx);
                 let structure = || Some(set.sparsity_at(t, &x, &u, p));
-                integrator.advance_in(&f, t, ctx.dt, &mut next, &mut ws, Some(&structure))?;
+                let along = |t: f64, x: &[f64], by: &[Lanes], dx: &mut [Lanes]| {
+                    let by = Changes {
+                        x: by,
+                        ..Default::default()
+                    };
+                    set.rhs_along(At { t, x, u: &u, p }, by, dx);
+                    true
+                };
+                let system = System {
+                    rates: &f,
+                    structure: Some(&structure),
+                    along: Some(&along),
+                };
+                integrator.advance_in(&system, t, ctx.dt, &mut next, &mut ws)?;
             }
         }
         let nf = set.fixed_len();
@@ -752,6 +766,10 @@ impl Block for ExplicitBlock {
     fn as_equations(&self) -> Option<&dyn Equations> {
         (self.set.kind == Kind::Formulas && self.set.tables.is_empty())
             .then_some(&self.set as &dyn Equations)
+    }
+
+    fn as_derivatives(&self) -> Option<&dyn Derivatives> {
+        self.as_equations().is_some().then_some(&self.set as _)
     }
 
     fn as_generated_code(&self) -> Option<&dyn GeneratedCode> {

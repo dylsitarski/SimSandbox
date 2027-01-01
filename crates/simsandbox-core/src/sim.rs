@@ -6,7 +6,9 @@
 //! resolved at every evaluation. Adaptive steps, iteration and rollback
 //! build on this; see the roadmap.
 
-use crate::block::{Block, Causality, MethodLabels, Shape, StepContext, StepIo};
+use crate::block::{
+    At, Block, Causality, Changes, Lanes, MethodLabels, Shape, StepContext, StepIo, LANES,
+};
 use crate::graph::{population_index, port_offset, BlockId, Model};
 use crate::loops::{Link, LoopMethod, OutputPlan, RowsLink};
 use crate::table::Table;
@@ -313,6 +315,151 @@ impl GroupPlan {
     }
 }
 
+impl GroupPlan {
+    /// Whether some member has exact derivatives, and no loop between the
+    /// members stands in the way.
+    fn has_along(&self, members: &Members<'_>) -> bool {
+        !self.outputs.has_loops() && members.blocks.iter().any(|b| b.as_derivatives().is_some())
+    }
+
+    /// The changes `dx` of the combined rates with the changes `by` of the
+    /// combined state, at `x` (ADR 0127 point 5): each member's given by
+    /// its [`Derivatives`](crate::block::Derivatives), or by one small
+    /// step of what it is given; passed on along the connections in the
+    /// order [`GroupPlan::rhs`] computes them.
+    fn along(
+        &self,
+        members: &Members<'_>,
+        t: f64,
+        x: &[f64],
+        by: &[Lanes],
+        dx: &mut [Lanes],
+        scratch: &mut GroupScratch,
+    ) -> Result<()> {
+        // The values everywhere first: `rhs` leaves each member's inputs
+        // and outputs.
+        let mut rates = std::mem::take(&mut scratch.along.rates);
+        rates.resize(self.len, 0.0);
+        let done = self.rhs(members, t, x, &mut rates, scratch);
+        scratch.along.rates = rates;
+        done?;
+        const STILL: Lanes = [0.0; LANES];
+        let m = self.members.len();
+        let GroupScratch { us, along, .. } = scratch;
+        let AlongScratch {
+            us: du,
+            ys: dy,
+            ps: dp,
+            computed,
+            ..
+        } = along;
+        for v in [&mut *du, &mut *dy, &mut *dp] {
+            v.resize_with(m, Vec::new);
+        }
+        for k in 0..m {
+            du[k].clear();
+            du[k].resize(us[k].len(), STILL);
+            dy[k].clear();
+            dy[k].resize(self.sizes[k].1, STILL);
+        }
+        let run = |k: usize, du: &[Lanes], dp: &mut Vec<Lanes>, out: &mut [Lanes], rates: bool| {
+            let Some(eq) = members.blocks[k].as_equations() else {
+                out.fill(STILL);
+                return;
+            };
+            let (ni, driven) = &self.driven[k];
+            let (off, n) = (self.members[k].1, self.sizes[k].0);
+            let mut p = members.params[k].to_vec();
+            dp.clear();
+            if !driven.is_empty() {
+                dp.resize(p.len(), STILL);
+                for (j, &i) in driven.iter().enumerate() {
+                    p[i] = us[k][ni + j];
+                    dp[i] = du[ni + j];
+                }
+            }
+            let at = At {
+                t,
+                x: &x[off..off + n],
+                u: &us[k][..*ni],
+                p: &p,
+            };
+            let by = Changes {
+                x: &by[off..off + n],
+                u: &du[..*ni],
+                p: dp,
+            };
+            match members.blocks[k].as_derivatives() {
+                Some(d) if rates => d.rhs_along(at, by, out),
+                Some(d) => d.outputs_along(at, by, out),
+                None => stepped(eq, at, by, out, rates),
+            }
+        };
+        // As `rhs`: outputs from the state, then feedthrough ones in
+        // their order, then the inputs, then the rates.
+        for k in 0..m {
+            run(k, &du[k], &mut dp[k], &mut dy[k], false);
+        }
+        self.outputs.along(dy, du, computed, &mut |k, du, out| {
+            run(k, du, &mut dp[k], out, false)
+        });
+        for r in &self.internal {
+            for i in 0..r.len {
+                du[r.to_block][r.to_offset + i] =
+                    dy[r.from_block][r.from_offset + i].map(|v| r.factor * v);
+            }
+        }
+        for (k, &(_, off)) in self.members.iter().enumerate() {
+            let n = self.sizes[k].0;
+            run(k, &du[k], &mut dp[k], &mut dx[off..off + n], true);
+        }
+        Ok(())
+    }
+}
+
+/// The changes of `eq`'s rates (or outputs) by taking each set of changes
+/// as one small step: for equations without exact derivatives.
+fn stepped(
+    eq: &dyn crate::block::Equations,
+    at: At<'_>,
+    by: Changes<'_>,
+    out: &mut [Lanes],
+    rates: bool,
+) {
+    let eval = |x: &[f64], u: &[f64], p: &[f64], y: &mut [f64]| {
+        if rates {
+            eq.rhs(at.t, x, u, p, y)
+        } else {
+            eq.outputs(at.t, x, u, p, y)
+        }
+    };
+    let moved = |v: &[f64], d: &[Lanes], l: usize| -> Vec<f64> {
+        let mut v = v.to_vec();
+        v.iter_mut().zip(d).for_each(|(v, d)| *v += d[l]);
+        v
+    };
+    let (mut y0, mut y1) = (vec![0.0; out.len()], vec![0.0; out.len()]);
+    eval(at.x, at.u, at.p, &mut y0);
+    for l in 0..LANES {
+        if [by.x, by.u, by.p]
+            .iter()
+            .all(|d| d.iter().all(|d| d[l] == 0.0))
+        {
+            out.iter_mut().for_each(|o| o[l] = 0.0);
+            continue;
+        }
+        eval(
+            &moved(at.x, by.x, l),
+            &moved(at.u, by.u, l),
+            &moved(at.p, by.p, l),
+            &mut y1,
+        );
+        for (o, (a, b)) in out.iter_mut().zip(y1.iter().zip(&y0)) {
+            o[l] = a - b;
+        }
+    }
+}
+
 /// A fused group's members, in member order: their blocks, parameters
 /// and held inputs.
 struct Members<'a> {
@@ -342,6 +489,20 @@ struct GroupScratch {
     computed: Vec<f64>,
     /// The combined state the solver advances.
     x: Vec<f64>,
+    along: AlongScratch,
+}
+
+/// [`GroupPlan::along`]'s working arrays: the changes of each member's
+/// inputs (its driven parameters after them), outputs and parameters, and
+/// of a member's outputs as its output plan computes them.
+#[derive(Default)]
+struct AlongScratch {
+    us: Vec<Vec<Lanes>>,
+    ys: Vec<Vec<Lanes>>,
+    ps: Vec<Vec<Lanes>>,
+    computed: Vec<Lanes>,
+    /// The rates, which the values are computed for and nobody reads.
+    rates: Vec<f64>,
 }
 
 /// One Block's part of the run, lent to a unit of work (ADR 0066 step 6).
@@ -416,6 +577,14 @@ impl Unit<'_> {
                         failed.borrow_mut().get_or_insert(e);
                     }
                 };
+                let along = |t: f64, x: &[f64], by: &[Lanes], dx: &mut [Lanes]| {
+                    let s = &mut **scratch.borrow_mut();
+                    plan.along(&group, t, x, by, dx, s).is_ok()
+                };
+                let system = crate::fusion::GroupSystem {
+                    rates: &rhs,
+                    along: plan.has_along(&group).then_some(&along as _),
+                };
                 // Members with guards have the step cut where one is
                 // crossed (ADR 0117).
                 let parts: Vec<crate::events::Guarded<'_>> = members
@@ -430,7 +599,7 @@ impl Unit<'_> {
                         })
                     })
                     .collect();
-                let mut step = |t: f64, h: f64, x: &mut [f64]| solver.advance(&rhs, t, h, x);
+                let mut step = |t: f64, h: f64, x: &mut [f64]| solver.advance(&system, t, h, x);
                 let done = crate::events::advance_located(&mut step, &parts, t0, dt, &mut x);
                 check_step(failed.into_inner(), &group.blocks, done)?;
             }
@@ -630,7 +799,7 @@ impl crate::fusion::GroupSolver for LentSolver {
     }
     fn advance(
         &mut self,
-        _: &crate::fusion::GroupRhs<'_>,
+        _: &crate::fusion::GroupSystem<'_>,
         _: f64,
         _: f64,
         _: &mut [f64],
@@ -1318,6 +1487,14 @@ impl Simulator {
                     failed.borrow_mut().get_or_insert(e);
                 }
             };
+            let along = |t: f64, x: &[f64], by: &[Lanes], dx: &mut [Lanes]| {
+                let s = &mut **cell.borrow_mut();
+                plan.along(&inside, t, x, by, dx, s).is_ok()
+            };
+            let system = crate::fusion::GroupSystem {
+                rates: &rhs,
+                along: plan.has_along(&inside).then_some(&along as _),
+            };
             // Members with guards have the step cut where one is crossed
             // (ADR 0117).
             let parts: Vec<crate::events::Guarded<'_>> = plan
@@ -1333,7 +1510,7 @@ impl Simulator {
                 })
                 .collect();
             let solver = &mut group.solver;
-            let mut step = |t: f64, h: f64, x: &mut [f64]| solver.advance(&rhs, t, h, x);
+            let mut step = |t: f64, h: f64, x: &mut [f64]| solver.advance(&system, t, h, x);
             let done = crate::events::advance_located(&mut step, &parts, base.t, dt, &mut x);
             check_step(failed.into_inner(), &inside.blocks, done)?;
             for &(b, off) in &plan.members {

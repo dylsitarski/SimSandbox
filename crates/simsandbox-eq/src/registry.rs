@@ -1,7 +1,7 @@
 //! Block types of the equation domain, registered for model files.
 
 use crate::fields::{Grass, HeatRod, Orbits};
-use crate::integrators::{GroupIntegrator, Integrator};
+use crate::integrators::{GroupIntegrator, Integrator, IMPLICIT_OPTIONS};
 use crate::ode::OdeBlock;
 use crate::symbolic::{EquationSet, ExplicitBlock, Kind};
 use crate::systems::{CoupledOscillator, Lorenz, Pendulum};
@@ -113,8 +113,8 @@ pub fn ode(summary: &str) -> TypeInfo {
         .method("rk4", &["substeps"])
         .method("euler", &["substeps"])
         .method("dopri5", &["rtol", "atol"])
-        .method("backward_euler", &["substeps"])
-        .method("trbdf2", &["substeps"])
+        .method("backward_euler", IMPLICIT_OPTIONS)
+        .method("trbdf2", IMPLICIT_OPTIONS)
 }
 
 /// The typed-equations language, whole: the page `describe` gives with
@@ -165,8 +165,8 @@ fn describe(r: &mut Registry) -> Result<()> {
         .method("rk4", &["substeps"])
         .method("euler", &["substeps"])
         .method("dopri5", &["rtol", "atol"])
-        .method("backward_euler", &["substeps"])
-        .method("trbdf2", &["substeps"])
+        .method("backward_euler", IMPLICIT_OPTIONS)
+        .method("trbdf2", IMPLICIT_OPTIONS)
         .method(crate::symbolic::ITERATE, &[])
         .method(crate::symbolic::EVALUATE, &[])
         .definition(&["input u = 0", "dx/dt = -k*x + u", "E = x^2/2"]),

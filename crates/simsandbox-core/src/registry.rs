@@ -12,11 +12,39 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 /// The method a Block should run, as written in a model file: a method name
-/// plus numeric options, e.g. `rk4` with `substeps = 4`.
+/// plus options, e.g. `rk4` with `substeps = 4`.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct MethodSettings {
     pub name: String,
-    pub options: BTreeMap<String, f64>,
+    pub options: BTreeMap<String, MethodOption>,
+}
+
+/// A method option's value: a number, or for a choice its name.
+#[derive(Debug, Clone, PartialEq)]
+pub enum MethodOption {
+    Number(f64),
+    Choice(String),
+}
+
+impl From<f64> for MethodOption {
+    fn from(v: f64) -> Self {
+        Self::Number(v)
+    }
+}
+
+impl From<&str> for MethodOption {
+    fn from(v: &str) -> Self {
+        Self::Choice(v.into())
+    }
+}
+
+impl std::fmt::Display for MethodOption {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Number(v) => write!(f, "{v}"),
+            Self::Choice(v) => write!(f, "'{v}'"),
+        }
+    }
 }
 
 impl MethodSettings {
@@ -27,8 +55,8 @@ impl MethodSettings {
         }
     }
 
-    pub fn with(mut self, option: &str, value: f64) -> Self {
-        self.options.insert(option.into(), value);
+    pub fn with(mut self, option: &str, value: impl Into<MethodOption>) -> Self {
+        self.options.insert(option.into(), value.into());
         self
     }
 }
@@ -76,7 +104,7 @@ pub struct TypeInfo {
     /// One or two sentences on what the type models.
     pub summary: String,
     /// The methods it accepts, the default first, each with the names of
-    /// its numeric options.
+    /// its options.
     pub methods: Vec<(String, Vec<String>)>,
     /// For types defined by lines (typed equations), an example definition;
     /// `None` for fixed types.

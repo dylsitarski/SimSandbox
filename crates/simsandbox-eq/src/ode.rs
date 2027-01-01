@@ -1,6 +1,8 @@
+use crate::implicit::System;
 use crate::integrators::Integrator;
 use simsandbox_core::block::{
-    Block, BlockSpec, Equations, GeneratedCode, MethodSpec, Pictures, StepContext, StepIo,
+    At, Block, BlockSpec, Changes, Derivatives, Equations, GeneratedCode, Lanes, MethodSpec,
+    Pictures, StepContext, StepIo,
 };
 use simsandbox_core::{Result, SimError};
 
@@ -21,6 +23,12 @@ pub trait OdeSystem: Equations + Send {
     /// perturbing each state (ADR 0104), which can miss an entry: large
     /// systems should give it.
     fn sparsity(&self) -> Option<Vec<Vec<usize>>> {
+        None
+    }
+
+    /// Its exact derivatives ([`Block::as_derivatives`]), for implicit
+    /// methods (ADR 0127 point 5); `None` where they take differences.
+    fn as_derivatives(&self) -> Option<&dyn Derivatives> {
         None
     }
 
@@ -99,14 +107,34 @@ impl Block for OdeBlock {
         let sys = self.system.as_ref();
         let f = |t: f64, x: &[f64], dx: &mut [f64]| sys.rhs(t, x, io.inputs, io.params, dx);
         let structure = || sys.sparsity();
-        let done = self.integrator.advance_in(
-            &f,
-            ctx.t,
-            ctx.dt,
-            io.state,
-            &mut self.workspace,
-            Some(&structure),
-        );
+        let along = |t: f64, x: &[f64], by: &[Lanes], dx: &mut [Lanes]| {
+            sys.as_derivatives()
+                .map(|d| {
+                    let at = At {
+                        t,
+                        x,
+                        u: io.inputs,
+                        p: io.params,
+                    };
+                    d.rhs_along(
+                        at,
+                        Changes {
+                            x: by,
+                            ..Default::default()
+                        },
+                        dx,
+                    )
+                })
+                .is_some()
+        };
+        let system = System {
+            rates: &f,
+            structure: Some(&structure),
+            along: sys.as_derivatives().is_some().then_some(&along as _),
+        };
+        let done =
+            self.integrator
+                .advance_in(&system, ctx.t, ctx.dt, io.state, &mut self.workspace);
         // Before what the solver says, which may only be that it met the
         // NaN a failed evaluation gives.
         checked(sys)?;
@@ -125,6 +153,10 @@ impl Block for OdeBlock {
 
     fn as_equations(&self) -> Option<&dyn Equations> {
         Some(self.system.as_ref())
+    }
+
+    fn as_derivatives(&self) -> Option<&dyn Derivatives> {
+        self.system.as_derivatives()
     }
 
     fn as_generated_code(&self) -> Option<&dyn GeneratedCode> {

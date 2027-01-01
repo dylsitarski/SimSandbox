@@ -4,9 +4,12 @@
 use super::explicit::two_mut;
 use super::{EquationSet, Kind, Layout, RowsSource, RuleRun, TableRows};
 use crate::ode::OdeSystem;
-use simsandbox_core::block::{BlockSpec, Equations, GeneratedCode};
+use simsandbox_core::block::{
+    At, BlockSpec, Changes, Derivatives, Equations, GeneratedCode, Lanes, LANES,
+};
 use simsandbox_core::table::RowsFrame;
 use simsandbox_core::Result;
+use simsandbox_expr::program::Tangents;
 use simsandbox_expr::{Outside, Program};
 
 /// A frame's values for the rows `ids`, found by id: not a number for a
@@ -506,6 +509,71 @@ impl Equations for EquationSet {
     }
 }
 
+/// What a program's derivatives take: which of its instructions change
+/// with the states (alone, or with inputs and parameters too), and the
+/// changes of its registers.
+pub(super) struct Carried {
+    tangents: Tangents,
+    changes: Vec<Lanes>,
+}
+
+impl EquationSet {
+    /// The changes of the registers of `self.outputs` (`which` 0) or
+    /// `self.rates` (1) from `from` on, into `out`.
+    fn along(&self, which: usize, at: At<'_>, by: Changes<'_>, from: usize, out: &mut [Lanes]) {
+        let Layout {
+            states: ns,
+            inputs: ni,
+            params: np,
+            ..
+        } = self.layout;
+        let program = [&self.outputs, &self.rates][which];
+        let alone = by.u.is_empty() && by.p.is_empty();
+        let mut carried = self.carried.borrow_mut();
+        let c = carried[2 * which + usize::from(alone)].get_or_insert_with(|| {
+            // The registers of the states, or of the inputs and
+            // parameters after them too.
+            let end = if alone { 1 + ns } else { 1 + ns + ni + np };
+            Box::new(Carried {
+                tangents: program.along(1..end),
+                changes: program.changes(),
+            })
+        });
+        let put = |to: &mut [Lanes], by: &[Lanes]| {
+            let n = by.len().min(to.len());
+            to[..n].copy_from_slice(&by[..n]);
+            to[n..].fill([0.0; LANES]);
+        };
+        put(&mut c.changes[1..1 + ns], by.x);
+        if !alone {
+            put(&mut c.changes[1 + ns..1 + ns + ni], by.u);
+            put(&mut c.changes[1 + ns + ni..1 + ns + ni + np], by.p);
+        }
+        let v = &mut self.scratch.borrow_mut()[which];
+        self.fill(at.t, at.x, at.u, at.p, v);
+        program.run_along(&c.tangents, v, &mut c.changes);
+        out.copy_from_slice(&c.changes[from..from + out.len()]);
+    }
+}
+
+/// Exact: every instruction carries its change along (ADR 0127 point 5).
+impl Derivatives for EquationSet {
+    fn rhs_along(&self, at: At<'_>, by: Changes<'_>, dx: &mut [Lanes]) {
+        self.along(1, at, by, self.layout.rates_at, dx);
+    }
+
+    fn outputs_along(&self, at: At<'_>, by: Changes<'_>, y: &mut [Lanes]) {
+        let (nf, len) = (self.layout.fixed, self.layout.outputs_len);
+        let (states, rest) = y.split_at_mut(nf);
+        if by.x.is_empty() {
+            states.fill([0.0; LANES]);
+        } else {
+            states.copy_from_slice(&by.x[..nf]);
+        }
+        self.along(0, at, by, self.layout.outputs_at, &mut rest[..len]);
+    }
+}
+
 impl GeneratedCode for EquationSet {
     fn code(&self) -> String {
         EquationSet::code(self)
@@ -515,6 +583,10 @@ impl GeneratedCode for EquationSet {
 impl OdeSystem for EquationSet {
     fn spec(&self) -> &BlockSpec {
         &self.spec
+    }
+
+    fn as_derivatives(&self) -> Option<&dyn Derivatives> {
+        Some(self)
     }
 
     fn as_generated_code(&self) -> Option<&dyn GeneratedCode> {

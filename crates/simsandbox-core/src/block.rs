@@ -921,11 +921,39 @@ pub trait Memory {
     }
 }
 
-/// Capability: Jacobians of the right-hand side, for implicit coupling,
-/// sensitivity analysis and parameter fitting.
+/// How many sets of changes [`Derivatives`] carries at once.
+pub const LANES: usize = 4;
+/// A value's change in each of [`LANES`] sets of changes.
+pub type Lanes = [f64; LANES];
+
+/// Where equations are evaluated.
+#[derive(Debug, Clone, Copy)]
+pub struct At<'a> {
+    pub t: f64,
+    pub x: &'a [f64],
+    pub u: &'a [f64],
+    pub p: &'a [f64],
+}
+
+/// Small changes of an [`At`]'s states, inputs and parameters; an empty
+/// slice where none of them changes.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Changes<'a> {
+    pub x: &'a [Lanes],
+    pub u: &'a [Lanes],
+    pub p: &'a [Lanes],
+}
+
+/// Capability: exact derivatives of the [`Equations`] (ADR 0127 point 5),
+/// for implicit methods and, later, sensitivity analysis and fitting:
+/// how `rhs` and `outputs` change, to first order, with small changes of
+/// what they are given. A change is infinite or not a number where there
+/// is no derivative, and the solver then takes a small step instead.
 pub trait Derivatives {
-    /// Row-major Jacobian d(dx/dt)/dx, length `n * n`.
-    fn jacobian_x(&self, t: f64, x: &[f64], u: &[f64], p: &[f64], jac: &mut [f64]);
+    /// The changes of every rate.
+    fn rhs_along(&self, at: At<'_>, by: Changes<'_>, dx: &mut [Lanes]);
+    /// The changes of every output.
+    fn outputs_along(&self, at: At<'_>, by: Changes<'_>, y: &mut [Lanes]);
 }
 
 /// Capability: a guaranteed worst-case step time, which admits the Block into

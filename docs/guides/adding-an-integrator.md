@@ -1,6 +1,6 @@
 # Adding an integrator
 
-_Last updated: 2026-11-14_
+_Last updated: 2027-01-01_
 
 A worked example of adding a method to the equation domain. The same pattern (model definition stays, new method with labels and tests) applies to other domains.
 
@@ -17,5 +17,5 @@ A worked example of adding a method to the equation domain. The same pattern (mo
 
 - No allocation inside hot loops if the method is meant to be real-time; preallocate per call at most.
 - Symplectic or structure-preserving methods need their own conservation test (energy drift over long runs).
-- Implicit methods live in `crates/simsandbox-eq/src/implicit.rs`: Newton's method on a Jacobian found by finite differences over a colouring of its structure, which a system gives exactly (`OdeSystem::sparsity`; typed equations do) or which is probed. A new implicit scheme adds its stages to `substep` there and reuses `stage` ([ADR 0097](../decisions/0097-implicit-steps-relative-tolerances-and-fallback.md)).
+- Implicit methods live in `crates/simsandbox-eq/src/implicit.rs`: Newton's method on a Jacobian taken over a colouring of its structure, exact where the system gives its derivatives (`OdeSystem::as_derivatives`; typed equations do) and by finite differences otherwise ([ADR 0127](../decisions/0127-implicit-equations-and-steady-states.md#as-built)). A system gives the structure exactly (`OdeSystem::sparsity`; typed equations do) or it is probed. A new implicit scheme adds its stages to `substep` there and reuses `stage` ([ADR 0097](../decisions/0097-implicit-steps-relative-tolerances-and-fallback.md)).
 - A method must give the same bits on every machine and core count, and keep nothing numeric from one step to the next, or a rewound run would not replay ([ADR 0062](../decisions/0062-probes-recording-and-replay.md)).

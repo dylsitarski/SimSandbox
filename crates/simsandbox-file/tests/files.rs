@@ -1202,3 +1202,30 @@ fn blocks_fuse_by_the_method_they_run_not_how_it_is_written() {
     let loaded = load(&both, &registry()).unwrap();
     assert_eq!(loaded.groups[0].method, "RK4 (1 substeps)");
 }
+
+/// An option that is a choice is written by its name and comes back so;
+/// one the method does not have, or of another kind, is an error.
+#[test]
+fn method_options_that_are_choices_round_trip() {
+    let registry = registry();
+    let text = |method: &str| {
+        format!(
+            r#"{{"format": 1, "run": {{"dt": 0.1, "t_end": 1}}, "blocks": [
+                {{"name": "b", "type": "eq.equations", "method": {method},
+                  "equations": ["state x = 1", "dx/dt = -x"]}}]}}"#
+        )
+    };
+    let m = r#"{"name": "trbdf2", "atol": 1e-12, "jacobian": "differences"}"#;
+    let file = ModelFile::from_json(&text(m)).unwrap().0;
+    let again = ModelFile::from_json(&file.to_json()).unwrap().0;
+    assert_eq!(file, again);
+    assert!(file.to_json().contains(r#""jacobian": "differences""#));
+    assert!(load(&file.to_json(), &registry).is_ok());
+    for bad in [
+        r#"{"name": "trbdf2", "jacobian": "guess"}"#,
+        r#"{"name": "rk4", "jacobian": "exact"}"#,
+        r#"{"name": "trbdf2", "substeps": "two"}"#,
+    ] {
+        assert!(load(&text(bad), &registry).is_err(), "{bad}");
+    }
+}

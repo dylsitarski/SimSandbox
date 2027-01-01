@@ -4,8 +4,9 @@
 //! `m/s`; they must measure the same kind of quantity.
 
 use simsandbox_core::block::{
-    AccuracyClass, Block, BlockSpec, Domain, Equations, MethodLabels, MethodSpec, PortSpec, Shape,
-    SpeedClass, StepContext, StepIo, TimeSemantics,
+    AccuracyClass, At, Block, BlockSpec, Changes, Derivatives, Domain, Equations, Lanes,
+    MethodLabels, MethodSpec, PortSpec, Shape, SpeedClass, StepContext, StepIo, TimeSemantics,
+    LANES,
 };
 use simsandbox_core::registry::BlockConfig;
 use simsandbox_core::units::Unit;
@@ -125,6 +126,20 @@ impl Block for Convert {
     /// A conversion joins a fused group it sits in (ADR 0051).
     fn as_equations(&self) -> Option<&dyn Equations> {
         Some(self)
+    }
+
+    fn as_derivatives(&self) -> Option<&dyn Derivatives> {
+        Some(self)
+    }
+}
+
+impl Derivatives for Convert {
+    fn rhs_along(&self, _: At<'_>, _: Changes<'_>, _: &mut [Lanes]) {}
+
+    fn outputs_along(&self, _: At<'_>, by: Changes<'_>, y: &mut [Lanes]) {
+        y[0] =
+            by.u.first()
+                .map_or([0.0; LANES], |u| u.map(|v| self.factor * v));
     }
 }
 

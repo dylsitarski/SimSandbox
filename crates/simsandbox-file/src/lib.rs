@@ -34,7 +34,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use simsandbox_core::block::Shape;
 use simsandbox_core::graph::{BlockId, Model};
-use simsandbox_core::registry::{BlockConfig, MethodSettings, Registry};
+use simsandbox_core::registry::{BlockConfig, MethodOption, MethodSettings, Registry};
 use simsandbox_core::SimError;
 use std::collections::BTreeMap;
 use std::fmt;
@@ -1240,12 +1240,21 @@ impl StartEntry {
     }
 }
 
-/// A method name plus numeric options, e.g. `{"name": "rk4", "substeps": 4}`.
+/// A method name plus options, e.g. `{"name": "rk4", "substeps": 4}`.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct MethodEntry {
     pub name: String,
     #[serde(flatten)]
-    pub options: BTreeMap<String, f64>,
+    pub options: BTreeMap<String, OptionValue>,
+}
+
+/// A method option as written: a number, or for a choice its name, e.g.
+/// `"jacobian": "differences"`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum OptionValue {
+    Number(f64),
+    Choice(String),
 }
 
 impl MethodEntry {
@@ -1258,7 +1267,17 @@ impl From<&MethodEntry> for MethodSettings {
     fn from(m: &MethodEntry) -> Self {
         MethodSettings {
             name: m.name.clone(),
-            options: m.options.clone(),
+            options: m
+                .options
+                .iter()
+                .map(|(k, v)| {
+                    let v = match v {
+                        OptionValue::Number(v) => MethodOption::Number(*v),
+                        OptionValue::Choice(v) => MethodOption::Choice(v.clone()),
+                    };
+                    (k.clone(), v)
+                })
+                .collect(),
         }
     }
 }
@@ -1267,7 +1286,17 @@ impl From<MethodSettings> for MethodEntry {
     fn from(m: MethodSettings) -> Self {
         MethodEntry {
             name: m.name,
-            options: m.options,
+            options: m
+                .options
+                .into_iter()
+                .map(|(k, v)| {
+                    let v = match v {
+                        MethodOption::Number(v) => OptionValue::Number(v),
+                        MethodOption::Choice(v) => OptionValue::Choice(v),
+                    };
+                    (k, v)
+                })
+                .collect(),
         }
     }
 }

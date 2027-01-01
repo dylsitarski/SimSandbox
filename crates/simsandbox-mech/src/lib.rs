@@ -38,8 +38,8 @@ pub fn register(registry: &mut Registry) -> Result<()> {
         )
         .method("rk4", &["substeps"])
         .method("dopri5", &["rtol", "atol"])
-        .method("trbdf2", &["substeps"])
-        .method("backward_euler", &["substeps"])
+        .method("trbdf2", simsandbox_eq::integrators::IMPLICIT_OPTIONS)
+        .method("backward_euler", simsandbox_eq::integrators::IMPLICIT_OPTIONS)
         .editor("mechanism")
         .definition(&[
             r#"{"name": "cart", "parent": "ground", "joint": "slider", "kind": "prismatic", "mass": 1.0}"#,

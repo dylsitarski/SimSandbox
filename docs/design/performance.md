@@ -484,3 +484,18 @@ Timings after the fix, this machine (Intel Xeon with AVX-512), reproduced with c
 | 50 links, backward Euler | 90 ms | 11.1 ms |
 
 The last two rows show that the implicit methods had been slowing themselves too: each step's Newton iterations evaluate the equations after the factorisation. **Regression check:** `implicit::tests::factorising_leaves_the_upper_vector_registers_unused` reads `XGETBV(1)` (whether the upper states are in use) after a TR-BDF2 step on a dense 64-variable system. It passes trivially where faer leaves nothing in use or the processor cannot tell, and it fails without the fix.
+
+## Exact derivatives in the stiff methods (2027-01-01)
+
+[ADR 0127](../decisions/0127-implicit-equations-and-steady-states.md#as-built) step 3: `backward_euler` and `trbdf2` take their Jacobian from the equations and hold each state to its own tolerance. One whole model step, the best of four runs, `profile_steps` on this session's Linux machine:
+
+| Model | Before | Now | Now, `"jacobian": "differences"` |
+| --- | --- | --- | --- |
+| 40 states that all depend on each other | 68 µs | 58 µs | 72 µs |
+| Gray–Scott, 48 × 48 | 17.9 ms | 19.4 ms | 18.1 ms |
+| Heat in a typed rod | 13.6 µs | 14.6 µs | 14.1 µs |
+| Heat in the built-in rod (`eq.heat_rod`, always by differences) | 42.7 µs | 44.3 µs | 44.3 µs |
+| Lorenz | 1.3 µs | 1.5 µs | 1.5 µs |
+| Robertson's reactions | 1.6 µs | 2.0 µs | 2.1 µs |
+
+Exact derivatives pay where many directions are needed (dense systems). On a grid few are, and carrying changes costs about 8% a step more than before on Gray–Scott. The smallest systems lose 0.2 to 0.4 µs a step, with either kind of Jacobian. Explicit methods do not use this code.

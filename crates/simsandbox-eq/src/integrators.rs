@@ -1,8 +1,8 @@
 //! Methods for the equation domain, each with speed and accuracy labels.
 
-use crate::implicit::{Scheme, Workspace};
+use crate::implicit::{Jacobian, Newton, Scheme, System, Workspace};
 use simsandbox_core::block::{AccuracyClass, MethodLabels, MethodSpec, SpeedClass};
-use simsandbox_core::registry::MethodSettings;
+use simsandbox_core::registry::{MethodOption, MethodSettings};
 use simsandbox_core::{Result, SimError};
 
 /// Right-hand side as seen by an integrator: `f(t, x, dx)`.
@@ -19,10 +19,10 @@ pub enum Integrator {
     Dopri5 { rtol: f64, atol: f64 },
     /// Backward (implicit) Euler, `substeps` per communication step.
     /// First order, L-stable: for stiff systems (ADR 0060).
-    BackwardEuler { substeps: usize },
+    BackwardEuler { substeps: usize, newton: Newton },
     /// TR-BDF2, `substeps` per communication step. Second order,
     /// L-stable: for stiff systems such as diffusion on fine grids.
-    TrBdf2 { substeps: usize },
+    TrBdf2 { substeps: usize, newton: Newton },
 }
 
 impl Integrator {
@@ -61,10 +61,12 @@ impl Integrator {
             Integrator::Dopri5 { rtol, atol } => {
                 format!("Dormand–Prince 5(4), rtol={rtol:e}, atol={atol:e}")
             }
-            Integrator::BackwardEuler { substeps } => {
-                format!("Backward Euler ({substeps} substeps)")
+            Integrator::BackwardEuler { substeps, newton } => {
+                format!("Backward Euler ({substeps} substeps{})", chosen(newton))
             }
-            Integrator::TrBdf2 { substeps } => format!("TR-BDF2 ({substeps} substeps)"),
+            Integrator::TrBdf2 { substeps, newton } => {
+                format!("TR-BDF2 ({substeps} substeps{})", chosen(newton))
+            }
         };
         MethodSpec {
             name,
@@ -82,11 +84,14 @@ impl Integrator {
 
     /// Advance `x` from `t` to `t + dt` in place.
     /// Build from file settings: `euler`, `rk4`, `backward_euler` or
-    /// `trbdf2` with optional `substeps` (default 1), or `dopri5` with
-    /// optional `rtol` (default 1e-8) and `atol` (default 1e-10).
+    /// `trbdf2` with optional `substeps` (default 1), the last two also
+    /// with `jacobian` (`exact`, the default, or `differences`) and `atol`
+    /// (none by default), or `dopri5` with optional `rtol` (default 1e-8)
+    /// and `atol` (default 1e-10).
     pub fn from_settings(m: &MethodSettings) -> Result<Self> {
         let allowed: &[&str] = match m.name.as_str() {
-            "euler" | "rk4" | "backward_euler" | "trbdf2" => &["substeps"],
+            "euler" | "rk4" => &["substeps"],
+            "backward_euler" | "trbdf2" => IMPLICIT_OPTIONS,
             "dopri5" => &["rtol", "atol"],
             other => {
                 return Err(SimError::InvalidMethod(format!(
@@ -100,23 +105,47 @@ impl Integrator {
                 m.name
             )));
         }
+        let number = |key: &str| -> Result<Option<f64>> {
+            match m.options.get(key) {
+                None => Ok(None),
+                Some(MethodOption::Number(v)) => Ok(Some(*v)),
+                Some(v) => Err(SimError::InvalidMethod(format!(
+                    "{key} must be a number, got {v}"
+                ))),
+            }
+        };
         let substeps = || -> Result<usize> {
-            match m.options.get("substeps") {
+            match number("substeps")? {
                 None => Ok(1),
-                Some(&n) if n >= 1.0 && n.fract() == 0.0 && n <= 1e6 => Ok(n as usize),
+                Some(n) if n >= 1.0 && n.fract() == 0.0 && n <= 1e6 => Ok(n as usize),
                 Some(n) => Err(SimError::InvalidMethod(format!(
                     "substeps must be a whole number from 1 to 1e6, got {n}"
                 ))),
             }
         };
         let tol = |key: &str, default: f64| -> Result<f64> {
-            match m.options.get(key) {
+            match number(key)? {
                 None => Ok(default),
-                Some(&v) if v.is_finite() && v > 0.0 => Ok(v),
+                Some(v) if v.is_finite() && v > 0.0 => Ok(v),
                 Some(v) => Err(SimError::InvalidMethod(format!(
                     "{key} must be positive, got {v}"
                 ))),
             }
+        };
+        let newton = || -> Result<Newton> {
+            Ok(Newton {
+                jacobian: match m.options.get("jacobian") {
+                    None => Jacobian::Exact,
+                    Some(MethodOption::Choice(c)) if c == EXACT => Jacobian::Exact,
+                    Some(MethodOption::Choice(c)) if c == DIFFERENCES => Jacobian::Differences,
+                    Some(v) => {
+                        return Err(SimError::InvalidMethod(format!(
+                            "jacobian must be '{EXACT}' or '{DIFFERENCES}', got {v}"
+                        )))
+                    }
+                },
+                atol: tol("atol", 0.0)?,
+            })
         };
         Ok(match m.name.as_str() {
             "euler" => Integrator::Euler {
@@ -127,9 +156,11 @@ impl Integrator {
             },
             "backward_euler" => Integrator::BackwardEuler {
                 substeps: substeps()?,
+                newton: newton()?,
             },
             "trbdf2" => Integrator::TrBdf2 {
                 substeps: substeps()?,
+                newton: newton()?,
             },
             _ => Integrator::Dopri5 {
                 rtol: tol("rtol", 1e-8)?,
@@ -150,12 +181,14 @@ impl Integrator {
             Integrator::Dopri5 { rtol, atol } => MethodSettings::new("dopri5")
                 .with("rtol", rtol)
                 .with("atol", atol),
-            Integrator::BackwardEuler { substeps } => {
-                MethodSettings::new("backward_euler").with("substeps", substeps as f64)
-            }
-            Integrator::TrBdf2 { substeps } => {
-                MethodSettings::new("trbdf2").with("substeps", substeps as f64)
-            }
+            Integrator::BackwardEuler { substeps, newton } => with_newton(
+                MethodSettings::new("backward_euler").with("substeps", substeps as f64),
+                newton,
+            ),
+            Integrator::TrBdf2 { substeps, newton } => with_newton(
+                MethodSettings::new("trbdf2").with("substeps", substeps as f64),
+                newton,
+            ),
         }
     }
 
@@ -163,33 +196,30 @@ impl Integrator {
     /// the Jacobian's structure afresh each call; see
     /// [`Integrator::advance_in`] to keep it.
     pub fn advance(&self, f: &Rhs<'_>, t: f64, dt: f64, x: &mut [f64]) -> Result<()> {
-        self.advance_in(f, t, dt, x, &mut Workspace::default(), None)
+        self.advance_in(&System::new(f), t, dt, x, &mut Workspace::default())
     }
 
     /// As [`Integrator::advance`], keeping what implicit methods learn of
-    /// the system's structure in `ws`. `structure`, if given, tells it
-    /// (for each rate, the states it reads) instead of probing.
+    /// the system's structure in `ws`, and using what `system` can say of
+    /// itself: its structure instead of probing, its derivatives instead
+    /// of differences.
     pub fn advance_in(
         &self,
-        f: &Rhs<'_>,
+        system: &System<'_>,
         t: f64,
         dt: f64,
         x: &mut [f64],
         ws: &mut Workspace,
-        structure: Option<&dyn Fn() -> Option<Vec<Vec<usize>>>>,
     ) -> Result<()> {
+        let f = system.rates;
         match *self {
-            Integrator::BackwardEuler { substeps } => crate::implicit::advance(
-                (Scheme::BackwardEuler, substeps),
-                f,
-                t,
-                dt,
-                x,
-                ws,
-                structure,
-            ),
-            Integrator::TrBdf2 { substeps } => {
-                crate::implicit::advance((Scheme::TrBdf2, substeps), f, t, dt, x, ws, structure)
+            Integrator::BackwardEuler { substeps, newton } => {
+                let method = (Scheme::BackwardEuler, substeps, newton);
+                crate::implicit::advance(method, system, t, dt, x, ws)
+            }
+            Integrator::TrBdf2 { substeps, newton } => {
+                let method = (Scheme::TrBdf2, substeps, newton);
+                crate::implicit::advance(method, system, t, dt, x, ws)
             }
             Integrator::Euler { substeps } => {
                 let h = dt / substeps.max(1) as f64;
@@ -220,6 +250,38 @@ impl Integrator {
             }
         }
     }
+}
+
+/// The options of the implicit methods, for [`TypeInfo::method`].
+///
+/// [`TypeInfo::method`]: simsandbox_core::registry::TypeInfo::method
+pub const IMPLICIT_OPTIONS: &[&str] = &["substeps", "jacobian", "atol"];
+/// The choices of the option `jacobian`.
+const EXACT: &str = "exact";
+const DIFFERENCES: &str = "differences";
+
+/// An implicit method's options other than the defaults, in its name:
+/// blocks with the same name are solved together.
+fn chosen(n: &Newton) -> String {
+    let mut out = String::new();
+    if n.jacobian == Jacobian::Differences {
+        out += ", jacobian by differences";
+    }
+    if n.atol > 0.0 {
+        out += &format!(", atol={:e}", n.atol);
+    }
+    out
+}
+
+/// Settings with the options other than the defaults.
+fn with_newton(mut m: MethodSettings, n: Newton) -> MethodSettings {
+    if n.jacobian == Jacobian::Differences {
+        m = m.with("jacobian", DIFFERENCES);
+    }
+    if n.atol > 0.0 {
+        m = m.with("atol", n.atol);
+    }
+    m
 }
 
 /// One RK4 step; `w` holds five working arrays of `x`'s length.
@@ -481,13 +543,18 @@ impl simsandbox_core::fusion::GroupSolver for GroupIntegrator {
 
     fn advance(
         &mut self,
-        rhs: &simsandbox_core::fusion::GroupRhs<'_>,
+        group: &simsandbox_core::fusion::GroupSystem<'_>,
         t: f64,
         dt: f64,
         x: &mut [f64],
     ) -> Result<()> {
+        let system = System {
+            rates: group.rates,
+            structure: None,
+            along: group.along,
+        };
         self.integrator
-            .advance_in(rhs, t, dt, x, &mut self.workspace, None)
+            .advance_in(&system, t, dt, x, &mut self.workspace)
     }
 }
 
@@ -522,7 +589,7 @@ mod tests {
         // Euler, through the integrator, against the loop for smaller states.
         let mut e = start.clone();
         Integrator::Euler { substeps: 3 }
-            .advance_in(&rhs, 0.0, 0.1, &mut e, &mut Workspace::default(), None)
+            .advance(&rhs, 0.0, 0.1, &mut e)
             .unwrap();
         let mut by_hand = start.clone();
         let mut dx = vec![0.0; n];
@@ -578,14 +645,36 @@ mod tests {
 
     #[test]
     fn backward_euler_is_first_order_and_trbdf2_second() {
-        let be = |n| error(Integrator::BackwardEuler { substeps: 1 }, n);
+        let be = |n| {
+            error(
+                Integrator::BackwardEuler {
+                    substeps: 1,
+                    newton: Newton::default(),
+                },
+                n,
+            )
+        };
         let ratio = be(100) / be(200);
         assert!((1.8..2.2).contains(&ratio), "backward Euler ratio {ratio}");
-        let tr = |n| error(Integrator::TrBdf2 { substeps: 1 }, n);
+        let tr = |n| {
+            error(
+                Integrator::TrBdf2 {
+                    substeps: 1,
+                    newton: Newton::default(),
+                },
+                n,
+            )
+        };
         let ratio = tr(20) / tr(40);
         assert!((3.6..4.4).contains(&ratio), "TR-BDF2 ratio {ratio}");
         // Substeps are steps: 2 substeps of 1/20 match 40 steps of 1/40.
-        let sub = error(Integrator::TrBdf2 { substeps: 2 }, 20);
+        let sub = error(
+            Integrator::TrBdf2 {
+                substeps: 2,
+                newton: Newton::default(),
+            },
+            20,
+        );
         assert!((sub - tr(40)).abs() < 1e-12 * tr(40).max(1e-30) + 1e-15);
     }
 
@@ -603,8 +692,14 @@ mod tests {
         };
         let exact = 2f64.cos();
         for m in [
-            Integrator::BackwardEuler { substeps: 1 },
-            Integrator::TrBdf2 { substeps: 1 },
+            Integrator::BackwardEuler {
+                substeps: 1,
+                newton: Newton::default(),
+            },
+            Integrator::TrBdf2 {
+                substeps: 1,
+                newton: Newton::default(),
+            },
         ] {
             let x = run(m);
             assert!((x - exact).abs() < 2e-3, "{m:?}: {x} vs {exact}");
@@ -617,7 +712,11 @@ mod tests {
         // A system whose Newton iteration fails is an error, not a guess.
         let wild = |_t: f64, x: &[f64], dx: &mut [f64]| dx[0] = x[0].exp() * 1e6;
         let mut x = [1.0];
-        let r = Integrator::BackwardEuler { substeps: 1 }.advance(&wild, 0.0, 1.0, &mut x);
+        let r = Integrator::BackwardEuler {
+            substeps: 1,
+            newton: Newton::default(),
+        }
+        .advance(&wild, 0.0, 1.0, &mut x);
         assert!(r.is_err());
     }
 
@@ -661,8 +760,28 @@ mod tests {
     fn implicit_methods_keep_their_order_on_a_stiff_nonlinear_problem() {
         // Steps of 0.05 and 0.025 with L = 50: the explicit limit is
         // about 0.018 (RK4, at y = 1.5), so these are stiff steps.
-        let be = |n| stiff_error(Integrator::BackwardEuler { substeps: 1 }, 50.0, n, 1.0);
-        let tr = |n| stiff_error(Integrator::TrBdf2 { substeps: 1 }, 50.0, n, 1.0);
+        let be = |n| {
+            stiff_error(
+                Integrator::BackwardEuler {
+                    substeps: 1,
+                    newton: Newton::default(),
+                },
+                50.0,
+                n,
+                1.0,
+            )
+        };
+        let tr = |n| {
+            stiff_error(
+                Integrator::TrBdf2 {
+                    substeps: 1,
+                    newton: Newton::default(),
+                },
+                50.0,
+                n,
+                1.0,
+            )
+        };
         let ratio = be(40) / be(80);
         assert!((1.7..2.3).contains(&ratio), "backward Euler ratio {ratio}");
         let ratio = tr(40) / tr(80);
@@ -670,8 +789,14 @@ mod tests {
         // Far stiffer (L = 1e6, steps 5000 times the explicit limit) both
         // stay on the solution.
         for m in [
-            Integrator::BackwardEuler { substeps: 1 },
-            Integrator::TrBdf2 { substeps: 1 },
+            Integrator::BackwardEuler {
+                substeps: 1,
+                newton: Newton::default(),
+            },
+            Integrator::TrBdf2 {
+                substeps: 1,
+                newton: Newton::default(),
+            },
         ] {
             let e = stiff_error(m, 1e6, 20, 1.0);
             assert!(e < 1e-5, "{m:?}: {e}");
@@ -686,8 +811,14 @@ mod tests {
     #[test]
     fn implicit_methods_do_not_depend_on_the_units_of_the_state() {
         for m in [
-            Integrator::BackwardEuler { substeps: 1 },
-            Integrator::TrBdf2 { substeps: 1 },
+            Integrator::BackwardEuler {
+                substeps: 1,
+                newton: Newton::default(),
+            },
+            Integrator::TrBdf2 {
+                substeps: 1,
+                newton: Newton::default(),
+            },
         ] {
             let plain = stiff_error(m, 50.0, 40, 1.0);
             for unit in [1e-9, 1e-3, 1e6] {
@@ -715,9 +846,12 @@ mod tests {
             let mut y = [1.0, 0.0, 0.0];
             let dt = 40.0 / steps as f64;
             for i in 0..steps {
-                Integrator::TrBdf2 { substeps: 1 }
-                    .advance(&f, i as f64 * dt, dt, &mut y)
-                    .unwrap();
+                Integrator::TrBdf2 {
+                    substeps: 1,
+                    newton: Newton::default(),
+                }
+                .advance(&f, i as f64 * dt, dt, &mut y)
+                .unwrap();
             }
             y
         };
@@ -742,8 +876,14 @@ mod tests {
     fn a_stage_that_does_not_converge_is_retried_with_a_fresh_jacobian() {
         let f = |_t: f64, y: &[f64], dy: &mut [f64]| dy[0] = -1e3 * y[0].powi(3);
         for scheme in [
-            |substeps| Integrator::BackwardEuler { substeps },
-            |substeps| Integrator::TrBdf2 { substeps },
+            |substeps| Integrator::BackwardEuler {
+                substeps,
+                newton: Newton::default(),
+            },
+            |substeps| Integrator::TrBdf2 {
+                substeps,
+                newton: Newton::default(),
+            },
         ] {
             let mut together = [10.0];
             scheme(10).advance(&f, 0.0, 1.0, &mut together).unwrap();
@@ -764,8 +904,14 @@ mod tests {
         // substeps succeed, a later one cannot.
         let f = |_t: f64, y: &[f64], dy: &mut [f64]| dy[0] = -(y[0] - 0.5).sqrt();
         for m in [
-            Integrator::BackwardEuler { substeps: 8 },
-            Integrator::TrBdf2 { substeps: 8 },
+            Integrator::BackwardEuler {
+                substeps: 8,
+                newton: Newton::default(),
+            },
+            Integrator::TrBdf2 {
+                substeps: 8,
+                newton: Newton::default(),
+            },
             Integrator::Dopri5 {
                 rtol: 1e-8,
                 atol: 1e-10,

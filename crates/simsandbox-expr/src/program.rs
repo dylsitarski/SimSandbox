@@ -15,6 +15,9 @@
 use crate::cells::{CellOp, Kind, Operand, Outside, Phase, Step};
 use crate::{Along, ArrayOp, Edge, Expr, Func, Line, Op, MAX_AXES};
 
+mod along;
+pub use along::Tangents;
+
 /// Where a variable's values are in the register buffer: `len` registers
 /// from `at` (1 for a scalar).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

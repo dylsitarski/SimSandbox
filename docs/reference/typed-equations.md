@@ -8,11 +8,13 @@ A block is one of three kinds, by its equations:
 
 | Kind | Has | Method | Options |
 | --- | --- | --- | --- |
-| Continuous | a line `dx/dt = …` or `x' = …` | `rk4` (if left out), `euler`, `dopri5`, `backward_euler`, `trbdf2` | `substeps` (1 to 1e6, default 1); for `dopri5` `rtol` (1e-8) and `atol` (1e-10) |
+| Continuous | a line `dx/dt = …` or `x' = …` | `rk4` (if left out), `euler`, `dopri5`, `backward_euler`, `trbdf2` | `substeps` (1 to 1e6, default 1); for `dopri5` `rtol` (1e-8) and `atol` (1e-10); for `backward_euler` and `trbdf2` `jacobian` (`exact`, or `differences`) and `atol` (0) |
 | Map | a line `x[n+1] = …` | `iterate` | none |
 | Formulas | only lines `name = …` | `evaluate` | none |
 
 A block cannot be both continuous and a map. Options are written beside the method's name: `"method": {"name": "dopri5", "rtol": 1e-6}`.
+
+The stiff methods, `backward_euler` and `trbdf2`, solve each step to 1e-10 of each state's own size, with derivatives taken exactly from the equations ([ADR 0127](../decisions/0127-implicit-equations-and-steady-states.md#as-built)). `atol` is a size, in the states' units, below which a state need not be right: give one where everything settles at 0 and a step "did not converge".
 
 ```ssbx
 # a damped oscillator
