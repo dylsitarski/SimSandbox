@@ -84,6 +84,10 @@ impl OdeBlock {
         }
     }
 
+    pub(crate) fn system(&self) -> &dyn OdeSystem {
+        self.system.as_ref()
+    }
+
     /// Switch method without touching the model definition.
     pub fn set_integrator(&mut self, integrator: Integrator) {
         self.method = integrator.method_spec();

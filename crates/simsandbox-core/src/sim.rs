@@ -7,10 +7,11 @@
 //! build on this; see the roadmap.
 
 use crate::block::{
-    At, Block, Causality, Changes, Lanes, MethodLabels, Shape, StepContext, StepIo, LANES,
+    At, Block, Causality, Changes, Lanes, MethodLabels, Shape, StepContext, StepIo, TimeSemantics,
+    LANES,
 };
 use crate::graph::{population_index, port_offset, BlockId, Model};
-use crate::loops::{Link, LoopMethod, OutputPlan, RowsLink};
+use crate::loops::{Ask, Link, LoopMethod, OutputPlan, Part, RowsLink};
 use crate::table::Table;
 use crate::{Result, SimError};
 use std::cell::RefCell;
@@ -140,7 +141,43 @@ struct GroupPlan {
     internal: Vec<Route>,
     /// Feedthrough outputs among the members, ordered, with their loops.
     outputs: OutputPlan,
+    /// What [`OutputPlan::together`] gives: the members of each set that
+    /// comes to rest together, as one system.
+    together: Vec<GroupPlan>,
     method: LoopMethod,
+}
+
+/// What block `b` is to those wired to it at the same instant.
+fn part_of(model: &Model, b: usize) -> Part {
+    let block = &model.blocks[b];
+    let spec = block.spec();
+    let when = || {
+        let within = model.activations.iter().enumerate();
+        let within = within.filter(|(_, a)| a.members.iter().any(|m| m.0 == b));
+        let clock = model.clock_of.get(b).copied().unwrap_or(0);
+        std::iter::once(clock)
+            .chain(within.map(|(i, _)| i))
+            .collect()
+    };
+    if block.as_steady().is_some() {
+        return Part::Steady(when(), block.method().name.clone());
+    }
+    let formulas = block.as_equations().is_some()
+        && block.as_memory().is_none()
+        && spec.states.is_empty()
+        && spec.tables.is_empty()
+        && spec.time == TimeSemantics::Stateless
+        && !spec.ports.iter().any(|p| p.shape.is_variable());
+    if formulas {
+        Part::Formulas(when())
+    } else {
+        Part::Alone
+    }
+}
+
+/// `block`, or what moves in one that gives where that comes to rest.
+fn moving(block: &dyn Block) -> &dyn Block {
+    block.as_steady().map_or(block, |s| s.moving())
 }
 
 impl Route {
@@ -157,13 +194,18 @@ impl Route {
 }
 
 impl GroupPlan {
-    fn new(model: &Model, group: usize, routes: &[Route]) -> Result<Self> {
-        let ids: Vec<usize> = model.groups[group].members.iter().map(|b| b.0).collect();
+    /// For the blocks `ids`; with `at_rest` those that give where a system
+    /// comes to rest are that system.
+    fn new(model: &Model, ids: Vec<usize>, at_rest: bool, routes: &[Route]) -> Result<Self> {
+        let block = |b: usize| match at_rest {
+            true => moving(model.blocks[b].as_ref()),
+            false => model.blocks[b].as_ref(),
+        };
         let mut members = Vec::new();
         let mut sizes = Vec::new();
         let mut len = 0;
         for &b in &ids {
-            let spec = model.blocks[b].spec();
+            let spec = block(b).spec();
             members.push((b, len));
             sizes.push((spec.states.len(), spec.output_len()));
             len += spec.states.len();
@@ -181,19 +223,27 @@ impl GroupPlan {
             .collect::<Vec<Route>>();
         let driven: Vec<(usize, Vec<usize>)> = ids
             .iter()
-            .map(|&b| (model.blocks[b].spec().input_len(), model.driven_params(b)))
+            .map(|&b| (block(b).spec().input_len(), model.driven_params(b)))
             .collect();
         let units: Vec<(&crate::block::BlockSpec, &str, &[usize])> = ids
             .iter()
             .zip(&driven)
             .map(|(&b, (_, d))| {
-                let spec = model.blocks[b].spec();
+                let spec = block(b).spec();
                 (spec, spec.name.as_str(), d.as_slice())
             })
             .collect();
         let links: Vec<Link> = internal.iter().map(Route::link).collect();
-        let outputs = OutputPlan::new(&units, &links, &[])?;
+        let parts: Vec<Part> = ids
+            .iter()
+            .map(|&b| match at_rest {
+                true => Part::Alone,
+                false => part_of(model, b),
+            })
+            .collect();
+        let outputs = OutputPlan::new(&units, &links, &[], &parts)?;
         drop(units);
+        let together = Self::together(model, &outputs, |u| ids[u], routes)?;
         Ok(Self {
             members,
             sizes,
@@ -201,8 +251,96 @@ impl GroupPlan {
             len,
             outputs,
             internal,
+            together,
             method: model.loops,
         })
+    }
+
+    /// The systems `plan` follows to rest, `id` giving a unit's block.
+    fn together(
+        model: &Model,
+        plan: &OutputPlan,
+        id: impl Fn(usize) -> usize,
+        routes: &[Route],
+    ) -> Result<Vec<Self>> {
+        let of = |units: &Vec<usize>| {
+            let ids = units.iter().map(|&u| id(u)).collect();
+            Self::new(model, ids, true, routes)
+        };
+        plan.together().iter().map(of).collect()
+    }
+
+    /// Where the members come to rest together at `t` (ADR 0127 point 4):
+    /// their outputs there are left in the scratch this gives. `whole` has
+    /// the blocks that give where a system comes to rest as they are.
+    fn settle(&self, whole: &Members<'_>, t: f64) -> Result<GroupScratch> {
+        let members = Members {
+            blocks: whole.blocks.iter().map(|b| moving(*b)).collect(),
+            params: whole.params.clone(),
+            held: whole.held.clone(),
+        };
+        let given = |k: usize, u: &[f64]| -> Vec<f64> {
+            let (n, driven) = &self.driven[k];
+            let mut p = members.params[k].to_vec();
+            for (j, &i) in driven.iter().enumerate() {
+                p[i] = u[n + j];
+            }
+            p
+        };
+        let of = |k: usize| self.members[k].1..self.members[k].1 + self.sizes[k].0;
+        let steady = || {
+            let all = whole.blocks.iter().enumerate();
+            all.filter_map(|(k, b)| Some((k, b.as_steady()?)))
+        };
+        let mut x = vec![0.0; self.len];
+        for (k, s) in steady() {
+            s.start(&given(k, members.held[k]), &mut x[of(k)]);
+        }
+        let failed = RefCell::new(None);
+        let cell = RefCell::new(GroupScratch::default());
+        let rhs = |t: f64, x: &[f64], dx: &mut [f64]| {
+            if let Err(e) = self.rhs(&members, t, x, dx, &mut cell.borrow_mut()) {
+                dx.fill(f64::NAN);
+                failed.borrow_mut().get_or_insert(e);
+            }
+        };
+        let along = |t: f64, x: &[f64], by: &[Lanes], dx: &mut [Lanes]| {
+            self.along(&members, t, x, by, dx, &mut cell.borrow_mut())
+                .is_ok()
+        };
+        let system = crate::fusion::GroupSystem {
+            rates: &rhs,
+            along: self.has_along(&members).then_some(&along as _),
+        };
+        let name = |i: usize| {
+            let k = (0..self.members.len()).rfind(|&k| of(k).contains(&i));
+            let spec = members.blocks[k.unwrap_or(0)].spec();
+            format!(
+                "{}.{}",
+                spec.name,
+                spec.states[i - of(k.unwrap_or(0)).start]
+            )
+        };
+        let (_, first) = steady().next().expect("one comes to rest");
+        let done = first.settle(&system, &name, t, &mut x);
+        // What a member could not compute says more than its NaN; where
+        // the search went on past it, it is of no matter.
+        // Every member is asked, so that none tells of it later.
+        let equations = members.blocks.iter().filter_map(|b| b.as_equations());
+        let unsolved: Vec<String> = equations.filter_map(|e| e.failure()).collect();
+        if let Err(e) = done {
+            let why = failed.borrow_mut().take();
+            let unsolved = unsolved.into_iter().next().map(SimError::Block);
+            return Err(why.or(unsolved).unwrap_or(e));
+        }
+        let mut dx = vec![0.0; self.len];
+        let mut scratch = GroupScratch::default();
+        self.rhs(&members, t, &x, &mut dx, &mut scratch)?;
+        for (k, s) in steady() {
+            let u = &scratch.us[k];
+            s.settled(t, &u[..self.driven[k].0], &given(k, u), &x[of(k)]);
+        }
+        Ok(scratch)
     }
 
     /// The combined `dx/dt`. Member outputs first, from state, parameters
@@ -279,7 +417,31 @@ impl GroupPlan {
                 self.method,
                 &mut ys[..m],
                 &mut us[..m],
-                &mut |k, u, y| {
+                &mut |ask| {
+                    let (k, u, y) = match ask {
+                        Ask::Outputs {
+                            unit,
+                            inputs,
+                            outputs,
+                        } => (unit, inputs, outputs),
+                        Ask::Together {
+                            place,
+                            inputs,
+                            outputs,
+                        } => {
+                            let units = &self.outputs.together()[place];
+                            let these = Members {
+                                blocks: units.iter().map(|&k| blocks[k]).collect(),
+                                params: units.iter().map(|&k| params[k]).collect(),
+                                held: units.iter().map(|&k| &inputs[k][..]).collect(),
+                            };
+                            let found = self.together[place].settle(&these, t)?;
+                            for (&k, y) in units.iter().zip(&found.ys) {
+                                outputs[k].copy_from_slice(y);
+                            }
+                            return Ok(());
+                        }
+                    };
                     if let Some(eq) = blocks[k].as_equations() {
                         let n = driven[k].0;
                         let p: &[f64] = if with(k, u, &mut ps[k]) {
@@ -704,6 +866,8 @@ pub struct Simulator {
     /// Feedthrough outputs of all Blocks, ordered, with their loops
     /// (ADR 0040).
     outputs_plan: OutputPlan,
+    /// The systems it follows to rest.
+    together: Vec<GroupPlan>,
     population_routes: Vec<PopulationRoute>,
     plans: Vec<Arc<GroupPlan>>,
     states: Vec<Vec<f64>>,
@@ -1041,7 +1205,10 @@ impl Simulator {
         }
 
         let plans = (0..model.groups.len())
-            .map(|g| GroupPlan::new(&model, g, &routes).map(Arc::new))
+            .map(|g| {
+                let ids = model.groups[g].members.iter().map(|b| b.0).collect();
+                GroupPlan::new(&model, ids, false, &routes).map(Arc::new)
+            })
             .collect::<Result<Vec<_>>>()?;
         let units: Vec<(&crate::block::BlockSpec, &str, &[usize])> = model
             .blocks
@@ -1059,7 +1226,11 @@ impl Simulator {
                 to_index: r.to_index,
             })
             .collect();
-        let outputs_plan = OutputPlan::new(&units, &links, &rows_links)?;
+        let parts: Vec<Part> = (0..model.blocks.len())
+            .map(|b| part_of(&model, b))
+            .collect();
+        let outputs_plan = OutputPlan::new(&units, &links, &rows_links, &parts)?;
+        let together = GroupPlan::together(&model, &outputs_plan, |b| b, &routes)?;
         if model.loops == LoopMethod::Refuse {
             if let Some(l) = outputs_plan.loops().first() {
                 return Err(SimError::AlgebraicLoop(format!(
@@ -1115,6 +1286,7 @@ impl Simulator {
             model,
             routes,
             outputs_plan,
+            together,
             population_routes,
             plans,
             states,
@@ -1361,6 +1533,7 @@ impl Simulator {
         let (pin, pout) = (&mut self.population_inputs, &mut self.population_outputs);
         let rows_routes = &self.population_routes;
         let resolved = &mut self.resolved;
+        let (sets, together) = (self.outputs_plan.together(), &self.together);
         let active = (!self.model.clocks.is_empty() || self.held.contains(&true))
             .then_some(self.active.as_slice());
         // With several clocks a block computes at its own clock's time.
@@ -1373,7 +1546,36 @@ impl Simulator {
             self.model.loops,
             &mut self.outputs,
             &mut self.inputs,
-            &mut |b, u, y| {
+            &mut |ask| {
+                let (b, u, y) = match ask {
+                    Ask::Outputs {
+                        unit,
+                        inputs,
+                        outputs,
+                    } => (unit, inputs, outputs),
+                    Ask::Together {
+                        place,
+                        inputs,
+                        outputs,
+                    } => {
+                        let set = &sets[place];
+                        let found = together[place].settle(
+                            &Members {
+                                blocks: set.iter().map(|&b| blocks[b].as_ref()).collect(),
+                                params: set.iter().map(|&b| params[b].as_slice()).collect(),
+                                held: set.iter().map(|&b| inputs[b].as_slice()).collect(),
+                            },
+                            time(set[0]),
+                        )?;
+                        for (k, &b) in set.iter().enumerate() {
+                            outputs[b].copy_from_slice(&found.ys[k]);
+                            for (j, &i) in driven[b].iter().enumerate() {
+                                params[b][i] = found.us[k][n_in[b] + j];
+                            }
+                        }
+                        return Ok(());
+                    }
+                };
                 // Driven parameters as the routes left them (ADR 0075).
                 for (j, &i) in driven[b].iter().enumerate() {
                     params[b][i] = u[n_in[b] + j];

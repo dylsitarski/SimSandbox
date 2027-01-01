@@ -133,6 +133,14 @@ impl Pattern {
         });
     }
 
+    /// The Jacobian of `system` at `x`, factorised; `None` if singular.
+    pub fn at(&self, system: &mut dyn Residual, x: &[f64]) -> Option<Solved> {
+        let mut values = Vec::new();
+        self.jacobian(system, x, &mut values);
+        let sizes: Vec<f64> = x.iter().map(|v| v.abs()).collect();
+        self.factorise(&values, &sizes)
+    }
+
     /// The matrix of `values` factorised, for unknowns about as large as
     /// `sizes`; `None` if singular.
     fn factorise(&self, values: &[f64], sizes: &[f64]) -> Option<Solved> {

@@ -1,0 +1,105 @@
+{
+  "format": 1,
+  "agent": true,
+  "description": "Where a bistable state comes to rest, against its parameter r, without running it (ADR 0127). dx/dt = r + a*x - x^3 has the method 'steady': it gives the state the run from x0 settles at, like a formula, so a study over r is the whole plot. Twice, from above (x0 = 2) and from below (x0 = -2): where the two curves differ, both states are possible and the start decides; each ends at a fold, where the state jumps to the other. Drag a: the two folds move apart as it grows, and at a = 0 and below they are gone. The example 'Following a branch through hysteresis' finds the same by runs in time.",
+  "models": {
+    "bistable": {
+      "description": "A bistable state at rest, reached from above and from below.",
+      "params": {
+        "r": {
+          "value": 0.0,
+          "description": "The push: what the state is driven with, towards large values when positive."
+        },
+        "a": {
+          "value": 1.0,
+          "description": "How strongly the state feeds itself: above 0 there is a range of r with two states at rest."
+        }
+      },
+      "blocks": [
+        {
+          "name": "above",
+          "type": "eq.equations",
+          "method": {
+            "name": "steady"
+          },
+          "equations": [
+            "# Where the state comes to rest, falling from a large value.",
+            "param r = 0  # the push",
+            "param a = 1  # how strongly it feeds itself",
+            "state x = 2  # the state; x0 is where its run would start",
+            "dx/dt = r + a*x - x^3"
+          ],
+          "params": {
+            "r": "r",
+            "a": "a"
+          }
+        },
+        {
+          "name": "below",
+          "type": "eq.equations",
+          "method": {
+            "name": "steady"
+          },
+          "equations": [
+            "# The same state, rising from a small value.",
+            "param r = 0  # the push",
+            "param a = 1  # how strongly it feeds itself",
+            "state x = -2  # the state; x0 is where its run would start",
+            "dx/dt = r + a*x - x^3"
+          ],
+          "params": {
+            "r": "r",
+            "a": "a"
+          }
+        }
+      ]
+    }
+  },
+  "blocks": [
+    {
+      "name": "curve",
+      "type": "study",
+      "model": "bistable",
+      "sample": {
+        "design": "grid",
+        "params": [
+          {
+            "param": "r",
+            "range": [
+              -1.0,
+              1.0
+            ],
+            "points": 401
+          }
+        ]
+      },
+      "params": {
+        "a": 1.0
+      }
+    }
+  ],
+  "controls": {
+    "params": {
+      "curve.a": {
+        "slider": true,
+        "range": [
+          -1.0,
+          1.5
+        ],
+        "pin": true
+      }
+    },
+    "views": [
+      {
+        "type": "plot.profile",
+        "bind": {
+          "x": "curve.r",
+          "y": [
+            "curve.above_x",
+            "curve.below_x"
+          ]
+        }
+      }
+    ]
+  }
+}

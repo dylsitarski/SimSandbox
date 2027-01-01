@@ -112,6 +112,11 @@ pub const EXAMPLES: &[Example] = &[
         files: &[],
     },
     Example {
+        name: "Where a bistable state rests (steady states against a parameter)",
+        text: include_str!("../../../examples/bistable-steady.ssbx.json"),
+        files: &[],
+    },
+    Example {
         name: "Finding where a state's fate changes (refinement as a model)",
         text: include_str!("../../../examples/bistable-refinement.ssbx.json"),
         files: &[],

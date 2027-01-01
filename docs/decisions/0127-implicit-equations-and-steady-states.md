@@ -1,6 +1,6 @@
 # 0127 — Implicit equations and steady states
 
-- **Status:** Accepted (owner, 2027-01-01: all five recommendations, the stiff methods first). Built: step 1, unknowns, and step 3, for unknowns and the stiff methods ([as built](#as-built))
+- **Status:** Accepted (owner, 2027-01-01: all five recommendations, the stiff methods first). Built: steps 1 to 3 ([as built](#as-built)); step 4, loops, is not
 - **Date:** 2027-01-01
 - **Builds on:** [ADR 0019](0019-equations-without-time.md) (implicit equations and steady states come, by Newton's method), [ADR 0020](0020-methods-for-approximations.md) (derivatives for Jacobians are a method choice), [ADR 0040](0040-feedthrough-and-algebraic-loops.md) (loops), [ADR 0097](0097-implicit-steps-relative-tolerances-and-fallback.md) (relative tolerances)
 - **Amends:** ADR 0019 (how a steady state is searched for), [ADR 0097](0097-implicit-steps-relative-tolerances-and-fallback.md) points 1 and 6 (each state its own tolerance), [ADR 0070](0070-studies-are-blocks.md) point 6 (loop solving leaves the kernel, here)
@@ -166,6 +166,19 @@ Tests against known solutions ([verification policy](../guides/verification-poli
 - **Derivatives through unknowns.** A stiff method gets them exactly, by solving the equations' own matrix for the changes.
 - **`unknown f[x] = number`** has one parameter, `f0`, for all its cells.
 - **Left out:** unknowns in blocks with tables, which are refused with a message.
+
+**Steady states** (step 2, 2027-01-01). The options are in the [reference](../reference/typed-equations.md#at-rest-the-method-steady); the search is in `crates/simsandbox-eq/src/steady.rs`, the block in `steady/block.rs` beside it; the example is `examples/bistable-steady.ssbx.json`. In a model file the method is written `{"name": "steady"}`, as any other.
+
+- **How the search stays true to the run.** Each backward Euler step's error is estimated from the change of the rates; a step more than about a tenth of a state's size off is taken again, shorter. So is one after which the rates point back. Once a step moves no state by more than a thousandth, Newton's method finishes, if it ends that near.
+- **What the run keeps.** Where the rates do not determine the state (a closed chain's total), the steps themselves end the search. Their length is then limited, so that rounding does not move the total.
+- **Where it ends is looked at.** Backward Euler damps what swings, so a system that swings for ever would seem to rest. Up to 48 states, the eigenvalues at the end tell; a start that ended where the run would not stay is followed again more closely, up to twice. Above 48 states this is not done.
+- **Agreement with long runs:** 345 of 356 starts on seven systems (97%); the rest are all of the Lorenz system at ρ = 10, from starts near the border of its two states. A search took 130 to 760 evaluations on average by system, with derivatives by differences. That is more than the tens expected above, and far fewer than a run.
+- **A solution given as the start is returned as it is,** bit for bit, so held inputs cost one evaluation and its derivatives.
+- **Wired together.** The kernel makes one system of the `steady` blocks of one method (options included) that are wired to each other, with the formulas between, through the capability `Steady` ([block contract](../architecture/block-contract.md)). It is not an algebraic loop, so `run.loops` does not apply. With different options each is at rest by itself, and a cycle between them is a loop. Large joined systems find their structure by probing, as fused groups do.
+- **Beside blocks that move** it joins their fused group as a formula does, and is solved at every evaluation of the group's method. That suits a fast part beside a slow one.
+- **Derivatives through it** are exact for a stiff method, by the implicit function theorem; a system of several joined takes differences, and so does one that keeps a total.
+- **Start from now** sets `x0` from the state found, for scalar states; a grid's search starts from its initial values again.
+- **Only typed equations** have it. Blocks with tables are refused, and the built-in types (`eq.lorenz`, mechanisms) do not list it.
 
 **Exact derivatives and a tolerance for each state in `backward_euler` and `trbdf2`** (step 3, built first, 2027-01-01).
 

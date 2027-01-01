@@ -407,7 +407,7 @@ impl Structure {
 
     /// The structure of `f` when the system does not give it: dense up
     /// to [`DENSE_UP_TO`] states, else probed around `x`.
-    fn undeclared(f: &Rhs<'_>, t: f64, x: &[f64]) -> Vec<Vec<usize>> {
+    pub(crate) fn undeclared(f: &Rhs<'_>, t: f64, x: &[f64]) -> Vec<Vec<usize>> {
         let n = x.len();
         if n <= DENSE_UP_TO {
             return vec![(0..n).collect(); n];

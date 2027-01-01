@@ -3,6 +3,7 @@
 use crate::fields::{Grass, HeatRod, Orbits};
 use crate::integrators::{GroupIntegrator, Integrator, IMPLICIT_OPTIONS};
 use crate::ode::OdeBlock;
+use crate::steady::{SteadyBlock, STEADY, STEADY_OPTIONS};
 use crate::symbolic::{EquationSet, ExplicitBlock, Kind};
 use crate::systems::{CoupledOscillator, Lorenz, Pendulum};
 use simsandbox_core::block::{Block, Domain};
@@ -78,6 +79,9 @@ pub fn register(registry: &mut Registry) -> Result<()> {
             },
             ..c.clone()
         };
+        if c.method.name == STEADY && set.kind() == Kind::Continuous {
+            return Ok(Box::new(SteadyBlock::new(set, &c.method)?));
+        }
         let c = &BlockConfig {
             method: match set.kind() {
                 Kind::Continuous => set.take_solver_options(&c.method)?,
@@ -168,7 +172,13 @@ fn describe(r: &mut Registry) -> Result<()> {
              'E = m*v^2/2 [J]') make every line checked. Arrays on grids with stencils, tables \
              of rows, edges and meshes are in the language too: 'simsandbox describe \
              eq.equations' gives the whole of it under 'reference', and every function with its \
-             signature and unit under 'functions'. The method may be left out.",
+             signature and unit under 'functions'. The method may be left out. \
+             'steady' on 'dx/dt' lines gives where the states come to rest with the inputs and \
+             parameters as they are at each instant, like a formula: where the run from x0 most \
+             likely settles, not the only such state, nor surely a stable one ('search': \
+             'nearest' takes the nearest to the start, stable or not; 'from': 'x0' starts each \
+             search there instead of from the last solution). In a study it gives a plot of \
+             steady states against a parameter.",
         )
         .reference(REFERENCE)
         .editor("equations")
@@ -177,6 +187,7 @@ fn describe(r: &mut Registry) -> Result<()> {
         .method("dopri5", &["rtol", "atol"])
         .method("backward_euler", IMPLICIT_OPTIONS)
         .method("trbdf2", IMPLICIT_OPTIONS)
+        .method(STEADY, STEADY_OPTIONS)
         .method(crate::symbolic::ITERATE, &[])
         .method(crate::symbolic::EVALUATE, &[])
         .definition(&["input u = 0", "dx/dt = -k*x + u", "E = x^2/2"]),

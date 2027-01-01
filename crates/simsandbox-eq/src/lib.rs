@@ -25,6 +25,7 @@ pub mod ode;
 pub mod refine;
 pub mod registry;
 pub mod sparse_lu;
+mod steady;
 pub mod stiffness;
 pub mod symbolic;
 pub mod systems;

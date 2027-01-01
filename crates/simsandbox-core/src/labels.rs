@@ -80,15 +80,18 @@ impl Model {
     }
 
     /// The labels of the blocks `of` accepts. A block in a fused group
-    /// counts with the group's method instead of its own.
+    /// counts with the group's method instead of its own, but for one that
+    /// gives where a system comes to rest: it searches within the group's
+    /// steps.
     pub fn labels_of(&self, of: impl Fn(BlockId) -> bool) -> Option<ModelLabels> {
         let blocks: Vec<(BlockId, MethodLabels, &str)> = self
             .block_ids()
             .filter(|&id| of(id))
             .map(|id| {
+                let steady = self.blocks[id.0].as_steady().is_some();
                 let method = match self.group_of(id) {
-                    Some(g) => self.groups[g].method(),
-                    None => self.blocks[id.0].method(),
+                    Some(g) if !steady => self.groups[g].method(),
+                    _ => self.blocks[id.0].method(),
                 };
                 (id, method.labels, method.name.as_str())
             })
@@ -99,7 +102,8 @@ impl Model {
                 .iter()
                 // A formula in a fused group does not decide its method.
                 .filter(|(id, l, _)| {
-                    sets(*l) && !(self.group_of(*id).is_some() && self.is_algebraic(*id))
+                    let formula = self.is_algebraic(*id) && self.blocks[id.0].as_steady().is_none();
+                    sets(*l) && !(self.group_of(*id).is_some() && formula)
                 })
                 .map(|(id, _, method)| Limit {
                     block: self.name_of(*id),

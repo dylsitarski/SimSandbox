@@ -865,6 +865,9 @@ pub trait Block: Send {
     fn as_unknowns(&self) -> Option<&dyn Unknowns> {
         None
     }
+    fn as_steady(&self) -> Option<&dyn Steady> {
+        None
+    }
     fn as_derivatives(&self) -> Option<&dyn Derivatives> {
         None
     }
@@ -940,6 +943,32 @@ pub trait Unknowns {
     /// Parameters, by place, with the values with which the first search
     /// would start from `outputs`, where there are any.
     fn start_params(&self, outputs: &[f64]) -> Vec<(usize, f64)>;
+}
+
+/// Capability: the Block gives where a system comes to rest, with its
+/// inputs as they are at that instant (ADR 0127 point 4). It has no states
+/// of its own; those wired together that run the same method are followed
+/// to rest as one system, with the formulas between them: the kernel makes
+/// that system, and the first of them searches.
+pub trait Steady {
+    /// The system that comes to rest: a Block with its states, which gives
+    /// its [`Equations`] and is never stepped.
+    fn moving(&self) -> &dyn Block;
+    /// Where the next search starts, with the parameters `p`: the states
+    /// of [`Steady::moving`].
+    fn start(&self, p: &[f64], x: &mut [f64]);
+    /// Find where `system` comes to rest from `x`, and leave it there;
+    /// `name` gives a state's name, for errors.
+    fn settle(
+        &self,
+        system: &crate::fusion::GroupSystem<'_>,
+        name: &dyn Fn(usize) -> String,
+        t: f64,
+        x: &mut [f64],
+    ) -> Result<()>;
+    /// This Block's part of what was found, `x`, for what it was given:
+    /// its next evaluation with the same gives its outputs there.
+    fn settled(&self, t: f64, u: &[f64], p: &[f64], x: &[f64]);
 }
 
 /// How many sets of changes [`Derivatives`] carries at once.

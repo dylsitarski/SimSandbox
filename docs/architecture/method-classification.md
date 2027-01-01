@@ -27,7 +27,10 @@ Shorthand for common combinations: **Interactive** = real-time; **Exploratory** 
 | Dormand–Prince 5(4), adaptive | Responsive | Quantitative |
 | Backward Euler (implicit, L-stable) | Real-time | Qualitative |
 | TR-BDF2 (implicit, L-stable) | Real-time | Quantitative |
+| Steady state (`steady`: the run followed to rest, then Newton's method) | Responsive | Quantitative |
 | Exact methods: unit conversions, input blocks, formulas, maps | Real-time | Quantitative (no method declares Verified, [ADR 0061](../decisions/0061-verified-is-earned-per-case.md)) |
+
+**Steady states** are found to 1e-10 of each state's size, or the run stops; a search takes some hundred evaluations of the rates, more where the run swings as it settles. The label does not say that the state is the only one, nor that it is stable. In a fused group a `steady` block keeps its own labels, since it searches within the group's steps.
 
 **Unknowns** ([ADR 0127](../decisions/0127-implicit-equations-and-steady-states.md)) do not change a block's labels: they are found to 1e-10 of their size at every evaluation, or the run stops. Where several solutions exist, the labels do not say that the one found is the one meant; that depends on where the search starts.
 

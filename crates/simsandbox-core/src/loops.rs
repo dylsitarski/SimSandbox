@@ -45,9 +45,38 @@ impl LoopMethod {
     }
 }
 
-/// Computes all of a unit's outputs from its inputs, its state held:
-/// `(unit, inputs, outputs)`.
-pub(crate) type Eval<'a> = dyn FnMut(usize, &[f64], &mut [f64]) -> Result<()> + 'a;
+/// What a plan asks of its units as it computes their outputs.
+pub(crate) enum Ask<'a> {
+    /// All of a unit's outputs from its inputs, its state held.
+    Outputs {
+        unit: usize,
+        inputs: &'a [f64],
+        outputs: &'a mut [f64],
+    },
+    /// The outputs of the units of [`OutputPlan::together`] at this place,
+    /// followed to rest as one system (ADR 0127 point 4), from the inputs
+    /// of all units: written for those units alone.
+    Together {
+        place: usize,
+        inputs: &'a [Vec<f64>],
+        outputs: &'a mut [Vec<f64>],
+    },
+}
+
+pub(crate) type Eval<'a> = dyn FnMut(Ask<'_>) -> Result<()> + 'a;
+
+/// What a unit is to those wired to it at the same instant.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Part {
+    /// Evaluated by itself.
+    Alone,
+    /// Formulas, which can be evaluated within another's search. With when
+    /// they are evaluated: their clock, the activated parts they are in.
+    Formulas(Vec<usize>),
+    /// Comes to rest, by this method: together with others at the same
+    /// time and by the same one.
+    Steady(Vec<usize>, String),
+}
 
 /// Converged when the change is below this, relative to the values.
 const TOLERANCE: f64 = 1e-10;
@@ -97,6 +126,9 @@ enum Item {
     /// itself, whose evaluation would see the same inputs each time.
     One(Vec<Port>),
     Loop(Vec<Port>),
+    /// Units that come to rest together ([`OutputPlan::together`] at this
+    /// place).
+    Together(Vec<Port>, usize),
 }
 
 /// Evaluates the changes of a unit's outputs from those of its inputs.
@@ -108,6 +140,7 @@ pub(crate) struct OutputPlan {
     items: Vec<Item>,
     /// Routes into each unit.
     into: Vec<Vec<Link>>,
+    together: Vec<Vec<usize>>,
 }
 
 impl OutputPlan {
@@ -121,6 +154,7 @@ impl OutputPlan {
         units: &[(&BlockSpec, &str, &[usize])],
         links: &[Link],
         rows_links: &[RowsLink],
+        parts: &[Part],
     ) -> Result<Self> {
         // Nodes: outputs with feedthrough.
         let mut nodes: Vec<Port> = Vec::new();
@@ -158,7 +192,10 @@ impl OutputPlan {
                 if p.shape.is_variable() {
                     varying += 1;
                 }
-                if !p.feedthrough.is_empty() || !params.is_empty() {
+                // What comes to rest does so with those it is wired to,
+                // whatever it reads itself.
+                let steady = matches!(parts[u], Part::Steady(..));
+                if steady || !p.feedthrough.is_empty() || !params.is_empty() {
                     let mut deps = Vec::new();
                     let mut deps_rows = Vec::new();
                     for i in &p.feedthrough {
@@ -227,10 +264,35 @@ impl OutputPlan {
                 }
             }
         }
-        let items = components(&edges)
+        // Within a set: wired to each other, or to itself.
+        let wired = |c: &[usize]| {
+            c.iter().any(|&i| {
+                nodes[i].unit != nodes[c[0]].unit || edges[i].iter().any(|j| c.contains(j))
+            })
+        };
+        // What comes to rest gives all its outputs there at once.
+        let mut edges = edges.clone();
+        for i in 1..nodes.len() {
+            let u = nodes[i].unit;
+            if nodes[i - 1].unit == u && matches!(parts[u], Part::Steady(..)) {
+                edges[i - 1].push(i);
+                edges[i].push(i - 1);
+            }
+        }
+        let sets = steady_sets(&edges, |i| &parts[nodes[i].unit]);
+        let mut together: Vec<Vec<usize>> = Vec::new();
+        let items = sets
             .into_iter()
-            .map(|c| {
-                let looped = c.len() > 1 || edges[c[0]].contains(&c[0]);
+            .map(|(c, steady)| {
+                let looped = wired(&c);
+                if steady && looped {
+                    let ports: Vec<Port> = c.into_iter().map(|i| nodes[i].clone()).collect();
+                    let mut units: Vec<usize> = ports.iter().map(|p| p.unit).collect();
+                    units.sort_unstable();
+                    units.dedup();
+                    together.push(units);
+                    return Ok(Item::Together(ports, together.len() - 1));
+                }
                 if looped && c.iter().any(|&i| nodes[i].rows.is_some()) {
                     let names: Vec<&str> = c.iter().map(|&i| nodes[i].name.as_str()).collect();
                     return Err(SimError::AlgebraicLoop(format!(
@@ -241,7 +303,7 @@ impl OutputPlan {
                 Ok(if looped {
                     Item::Loop(c.into_iter().map(|i| nodes[i].clone()).collect())
                 } else {
-                    Item::One(vec![nodes[c[0]].clone()])
+                    Item::One(c.into_iter().map(|i| nodes[i].clone()).collect())
                 })
             })
             .collect::<Result<Vec<Item>>>()?;
@@ -270,7 +332,13 @@ impl OutputPlan {
         Ok(Self {
             items: merged,
             into,
+            together,
         })
+    }
+
+    /// The sets of units followed to rest as one system each.
+    pub fn together(&self) -> &[Vec<usize>] {
+        &self.together
     }
 
     /// The loops, each as the names of its outputs (`block.port`).
@@ -279,7 +347,7 @@ impl OutputPlan {
             .iter()
             .filter_map(|i| match i {
                 Item::Loop(ports) => Some(ports.iter().map(|p| p.name.clone()).collect()),
-                Item::One(_) => None,
+                _ => None,
             })
             .collect()
     }
@@ -295,8 +363,9 @@ impl OutputPlan {
         let mut covered = 0;
         for item in &self.items {
             match item {
-                Item::One(ports) if ports[0].unit == unit => {
-                    covered += ports.iter().map(|p| p.len).sum::<usize>()
+                Item::One(ports) | Item::Together(ports, _) => {
+                    let own = ports.iter().filter(|p| p.unit == unit);
+                    covered += own.map(|p| p.len).sum::<usize>()
                 }
                 Item::Loop(ports) if ports.iter().any(|p| p.unit == unit) => return false,
                 _ => {}
@@ -306,8 +375,7 @@ impl OutputPlan {
     }
 
     /// Make the feedthrough outputs consistent with their inputs. Other
-    /// outputs must already be final. `eval(unit, inputs, outputs)`
-    /// computes all of a unit's outputs from its inputs (its state held).
+    /// outputs must already be final. `eval` computes what is asked.
     /// `scratch` holds a unit's outputs as computed, kept by the caller
     /// between calls.
     pub fn solve(
@@ -344,6 +412,29 @@ impl OutputPlan {
                             .copy_from_slice(&scratch[p.offset..p.offset + p.len]);
                     }
                 }
+                Item::Together(ports, place) => {
+                    // (All at the same time, by their `Part`.)
+                    if !on(ports[0].unit) {
+                        continue;
+                    }
+                    let units = &self.together[*place];
+                    for &u in units {
+                        self.route(u, outputs, inputs);
+                    }
+                    let mut found: Vec<Vec<f64>> = vec![Vec::new(); outputs.len()];
+                    for &u in units {
+                        found[u].resize(outputs[u].len(), 0.0);
+                    }
+                    eval(Ask::Together {
+                        place: *place,
+                        inputs,
+                        outputs: &mut found,
+                    })?;
+                    for p in ports {
+                        outputs[p.unit][p.offset..p.offset + p.len]
+                            .copy_from_slice(&found[p.unit][p.offset..p.offset + p.len]);
+                    }
+                }
                 Item::Loop(ports) if ports.iter().all(|p| on(p.unit)) => {
                     self.solve_loop(method, ports, outputs, inputs, eval)?
                 }
@@ -360,9 +451,18 @@ impl OutputPlan {
         Ok(())
     }
 
-    /// Whether some outputs depend on themselves.
+    /// Whether some outputs are found together, in a loop or at rest.
     pub fn has_loops(&self) -> bool {
-        self.items.iter().any(|i| matches!(i, Item::Loop(_)))
+        self.items.iter().any(|i| !matches!(i, Item::One(_)))
+    }
+
+    /// Route a unit's inputs from the current outputs.
+    fn route(&self, unit: usize, outputs: &[Vec<f64>], inputs: &mut [Vec<f64>]) {
+        for l in &self.into[unit] {
+            for k in 0..l.len {
+                inputs[unit][l.to_offset + k] = l.factor * outputs[l.from][l.from_offset + k];
+            }
+        }
     }
 
     /// As [`OutputPlan::solve`], on the changes of outputs and inputs
@@ -404,14 +504,14 @@ impl OutputPlan {
         eval: &mut Eval<'_>,
         scratch: &mut Vec<f64>,
     ) -> Result<()> {
-        for l in &self.into[p.unit] {
-            for k in 0..l.len {
-                inputs[p.unit][l.to_offset + k] = l.factor * outputs[l.from][l.from_offset + k];
-            }
-        }
+        self.route(p.unit, outputs, inputs);
         scratch.clear();
         scratch.resize(outputs[p.unit].len(), 0.0);
-        eval(p.unit, &inputs[p.unit], scratch)
+        eval(Ask::Outputs {
+            unit: p.unit,
+            inputs: &inputs[p.unit],
+            outputs: scratch,
+        })
     }
 
     /// The loop's values after one pass: every port computed from `v`.
@@ -517,6 +617,85 @@ impl OutputPlan {
             "did not converge in {NEWTON_ITERATIONS} Newton iterations"
         )))
     }
+}
+
+/// The sets of outputs computed together, sources first, and whether each
+/// is only of units that come to rest by one method and formulas: those
+/// wired to each other, directly, in a loop, or through formulas.
+fn steady_sets<'a>(
+    edges: &[Vec<usize>],
+    part: impl Fn(usize) -> &'a Part,
+) -> Vec<(Vec<usize>, bool)> {
+    let n = edges.len();
+    let plain = components(edges);
+    let steady: Vec<usize> = (0..n)
+        .filter(|&i| matches!(part(i), Part::Steady(..)))
+        .collect();
+    if steady.is_empty() {
+        return plain.into_iter().map(|c| (c, false)).collect();
+    }
+    // Which outputs a set may hold, for the method of `k`.
+    let fits = |k: usize, i: usize| match (part(k), part(i)) {
+        (a @ Part::Steady(..), b @ Part::Steady(..)) => a == b,
+        (Part::Steady(at, _), Part::Formulas(when)) => at == when,
+        _ => false,
+    };
+    let mut back: Vec<Vec<usize>> = vec![Vec::new(); n];
+    for (p, to) in edges.iter().enumerate() {
+        to.iter().for_each(|&q| back[q].push(p));
+    }
+    // All reached from (or reaching) one of `k`'s method through what fits.
+    let reached = |k: usize, edges: &[Vec<usize>]| {
+        let mut seen = vec![false; n];
+        let mut next: Vec<usize> = steady.iter().copied().filter(|&i| fits(k, i)).collect();
+        next.iter().for_each(|&i| seen[i] = true);
+        while let Some(i) = next.pop() {
+            for &j in &edges[i] {
+                if !seen[j] && fits(k, j) {
+                    seen[j] = true;
+                    next.push(j);
+                }
+            }
+        }
+        seen
+    };
+    // Units between two of a method go with both: an edge back for each.
+    let mut both = edges.to_vec();
+    let mut done: Vec<&Part> = Vec::new();
+    for &k in &steady {
+        if done.contains(&part(k)) {
+            continue;
+        }
+        done.push(part(k));
+        let (after, before) = (reached(k, edges), reached(k, &back));
+        for (p, to) in edges.iter().enumerate() {
+            for &q in to {
+                if after[p] && before[q] {
+                    both[q].push(p);
+                }
+            }
+        }
+    }
+    let one = |c: &[usize]| {
+        let of = c.iter().find(|i| steady.contains(i));
+        of.is_some_and(|&k| c.iter().all(|&i| fits(k, i)))
+    };
+    let said = |sets: Vec<Vec<usize>>| -> Vec<(Vec<usize>, bool)> {
+        let with = |c: Vec<usize>| {
+            let one = one(&c);
+            (c, one)
+        };
+        sets.into_iter().map(with).collect()
+    };
+    // Where something else lies between, they are not put together.
+    let sets = components(&both);
+    if sets
+        .iter()
+        .any(|c| c.iter().any(|i| steady.contains(i)) && !one(c))
+    {
+        return said(plain);
+    }
+    said(sets)
 }
 
 fn scatter(ports: &[Port], v: &[f64], outputs: &mut [Vec<f64>]) {
@@ -660,7 +839,7 @@ mod tests {
             .input("u", Unit::DIMENSIONLESS, Shape::Scalar)
             .port(PortSpec::output("y", Unit::DIMENSIONLESS, Shape::Scalar).depends_on(&["v"]))
             .time(TimeSemantics::Stateless);
-        let err = OutputPlan::new(&[(&spec, "b", &[])], &[], &[]).unwrap_err();
+        let err = OutputPlan::new(&[(&spec, "b", &[])], &[], &[], &[Part::Alone]).unwrap_err();
         assert!(err.to_string().contains("b.y depends on 'v'"), "{err}");
     }
 

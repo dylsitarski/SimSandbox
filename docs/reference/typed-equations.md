@@ -9,6 +9,7 @@ A block is one of three kinds, by its equations:
 | Kind | Has | Method | Options |
 | --- | --- | --- | --- |
 | Continuous | a line `dx/dt = …` or `x' = …` | `rk4` (if left out), `euler`, `dopri5`, `backward_euler`, `trbdf2` | `substeps` (1 to 1e6, default 1); for `dopri5` `rtol` (1e-8) and `atol` (1e-10); for `backward_euler` and `trbdf2` `jacobian` (`exact`, or `differences`) and `atol` (0) |
+| Continuous, at rest | the same lines | [`steady`](#at-rest-the-method-steady) | `search`, `from`, `rtol`, `jacobian` |
 | Map | a line `x[n+1] = …` | `iterate` | none |
 | Formulas | only lines `name = …` | `evaluate` | none |
 
@@ -115,6 +116,23 @@ state NAME[axes] [unit] [= expression]      a state per cell, or per row of a ta
 - A scalar state need not be declared: `dx/dt = …` makes `x` a state with initial value `x0` (default 1). An array state must be.
 - An array's initial value is an expression of parameters, the axes and a starting mesh's coordinates (0 if not given); it has no `x0`.
 - Every declared state needs its line `dx/dt = …` or `x[n+1] = …`.
+
+### At rest: the method `steady`
+
+`"method": {"name": "steady"}` on lines `dx/dt = …` gives where the states come to rest, with the inputs, parameters and `t` as they are at each instant ([ADR 0127](../decisions/0127-implicit-equations-and-steady-states.md#4-steady-states)). The equations stay as they are, and the block is then like formulas: no states, its outputs there at once.
+
+- **Which state.** The search follows the run from `x0` in ever longer steps, so it finds where that run most likely settles, and keeps what the run keeps, such as the total of a closed chain of reactions. There may be other states at rest, and nothing says that the one found is stable. In tests it agreed with the run for 97% of the starts; the others lay close to the border between two states.
+- **In a run** each search starts from the last solution, so the state follows its branch and jumps where that ends. In a study, and in a model with nothing in time, it starts from `x0`.
+- **Wired together,** blocks with the method `steady` and the same options come to rest as one system, with the formulas between them.
+- **No state at rest is an error,** which names the block and the state: it swings or goes round for ever, grows without end, or is not a number. Run the block with another method to see what it does.
+- Not for blocks with [tables](#table-start-rows-that-come-and-go).
+
+| Option | Choices |
+| --- | --- |
+| `search` | `settle`: as above. `nearest`: Newton's method from the start, which finds a state near it whether stable or not, and may find none |
+| `from` | `last`: the last solution, in a run. `x0`: each time from `x0`, which may then be wired |
+| `rtol` | How closely each state is found, beside its size (1e-10) |
+| `jacobian` | `exact`, or `differences` |
 
 ### `unknown`
 
