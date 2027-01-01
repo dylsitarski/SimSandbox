@@ -26,7 +26,7 @@ ADR 0019 decided that both come, solved by Newton's method. It left open how the
 | Search | The state the run settles at | Another one | None |
 | --- | --- | --- | --- |
 | Newton's method | 179 (50%) | 171 | 6 |
-| Newton's method, damped | 180 (51%) | 169 | 7 |
+| Newton's method, damped | 184 (52%) | 165 | 7 |
 | **Following the run** in growing steps, which end as Newton's | **343 (96%)** | 13 | 0 |
 
 Newton's method goes to any solution near, often one the system would leave at once, such as a pendulum standing on its head. On the closed chain it never found the right one: what is there at the start decides where it ends, and Newton's method does not keep it. Following costs 35 to 90 evaluations, where Newton's method takes 10 to 35 and a run tens of thousands.
@@ -77,7 +77,7 @@ x = a*(cos(E) - e)
 - **In a run, the search starts from the last solution,** the first from `E0`. The solution follows its branch, and does not jump to another one that is nearer to a fixed guess.
 - The last solution is kept with the block's state and saved with it. All evaluations within a step start from the one at the step's beginning. So rewinding, replaying and going on give the same bits.
 - **In a model with nothing in time,** and at each point of a study, it starts from `E0`. To find other solutions, study `E0`.
-- A block whose only memory is this still counts as having no states, so a model of formulas and unknowns is evaluated, not run ([ADR 0124](0124-formulas-of-the-time-run-in-time.md)).
+- A block whose only memory is this still counts as having no states, so a model of formulas and unknowns is evaluated, not run ([ADR 0124](0124-formulas-of-time-run-in-time.md)).
 
 ### 3. The solver
 
