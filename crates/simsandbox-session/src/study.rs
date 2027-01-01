@@ -575,8 +575,7 @@ impl StudyBlock {
                 exactness: labels
                     .as_ref()
                     .map_or_else(Default::default, |l| l.exactness),
-                program: (loaded.model.block_ids())
-                    .any(|id| loaded.model.block(id).is_ok_and(|b| b.spec().program)),
+                programs: loaded.model.programs(),
                 name: name.into(),
                 // Neither fused nor solved with others: a machine of its own.
                 domain: Domain::External,
@@ -723,7 +722,7 @@ impl StudyBlock {
     /// Whether it runs its model now, which may need a program that
     /// starts only to compute (ADR 0126 point 3).
     fn runs(&self) -> bool {
-        studies_run() && (!self.spec.program || simsandbox_core::reading::is_computing())
+        studies_run() && (self.spec.programs.is_empty() || simsandbox_core::reading::is_computing())
     }
 
     /// Every output's values for these inputs and parameters, run or kept.

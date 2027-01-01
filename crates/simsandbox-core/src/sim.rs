@@ -723,6 +723,12 @@ impl OwnedUnit {
 }
 
 impl Snapshot {
+    /// Whether every Block saved what it keeps beside its state: else it
+    /// does not step on from here.
+    pub fn is_whole(&self) -> bool {
+        self.memories.iter().flatten().all(Result::is_ok)
+    }
+
     /// How many numbers it holds: what it costs in memory, at 8 bytes each.
     pub fn values(&self) -> usize {
         let flat = |v: &Vec<Vec<f64>>| v.iter().map(Vec::len).sum::<usize>();
@@ -1964,6 +1970,15 @@ impl Simulator {
         Some(y)
     }
 
+    /// How many bytes Blocks hold beside their snapshots to go back
+    /// ([`Memory::beside`](crate::block::Memory::beside)), together `most`
+    /// at most from now on.
+    pub fn beside(&self, most: usize) -> usize {
+        let all = || self.model.blocks.iter().filter_map(|b| b.as_memory());
+        let each = most / all().count().max(1);
+        all().map(|m| m.beside(each)).sum()
+    }
+
     /// Rewind to a snapshot taken from this simulator, including the
     /// parameter values in effect when it was taken.
     pub fn restore(&mut self, snap: &Snapshot) {
@@ -2008,8 +2023,8 @@ impl Simulator {
         }
         // One that cannot be put back fails at its next step, saying so.
         for (block, memory) in self.model.blocks.iter().zip(&snap.memories) {
-            if let (Some(m), Some(Ok(bytes))) = (block.as_memory(), memory) {
-                let _ = m.restore(bytes);
+            if let (Some(m), Some(saved)) = (block.as_memory(), memory) {
+                let _ = m.restore(saved.as_deref().unwrap_or_default());
             }
         }
         self.population_outputs.clone_from(&snap.population_outputs);

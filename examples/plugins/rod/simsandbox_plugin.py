@@ -25,6 +25,16 @@ own but what never changes: SimSandbox saves and rewinds x only, and may use
 the same program for several blocks in turn. What is made once (a mesh, a
 solver) belongs before run().
 
+A code that does keep more steps itself, and its entry in plugin.json says
+how it is taken back to an earlier time. Each block then has a program of
+its own, which init starts afresh:
+
+    "memory": "saved"     it has two more functions: rod_save(), which
+                          returns all it keeps, as bytes, and
+                          rod_restore(data), which is given them back
+    "memory": "replayed"  it cannot: it is started again and given the same
+                          calls, which takes as long as the run did
+
 Import this first: from then on, what the program prints goes to
 SimSandbox's messages, and is shown where a call fails.
 
@@ -49,7 +59,7 @@ except ImportError:
 __all__ = ["Call", "run"]
 
 _EXCHANGE = 1
-_NAMES = {1: "init", 2: "rhs", 3: "step", 4: "outputs"}
+_NAMES = {1: "init", 2: "rhs", 3: "step", 4: "outputs", 5: "save", 6: "restore"}
 _MASK = (1 << 64) - 1
 
 
@@ -158,6 +168,16 @@ def _bytes(name, values, n):
     return a.tobytes()
 
 
+def _saved(block, data):
+    try:
+        return memoryview(data).tobytes()
+    except TypeError:
+        kind = type(data).__name__
+        raise Failure(
+            f"{block}_save returned {kind}, not bytes: pickle.dumps(...) makes them of anything"
+        ) from None
+
+
 def _versions():
     """What the numbers may depend on, for the run's record."""
     runs = {"python": sys.version.split()[0]}
@@ -200,6 +220,29 @@ def run(functions=None):
 
     head, start = struct.Struct("<IIQ"), struct.Struct("<ddQQ")
     c = Call()
+
+    def called(code, data):
+        c.t, c.dt, c.step, c.stream = start.unpack_from(data)
+        at = start.size
+        c.p = _numbers(data, at, n_p)
+        c.u = _numbers(data, at + 8 * n_p, n_u)
+        c.x = _numbers(data, at + 8 * (n_p + n_u), n_x)
+        c.dx = _zeros(n_x if code == 2 else 0)
+        c.y = _zeros(n_y if code >= 3 else 0)
+        have[code](c)
+        if code == 1:
+            return _bytes("x", c.x, n_x)
+        if code == 2:
+            return _bytes("dx", c.dx, n_x)
+        if code == 4:
+            return _bytes("y", c.y, n_y)
+        # The outputs at the end of the step, along with it.
+        answer = _bytes("x", c.x, n_x)
+        c.t += c.dt
+        c.y = _zeros(n_y)
+        have[4](c)
+        return answer + _bytes("y", c.y, n_y)
+
     while True:
         data = into.read(head.size)
         if len(data) < head.size:
@@ -208,29 +251,14 @@ def run(functions=None):
         data = bytearray(into.read(size))
         if len(data) < size:
             return
-        c.t, c.dt, c.step, c.stream = start.unpack_from(data)
-        at = start.size
-        c.p = _numbers(data, at, n_p)
-        c.u = _numbers(data, at + 8 * n_p, n_u)
-        c.x = _numbers(data, at + 8 * (n_p + n_u), n_x)
-        c.dx = _zeros(n_x if code == 2 else 0)
-        c.y = _zeros(n_y if code >= 3 else 0)
         try:
-            have[code](c)
-            if code == 2:
-                answer = _bytes("dx", c.dx, n_x)
-            elif code == 1:
-                answer = _bytes("x", c.x, n_x)
-            elif code == 3:
-                # The outputs at the end of the step, along with it.
-                answer = _bytes("x", c.x, n_x)
-                c.t += c.dt
-                c.y = _zeros(n_y)
-                have[4](c)
-                answer += _bytes("y", c.y, n_y)
+            if code == 5:
+                answer, status = _saved(block, have[5]()), 0
+            elif code == 6:
+                have[6](bytes(data))
+                answer, status = b"", 0
             else:
-                answer = _bytes("y", c.y, n_y)
-            status = 0
+                answer, status = called(code, data), 0
         except Failure as e:
             status, answer = 1, str(e).encode()[:10000]
         except Exception as e:

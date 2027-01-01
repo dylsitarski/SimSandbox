@@ -726,6 +726,10 @@ fn work(mut s: Session, shared: Arc<Shared>, rx: Receiver<Command>, mut c: Contr
                 }
             }
         }
+        // The run replayed is where it was recorded to end.
+        if let Some(compared) = s.take_compared() {
+            c.info(format!("Of the run replayed: {}", compared.text));
+        }
         s.flush(false);
         *lock(&shared.status) = status(
             &s,

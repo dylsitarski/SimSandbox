@@ -122,7 +122,7 @@ impl Grazers {
         Self {
             spec: BlockSpec {
                 exactness: Default::default(),
-                program: false,
+                programs: Vec::new(),
                 name: name.into(),
                 domain: Domain::Agents,
                 ports: vec![

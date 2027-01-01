@@ -3729,6 +3729,7 @@ dependencies = [
  "process-wrap",
  "serde",
  "serde_json",
+ "sha2",
  "simsandbox-core",
  "simsandbox-eq",
  "simsandbox-file",

@@ -643,9 +643,10 @@ pub struct BlockSpec {
     pub instants: Option<Vec<f64>>,
     /// Where its results are the same bits (ADR 0082).
     pub exactness: Exactness,
-    /// Its values come from a program of the user's machine, started only
-    /// to compute (ADR 0126): until then they are NaN.
-    pub program: bool,
+    /// The plugins, by name and version, in whose programs on the user's
+    /// machine its values are computed (ADR 0126). They start only to
+    /// compute: until then the values are NaN.
+    pub programs: Vec<String>,
 }
 
 /// Built step by step: `BlockSpec::new(name, domain)` then `.input(..)`,
@@ -667,7 +668,7 @@ impl BlockSpec {
             instants: None,
             summary: String::new(),
             exactness: Exactness::Exact,
-            program: false,
+            programs: Vec::new(),
         }
     }
 
@@ -908,7 +909,16 @@ pub trait Equations {
 /// [`Equations`]: solvers evaluate those any number of times a step.
 pub trait Memory {
     fn save(&self) -> Result<Vec<u8>>;
+    /// Be as when [`Memory::save`] gave `memory`; given nothing, as where
+    /// that failed, its next step fails. An error likewise.
     fn restore(&self, memory: &[u8]) -> Result<()>;
+    /// How many bytes it holds beside what it gave, for going back (ADR
+    /// 0126 point 5); from now on `most` at most, past which it cannot
+    /// save.
+    fn beside(&self, most: usize) -> usize {
+        let _ = most;
+        0
+    }
 }
 
 /// Capability: Jacobians of the right-hand side, for implicit coupling,

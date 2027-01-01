@@ -155,6 +155,8 @@ pub fn render_run(
         .or(s.file.run.t_end)
         .unwrap_or(crate::run::DEFAULT_T_END);
     s.run_until(t_end).map_err(|e| e.to_string())?;
+    s.end_replay();
+    warnings.extend(s.take_compared().filter(|c| !c.same).map(|c| c.text));
     let (image, more) = render(&s, crate::examples::view_registry(), o)?;
     warnings.extend(more);
     Ok(image)

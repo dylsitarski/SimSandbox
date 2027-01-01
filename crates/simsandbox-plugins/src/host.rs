@@ -21,7 +21,8 @@ pub enum Function {
 }
 
 impl Function {
-    const ALL: [Function; 5] = [Self::Init, Self::Rhs, Self::Step, Self::Outputs, Self::Draw];
+    pub(crate) const ALL: [Function; 5] =
+        [Self::Init, Self::Rhs, Self::Step, Self::Outputs, Self::Draw];
 
     pub fn name(self) -> &'static str {
         ["init", "rhs", "step", "outputs", "draw"][self as usize]
@@ -111,6 +112,15 @@ pub struct Call<'a> {
 pub enum State<'a> {
     Read(&'a [f64]),
     Changed(&'a mut [f64]),
+}
+
+impl State<'_> {
+    pub(crate) fn read(&self) -> &[f64] {
+        match self {
+            State::Read(x) => x,
+            State::Changed(x) => x,
+        }
+    }
 }
 
 /// What a store keeps while its module runs.
@@ -463,6 +473,10 @@ impl Instance {
     /// Put back what [`Instance::save`] gave.
     pub fn restore(&self, memory: &[u8]) -> Result<()> {
         let mut running = lock(&self.running);
+        if memory.is_empty() {
+            *running = None;
+            return Err("its memory was not saved".into());
+        }
         // A memory never shrinks: a larger one is made afresh, so that the
         // module finds the size it had.
         let same = running

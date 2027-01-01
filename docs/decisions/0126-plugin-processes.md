@@ -1,6 +1,6 @@
 # 0126 — Plugins that run a program: allowed by their contents, spoken to over pipes
 
-- **Status:** Accepted (owner, 2027-01-01, with every recommendation under [the choices](#choices-for-the-owner)); steps 1 and 2 built 2027-01-01 ([as built](#as-built))
+- **Status:** Accepted (owner, 2027-01-01, with every recommendation under [the choices](#choices-for-the-owner)); steps 1 to 3 built 2027-01-01 ([as built](#as-built))
 - **Date:** 2026-12-31
 - **Builds on:** [ADR 0122](0122-plugins-packages-webassembly-processes.md) point 3, [ADR 0123](0123-plugin-manifest-and-contract.md) point 12
 - **Amends:** [ADR 0082](0082-exactness-is-labelled.md) point 3 (what a run file keeps of a run that is not exact) and ADR 0123 points 5 and 9 (memory and limits, for programs only)
@@ -183,7 +183,6 @@ Tests run on the three systems: a program that hangs, crashes, prints, answers t
 - **`unavailable` is in the report only if something is,** one entry for each plugin and reason, with its blocks.
 - **A program that hangs while SimSandbox is ended from outside** stays behind, as one that ignores its closed input does: nothing is left to stop it. It is in a process group (Windows: a job) of its own.
 - **`plugin test` starts four processes for a block,** not one for each step repeated: steps 1, 2 and the last are repeated. Each is used for no other block.
-- **`memory` is refused** for programs until step 3, with that reason.
 - **The Python template** of step 4 came with step 1, since the helper needed a package to be tried in.
 
 **Step 2** (2027-01-01), in the app (`app/programs.rs` the question, the files and what is printed; `live.rs` the run):
@@ -197,6 +196,19 @@ Tests run on the three systems: a program that hangs, crashes, prints, answers t
 - **All a program prints** is under **Printed** beside the log, by package: the newest 2000 lines of all programs.
 - **A program no block uses** is kept for a minute for the next block, then ended. Closing the app ends all of them, also those at work.
 - **Stop** also ends a program that hangs as it starts, and takes back a **Run** pressed meanwhile.
+
+**Step 3** (2027-01-01), in `crates/simsandbox-plugins` (`process.rs` what a block keeps, `notes.rs` the calls noted), `simsandbox-file/src/run_end.rs` and `simsandbox-session/src/ended.rs` (where a run ended). Tests: `crates/simsandbox-session/tests/plugin_memory.rs`.
+
+- **Going back does nothing by itself.** The program is given its memory, or its calls again, when it is next called: dragging along the time line costs nothing, and making the calls again shows in the step where **Stop the plugin** is. Stopped, it starts over when the run goes on. If the program is still where the run goes back to, no call is made again.
+- **Every call is noted,** `outputs` too, since a code may change what it keeps in any. Going on from an earlier time with the same calls notes nothing new, and for `here` an answer that differs then is an error as well. Going on otherwise starts a branch beside the first.
+- **A program that ends by itself:** one that is `replayed` is started again and given its calls. One that is `saved` has lost what it kept until the run is taken back or restarted.
+- **Half of the recorder's memory at most goes to the noted calls.** Past that the run goes on, and can be taken back as far as they reach. An edit then restarts it.
+- **The kernel's `Memory` got one function after all,** `beside`: how much a block holds to go back, and how much it may. Without it the recording could not count the notes. A memory that could not be saved now also fails the step after going back to it, where the block went on with a later one.
+- **If `save` fails, the run stops** at the next step, since it could not be taken back to there.
+- **After an edit,** a `saved` program is handed its bytes in the new block's process, and a `replayed` one's process goes on. In both cases the edited model has started a process to begin with.
+- **The calls in a run file** may come from another machine, so there an answer that differs is no error.
+- **A run file's `ended`** holds the level, system, processor, the programs' versions, the time and each single-number output. The app writes it, for a run past its start. A replay compares at that time and names the output furthest off, relative to its size, and what differs in the system and versions: `run` in its notes, `render` and probes as a warning if it differs, Python in `notes`, the app in its log. With another step (`--dt`), or once input is changed, nothing is compared.
+- **Remembered runs** of studies ([ADR 0078](0078-adaptive-studies.md)) needed nothing: they are remembered only while the model is open, so always on the same machine, and a study carries its model's level.
 
 ## Consequences
 

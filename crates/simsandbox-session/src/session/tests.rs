@@ -853,7 +853,7 @@ mod input_tests {
         assert!(!s.replaying());
         same(&signals(&s), &reference, s.signals().names());
         // Saved as a run file, it replays the same in a fresh session.
-        let run = s.run_file("cart.ssbx.json", "steer", "", "");
+        let run = s.run_file("cart.ssbx.json", "steer", "", "").unwrap();
         let (model, _) = ModelFile::from_json(CART).unwrap();
         let loaded = simsandbox_file::load(CART, &registry()).unwrap();
         assert!(run.fits(&loaded).unwrap());
@@ -1617,7 +1617,7 @@ mod probe_tests {
         let mut b = Session::load_in("read", &text, &registry(), Some(&dir)).unwrap();
         assert_eq!(watched(&mut b), first);
         // The run hash follows the file's contents.
-        let hash = |s: &Session| s.run_file("m.json", "", "", "").model_hash;
+        let hash = |s: &Session| s.run_file("m.json", "", "", "").unwrap().model_hash;
         let before = hash(&b);
         let csv = std::fs::read_to_string(dir.join("speed.csv")).unwrap();
         std::fs::write(dir.join("speed.csv"), csv.replacen("\n0,", "\n0.0,", 1)).unwrap();

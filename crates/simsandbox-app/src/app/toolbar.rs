@@ -272,11 +272,11 @@ impl SimApp {
 
     /// What the run is doing: its labels, falling behind the speed asked
     /// for, memory past the budget, a slow step, and a study's progress.
-    fn run_notes(&self, ui: &mut egui::Ui, m: &Model, st: &Status) {
+    pub(super) fn run_notes(&self, ui: &mut egui::Ui, m: &Model, st: &Status) {
         let Some(live) = self.session.as_ref() else {
             return;
         };
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             if let Some(l) = &m.labels {
                 ui.label(simsandbox_session::labels::line(l))
                     .on_hover_text(simsandbox_session::labels::help(l));
@@ -310,15 +310,31 @@ impl SimApp {
                 );
             }
             let study = live.study_runs();
-            if let Some(d) = live
-                .stepping_for()
+            // A program is given its calls again to go back (ADR 0126 point
+            // 5), in the next step or as a value is set.
+            let back = simsandbox_plugins::process::going_back();
+            let back_for = || {
+                let s = back.and(simsandbox_plugins::limits::running())?;
+                Some(Duration::from_secs_f64(s))
+            };
+            if let Some(d) = (live.stepping_for())
+                .or_else(back_for)
                 .filter(|d| *d >= SLOW_STEP && study.is_none())
             {
-                ui.colored_label(
-                    ui.visuals().warn_fg_color,
-                    format!("a step has been running for {:.1} s", d.as_secs_f64()),
-                )
-                .on_hover_text("Commands, including Pause, take effect when it ends");
+                let (text, help) = match back {
+                    Some((done, of)) => (
+                        format!("going back: {done} of {of} calls of a plugin made again"),
+                        "The plugin's program cannot hand over what it keeps, so it was started \
+                         again and is given the same calls. This takes as long as the run did; \
+                         stopped, it starts over when the run goes on",
+                    ),
+                    None => (
+                        format!("a step has been running for {:.1} s", d.as_secs_f64()),
+                        "Commands, including Pause, take effect when it ends",
+                    ),
+                };
+                ui.colored_label(ui.visuals().warn_fg_color, text)
+                    .on_hover_text(help);
                 // A plugin's call can be stopped (ADR 0123 point 9).
                 if simsandbox_plugins::limits::running().is_some()
                     && ui

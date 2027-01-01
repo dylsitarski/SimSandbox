@@ -13,6 +13,7 @@ pub mod block;
 pub mod checks;
 pub mod host;
 pub mod limits;
+mod notes;
 pub mod process;
 pub mod programs;
 pub mod template;

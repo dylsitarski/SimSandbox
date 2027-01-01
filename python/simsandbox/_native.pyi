@@ -139,6 +139,7 @@ def run(
     signals: Sequence[str] | None = None,
     every: int = 1,
     start: str | None = None,
+    ended: str | None = None,
 ) -> _RunResults: ...
 def run_composition(
     text: str,

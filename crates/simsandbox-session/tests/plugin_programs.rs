@@ -319,7 +319,7 @@ fn one_that_remembers_is_found_by_its_test() {
     let r = computing(&p, || simsandbox_session::plugins::test(&p, &registry()));
     let e = r["blocks"]["b"]["errors"][0]["message"].as_str().unwrap();
     assert!(e.contains("step 2 repeated in a fresh copy"), "{e}");
-    assert!(e.ends_with("make it a state"), "{e}");
+    assert!(e.contains("make it a state, or say"), "{e}");
 }
 
 /// Opening and checking a model starts nothing, allowed or not, and says
@@ -455,7 +455,7 @@ fn a_manifests_mistakes_are_told() {
     let path = p.join("plugin.json");
     let good: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
     type Change<'a> = &'a dyn Fn(&mut Value);
-    let cases: [(Change, &str); 7] = [
+    let cases: [(Change, &str); 8] = [
         (
             &|m| {
                 drop(
@@ -468,7 +468,15 @@ fn a_manifests_mistakes_are_told() {
             "blocks.b.exactness",
         ),
         (
-            &|m| m["blocks"]["b"]["memory"] = json!("saved"),
+            &|m| m["blocks"]["b"]["memory"] = json!("kept"),
+            "`saved` or `replayed`",
+        ),
+        (
+            &|m| {
+                m["blocks"]["b"]["memory"] = json!("replayed");
+                m["blocks"]["b"]["states"] = json!([]);
+                m["blocks"]["b"].as_object_mut().unwrap().remove("method");
+            },
             "blocks.b.memory",
         ),
         (

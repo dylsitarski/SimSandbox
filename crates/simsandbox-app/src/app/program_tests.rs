@@ -252,3 +252,67 @@ fn a_program_that_does_not_come_back_is_stopped() {
         assert!(!app.session.as_ref().unwrap().status().running);
     }
 }
+
+/// One that keeps more than its states is started again to go back, which
+/// is said while it lasts; its run file says where it ended (ADR 0126
+/// step 3).
+#[test]
+fn going_back_is_said_and_a_replay_compared() {
+    let (_one, file) = model(
+        "replayed",
+        "import time\n\
+         n = 0\n\
+         def b_step(c):\n    \
+             global n\n    \
+             time.sleep(0.1)\n    \
+             n += 1\n    \
+             c.x[0] = n\n",
+    );
+    let manifest = file.with_file_name("p").join("plugin.json");
+    let text = std::fs::read_to_string(&manifest).unwrap();
+    let text = text.replace("\"method\":", "\"memory\":\"replayed\",\"method\":");
+    std::fs::write(&manifest, text).unwrap();
+    let text = std::fs::read_to_string(&file).unwrap();
+    let text = text.replace("\"speed\":5", "\"speed\":5,\"recorder\":{}");
+    std::fs::write(&file, text).unwrap();
+    programs::allow(&file.with_file_name("p"), None, false).unwrap();
+    let mut app = opened(&file);
+    app.session.as_ref().unwrap().set_running(true);
+    until(&mut app, "it runs", |a| time(a) > 1.5);
+    paused(&app);
+    let live = app.session.as_ref().unwrap();
+    live.call(|s, _| s.rewind_to(1.01)).unwrap();
+    assert!(time(&app) < 1.05, "{}", time(&app));
+    live.set_running(true);
+    until(&mut app, "it says so", |a| {
+        let live = a.session.as_ref().unwrap();
+        live.stepping_for() > Some(toolbar::SLOW_STEP)
+    });
+    let (m, st) = {
+        let live = app.session.as_ref().unwrap();
+        (live.model(), live.status())
+    };
+    let said = tests::painted(&mut app, |a, ui| a.run_notes(ui, &m, &st));
+    for part in [
+        "going back: ",
+        "calls of a plugin made again",
+        "Stop the plugin",
+    ] {
+        assert!(said.contains(part), "{part}: {said}");
+    }
+    until(&mut app, "it goes on", |a| time(a) > 1.3);
+    let (t, y) = paused(&app);
+    assert!((y - 10.0 * t).abs() < 1e-6, "{y} at {t}");
+    assert!(app.error.is_none(), "{:?}", app.error);
+    let mut run = app.current_run("r", "").unwrap();
+    let end = run.ended.as_mut().unwrap();
+    assert_eq!(end.outputs["it.y"].0, y);
+    end.outputs.get_mut("it.y").unwrap().0 += 1.0;
+    let at = file.with_file_name("m.r.run.json");
+    std::fs::write(&at, run.to_json()).unwrap();
+    app.open_run(&at);
+    app.session.as_ref().unwrap().set_running(true);
+    until(&mut app, "it is compared", |a| {
+        (a.log.entries().iter()).any(|e| e.text.contains("furthest off is it.y"))
+    });
+}

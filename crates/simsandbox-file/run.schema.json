@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/dylsitarski/SimSandbox/run.schema.json",
   "title": "SimSandbox run file",
-  "description": "One run of a model, kept beside it as <model>.<run>.run.json (ADR 0059): the events applied (schedule and recorded input, ADR 0058), the seed and settings used, and the model it was made with. Replaying it reproduces the run bit for bit.",
+  "description": "One run of a model, kept beside it as <model>.<run>.run.json (ADR 0059): the events applied (schedule and recorded input, ADR 0058), the seed and settings used, and the model it was made with. Replaying it reproduces the run bit for bit, if its model is exact.",
   "type": "object",
   "required": ["format", "model", "model_hash"],
   "additionalProperties": false,
@@ -68,7 +68,7 @@
               "population_outputs": {"type": "array", "items": {"$ref": "#/$defs/values"}},
               "inputs": {"$ref": "#/$defs/values"},
               "population_inputs": {"type": "array", "items": {"$ref": "#/$defs/values"}},
-              "memory": {"type": "string", "pattern": "^([0-9a-f]{2})*$", "description": "What a plugin's block keeps beside its state."}
+              "memory": {"type": "string", "pattern": "^([0-9a-f]{2})*$", "description": "What a plugin's block keeps beside its state; for one that cannot hand it over, the calls made of it (ADR 0126 point 5)."}
             }
           }
         },
@@ -97,13 +97,33 @@
         "minItems": 3,
         "maxItems": 3
       }
+    },
+    "ended": {
+      "type": "object",
+      "description": "Where the run ended, of a model that is not exact (ADR 0126 point 6): a replay says how far from here it ends. No tolerance is applied.",
+      "required": ["exactness", "system", "processor", "t", "outputs"],
+      "additionalProperties": false,
+      "properties": {
+        "exactness": {"enum": ["here", "approximate"], "description": "here: bit for bit on the machine that recorded it."},
+        "system": {"type": "string", "description": "linux, macos, windows."},
+        "processor": {"type": "string", "description": "Its kind: x86_64, aarch64."},
+        "programs": {
+          "type": "object",
+          "description": "By plugin, its name and version: what its program said it runs, by name, in which version.",
+          "additionalProperties": {"type": "object", "additionalProperties": {"type": "string"}}
+        },
+        "t": {"type": "number", "minimum": 0},
+        "outputs": {
+          "type": "object",
+          "description": "Each output of one number then, as block.output.",
+          "additionalProperties": {"$ref": "#/$defs/value"}
+        }
+      }
     }
   },
   "$defs": {
-    "values": {
-      "type": "array",
-      "items": {"anyOf": [{"type": "number"}, {"enum": ["nan", "inf", "-inf"]}]}
-    },
+    "value": {"anyOf": [{"type": "number"}, {"enum": ["nan", "inf", "-inf"]}]},
+    "values": {"type": "array", "items": {"$ref": "#/$defs/value"}},
     "change": {
       "type": "object",
       "required": ["t", "set", "to"],

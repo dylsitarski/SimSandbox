@@ -141,6 +141,7 @@ impl SimApp {
             .map_or(String::new(), |n| n.to_string_lossy().into_owned());
         let (name, note, created) = (name.to_string(), note.to_string(), runs::utc_now());
         live.call(move |s, _| s.run_file(&model, &name, &note, &created))
+            .and_then(|r| r)
     }
 
     /// The name and note asked by "Save run…".

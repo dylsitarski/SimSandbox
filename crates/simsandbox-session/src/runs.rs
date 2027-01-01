@@ -184,6 +184,8 @@ pub fn model_and_track(
     let (mut file, _) = ModelFile::from_json(&text).map_err(|e| format!("{path}: {e}"))?;
     file.run.inputs = run.inputs.clone();
     let mut recorded = Replayed::from(&run);
+    // Another model's end.
+    recorded.ended = None;
     let mut warnings = Vec::new();
     if let Some(from) = &run.from {
         // Its state is that of the model it was made with.
@@ -355,7 +357,9 @@ mod tests {
         }])
         .unwrap();
         s.run_until(1.0).unwrap();
-        let run = s.run_file("push.ssbx.json", "Push test", "", "2026-11-14T10:00:00Z");
+        let run = s
+            .run_file("push.ssbx.json", "Push test", "", "2026-11-14T10:00:00Z")
+            .unwrap();
         (dir, model, run)
     }
 

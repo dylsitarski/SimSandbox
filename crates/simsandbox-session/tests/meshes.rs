@@ -267,7 +267,8 @@ fn meshes_come_from_gmsh_files() {
     drop(h);
     // The file's digest is part of the model's hash: a changed mesh is a
     // changed model.
-    let hash = |s: &simsandbox_session::session::Session| s.run_file("m", "r", "", "").model_hash;
+    let hash =
+        |s: &simsandbox_session::session::Session| s.run_file("m", "r", "", "").unwrap().model_hash;
     let before = hash(&s);
     std::fs::write(
         dir.join("cube.msh"),

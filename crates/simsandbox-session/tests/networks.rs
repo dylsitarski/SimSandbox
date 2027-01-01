@@ -96,7 +96,7 @@ fn the_files_are_part_of_the_model() {
     let hash = || {
         let s = simsandbox_session::session::Session::load_in("b", &text, &registry(), Some(&dir))
             .unwrap();
-        s.run_file("b.json", "", "", "").model_hash
+        s.run_file("b.json", "", "", "").unwrap().model_hash
     };
     let before = hash();
     // States over rows integrated in time: it runs in time, not in rounds.

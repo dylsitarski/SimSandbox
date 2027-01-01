@@ -56,7 +56,7 @@ impl Lorenz {
         Self {
             spec: BlockSpec {
                 exactness: Default::default(),
-                program: false,
+                programs: Vec::new(),
                 name: name.into(),
                 domain: Domain::Equations,
                 ports: vec![PortSpec::output("xyz", one, Shape::Vector(3)).from_state(0)],
@@ -118,7 +118,7 @@ impl CoupledOscillator {
         Self {
             spec: BlockSpec {
                 exactness: Default::default(),
-                program: false,
+                programs: Vec::new(),
                 name: name.into(),
                 domain: Domain::Equations,
                 ports: vec![
@@ -206,7 +206,7 @@ impl Pendulum {
         Self {
             spec: BlockSpec {
                 exactness: Default::default(),
-                program: false,
+                programs: Vec::new(),
                 name: name.into(),
                 domain: Domain::Equations,
                 ports: vec![

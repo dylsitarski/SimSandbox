@@ -3,6 +3,7 @@
 //! at an instant, or the time, against what it says. Found by running it, so
 //! what is not met in these few steps is not found.
 
+use crate::process::carried;
 use simsandbox_core::block::{Block, Causality, StepContext, StepIo};
 use simsandbox_core::random;
 use simsandbox_core::registry::{BlockConfig, Registry};
@@ -132,7 +133,8 @@ fn tried(r: &Registry, name: &str, c: &BlockConfig, trial: &Trial) -> Result<Vec
     let mut after = Vec::new();
     for k in 0..STEPS {
         let memory = match a.block.as_memory() {
-            Some(m) => Some(m.save().map_err(|e| e.to_string())?),
+            // What a program of its own starts from.
+            Some(m) => Some(carried(&m.save().map_err(|e| e.to_string())?)?),
             None => None,
         };
         before.push((a.x.clone(), memory));
@@ -149,7 +151,7 @@ fn tried(r: &Registry, name: &str, c: &BlockConfig, trial: &Trial) -> Result<Vec
     // Each step again, by a copy that has seen none before it: it knows
     // only what the kernel saves.
     // Some of them, for a program: each copy is one started.
-    let program = a.block.spec().program;
+    let program = !a.block.spec().programs.is_empty();
     let some = |k: &usize| !program || [0, 1, STEPS as usize - 1].contains(k);
     let first = (0..STEPS as usize).filter(some).find_map(|k| {
         let again = || -> Result<_, String> {
@@ -172,10 +174,13 @@ fn tried(r: &Registry, name: &str, c: &BlockConfig, trial: &Trial) -> Result<Vec
             "it remembers more than {}: step {} repeated in a fresh copy {what}; {}",
             if saved { "its memory" } else { "its states" },
             k + 1,
-            if saved {
+            if saved && program {
+                "what its save gives must be all it keeps, and given the same calls it must do \
+                 the same"
+            } else if saved {
                 "keep it in the module's memory, not in its globals"
             } else if program {
-                "make it a state"
+                "make it a state, or say \"memory\": \"saved\" or \"replayed\""
             } else {
                 "make it a state, or say \"memory\": \"saved\""
             }

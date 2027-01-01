@@ -291,7 +291,11 @@ fn replayed(track: Option<Vec<(f64, String, f64)>>, start: Option<&str>) -> PyRe
         None => None,
     };
     let track = simsandbox_session::runs::events(&track.unwrap_or_default());
-    Ok(Replayed { from, track })
+    Ok(Replayed {
+        from,
+        track,
+        ended: None,
+    })
 }
 
 /// What a run keeps (ADR 0076): the outputs named, every `every`-th step.
@@ -307,7 +311,7 @@ fn keep(signals: Option<Vec<String>>, every: usize) -> simsandbox_session::run::
 /// keep only those outputs and every so many steps (ADR 0076).
 #[pyfunction]
 #[allow(clippy::too_many_arguments)]
-#[pyo3(signature = (text, t_end=None, dt=None, track=None, signals=None, every=1, start=None))]
+#[pyo3(signature = (text, t_end=None, dt=None, track=None, signals=None, every=1, start=None, ended=None))]
 fn run<'py>(
     py: Python<'py>,
     text: &str,
@@ -317,9 +321,15 @@ fn run<'py>(
     signals: Option<Vec<String>>,
     every: usize,
     start: Option<&str>,
+    ended: Option<&str>,
 ) -> PyResult<Bound<'py, PyDict>> {
     // Recorded input (ADR 0058), applied with the file's schedule.
-    let recorded = replayed(track, start)?;
+    let mut recorded = replayed(track, start)?;
+    if let Some(text) = ended {
+        // Where the run replayed ended (ADR 0126 point 6).
+        let end = serde_json::from_str(text);
+        recorded.ended = Some(end.map_err(|e| ModelError::new_err(format!("ended: {e}")))?);
+    }
     let r = py
         .detach(|| {
             run_model(

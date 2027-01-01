@@ -39,7 +39,7 @@ impl SampleHold {
         Self {
             spec: BlockSpec {
                 exactness: Default::default(),
-                program: false,
+                programs: Vec::new(),
                 name: name.into(),
                 domain: Domain::Equations,
                 ports: vec![

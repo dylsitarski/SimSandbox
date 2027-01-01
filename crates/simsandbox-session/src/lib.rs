@@ -29,6 +29,7 @@ pub mod describe;
 pub mod diagram;
 pub mod diagram_paint;
 pub mod edit_use;
+pub mod ended;
 pub mod examples;
 pub mod expand;
 pub mod filters;

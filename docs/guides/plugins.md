@@ -65,7 +65,8 @@ simsandbox plugin disallow heat                               # take it back
 - **In the app** a model that needs one opens, with a strip that names the plugin and the program. **Look at its files** shows what the plugin holds; **Allow** lets it run, and the model starts. Until then you can edit the model, and it does not run. An edit that adds such a plugin to a running model waits the same way, while the run goes on.
 - **What it prints** is under **Printed**, beside the log. If the program ends by itself, the step fails with its last lines; **Run** or **Restart** starts another.
 - **Files…** lists the plugins you allowed, each with **Take back**. That counts from the next start: what runs goes on.
-- **Its results:** the model's [labels](headless.md#check-report) say **Exact on one machine** or **Approximate**. Another machine, or an update of what the program uses, may give slightly other numbers.
+- **Going back in time:** some codes cannot hand over what they keep. Their program is started again and given the same calls, which takes as long as that part of the run did. The app says how far it is, beside **Stop the plugin**.
+- **Its results:** the model's [labels](headless.md#check-report) say **Exact on one machine** or **Approximate**. Another machine, or an update of what the program uses, may give slightly other numbers. A saved run therefore holds where it ended, and replaying it says how far from there it ends ([run files](headless.md#inputs-and-run-files)).
 - **Limits:** 10 s for a call unless the plugin asks for another time; `--plugin-time` overrides both. Starting may take 60 s. `--plugin-memory` does not bound it. A program that is stopped ends with everything it started.
 
 ## Making one

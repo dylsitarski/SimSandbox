@@ -8,6 +8,7 @@
 //! - `rewind`: the recorder's snapshots, rewinding and recomputing;
 //! - `inputs`: the schedule, live input and its replay.
 
+use crate::ended::{Compared, Expected};
 use simsandbox_core::block::TimeSemantics;
 use simsandbox_core::graph::{BlockId, Model};
 use simsandbox_core::labels::ModelLabels;
@@ -193,6 +194,10 @@ pub struct Session {
     /// became of it.
     passed: Option<Box<Passed>>,
     became: Option<Became>,
+    /// Where the run replayed ended, and how far from it this one did (ADR
+    /// 0126 point 6).
+    expected: Expected,
+    compared: Option<Compared>,
     /// Digests of the files blocks read, for the model hash (ADR 0063).
     data: BTreeMap<String, String>,
 }
@@ -270,6 +275,8 @@ impl Session {
             went_on: None,
             passed: None,
             became: None,
+            expected: Expected::default(),
+            compared: None,
             data,
             unevaluated: false,
             unavailable,
@@ -369,6 +376,10 @@ impl Session {
             }
         }
         self.record();
+        let eps = self.eps();
+        if let Some(c) = self.expected.met(&self.sim, &self.ids, eps) {
+            self.compared = Some(c);
+        }
         self.rewind.stepped(&self.sim, self.memory_mb);
         Ok(())
     }
@@ -611,8 +622,7 @@ impl Session {
 
     /// Whether a block of it runs in a program (ADR 0126).
     pub fn runs_programs(&self) -> bool {
-        let model = self.sim.model();
-        (self.ids.values()).any(|&id| model.block(id).is_ok_and(|b| b.spec().program))
+        !self.sim.model().programs().is_empty()
     }
 
     /// The plugins whose programs it needs and that cannot run here: it
@@ -774,6 +784,8 @@ impl Session {
     pub fn restart(&mut self) -> Result<(), SimError> {
         self.went_on = None;
         self.passed = None;
+        self.expected = Expected::default();
+        self.compared = None;
         self.track.forget_past();
         // A new run: recorded input is dropped; what the schedule sets
         // starts from the model's own values and is set again.
@@ -1040,7 +1052,7 @@ impl Session {
         let share = self.share();
         self.recording.set_field_budget(share);
         self.probes.set_field_budget(share);
-        self.rewind.fit(self.memory_mb);
+        self.rewind.fit(&self.sim, self.memory_mb);
     }
 
     /// What the recordings hold against the memory budget (ADR 0062 step

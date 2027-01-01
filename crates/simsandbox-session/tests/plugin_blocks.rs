@@ -451,6 +451,14 @@ fn an_init_that_uses_an_input_is_found() {
         e.contains("step 1 gives NaN") && e.contains("\"role\": \"start\""),
         "{e}"
     );
+    // Only a program is given its calls again.
+    let p = stepping("replayed-module", json!({"memory": "replayed"}), COUNTS);
+    let m = simsandbox_file::packages::Manifest::of(".", Some(&p));
+    let e = m.unwrap_err();
+    assert!(
+        e.contains("blocks.b.memory: only a block that runs in a program"),
+        "{e}"
+    );
 }
 
 /// `plugin test` passes on what `check` warns of in a test's model: a view

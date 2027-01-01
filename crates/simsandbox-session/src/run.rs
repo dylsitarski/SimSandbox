@@ -3,6 +3,7 @@
 //! model, or a row per run of a model whose only runs are its studies
 //! (ADR 0070, ADR 0071).
 
+use crate::ended::Expected;
 use crate::probe::ProbeSpec;
 use crate::session::{set_key, InputEvent, Replayed, SharedHistory, Track};
 use crate::Session;
@@ -571,7 +572,7 @@ pub fn run_keeping(
             return Err("the end time and step must be positive".into());
         }
     }
-    let Replayed { from, track } = recorded.into();
+    let Replayed { from, track, ended } = recorded.into();
     let loaded = simsandbox_file::load_any(text, registry, None).map_err(|e| e.to_string())?;
     // Nothing in time but studies: one evaluation, a row per run.
     let untimed = dt.is_none()
@@ -598,6 +599,8 @@ pub fn run_keeping(
         r.populations.retain(|p| keep.wants(".", &p.name));
         return Ok(r);
     }
+    // With another step it is another run.
+    let mut expected = Expected::new(ended.filter(|_| dt.is_none()));
     let dt = dt.unwrap_or(loaded.file.run.dt);
     let t_end = end_time(&loaded.model, t_end.or(loaded.file.run.t_end));
     let schedule: Vec<InputEvent> = loaded
@@ -708,12 +711,17 @@ pub fn run_keeping(
     thin.keep();
     t.push(sim.time());
     record(&mut r, &sim);
+    let mut compared = None;
     advance(&mut sim, (dt, t_end, clocked), &mut apply, |sim| {
+        let eps = 1e-9 * dt.max(sim.time());
+        compared = compared.take().or_else(|| expected.met(sim, ids, eps));
         if thin.keep() {
             t.push(sim.time());
             record(&mut r, sim);
         }
     })?;
+    let compared = compared.or_else(|| expected.over(sim.time()));
+    r.notes.extend(compared.map(|c| c.text));
     // The last step, kept whatever `every` says.
     if thin.behind {
         t.push(sim.time());
@@ -1406,11 +1414,15 @@ pub fn run_probes(
     // t = 0 on.
     s.record_all_probes();
     s.set_probe_dir(dir.map(Path::to_path_buf));
+    let mut recorded: Replayed = recorded.into();
+    recorded.ended = recorded.ended.filter(|_| dt.is_none());
     s.replay(recorded)?;
     let steps = ((t_end - s.time()) / s.dt).round().max(0.0) as usize;
     for _ in 0..steps {
         s.step().map_err(|e| e.to_string())?;
     }
+    s.end_replay();
+    let compared = s.take_compared().filter(|c| !c.same);
     s.flush(true);
     let probes = s
         .probe_specs()
@@ -1427,7 +1439,9 @@ pub fn run_probes(
         probes,
         memory: s.memory_use(),
         labels: s.labels(),
-        warnings: s.warnings.clone(),
+        warnings: (s.warnings.iter().cloned())
+            .chain(compared.map(|c| c.text))
+            .collect(),
     })
 }
 

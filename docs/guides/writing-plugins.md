@@ -220,12 +220,37 @@ run()                                  # last
 
 - `c.t`, `c.p`, `c.u`, `c.x`, `c.dx`, `c.y`, `c.dt` and `c.step` are what the [table](#blocks) says: numpy arrays if numpy is installed, else Python's own. **Write into them**, `c.x[:] = …`; `c.fail("why")` stops the run with that reason, and so does an exception, with its line.
 - `c.unit(id, purpose)`, `c.below(id, purpose, n)` and `c.normal(id, purpose)` are random numbers, in `step` only. Python's own and numpy's are not put back by a rewind.
-- **Keep nothing between calls** but what never changes, made once before `run()`: a mesh, a factorised matrix, a library loaded. SimSandbox keeps the program running, and lends it to one block after another. Code that cannot give its state as numbers cannot be a plugin yet ([ADR 0126](../decisions/0126-plugin-processes.md) step 3).
+- **Keep nothing between calls** but what never changes, made once before `run()`: a mesh, a factorised matrix, a library loaded. SimSandbox keeps the program running, and lends it to one block after another. For a code that keeps more, see [below](#a-code-that-keeps-more).
 - **Print what you like.** It is shown where a call fails.
 - **Files:** it starts in an empty folder that is removed afterwards. Its own files are in `os.environ["SIMSANDBOX_PACKAGE"]`. Do not write there: the plugin is allowed by what that folder holds. A model passes numbers only, no names of files.
 - **Speed:** a call costs about 20 µs beside the work itself, and equations solved by SimSandbox take several calls a step.
 
 [`rod`](../../examples/plugins/rod/rod.py) is a whole one, with a solver of its own.
+
+### A code that keeps more
+
+SimSandbox takes a run back to earlier times, so it must be able to take your code back. If its state is the numbers in `c.x`, there is nothing to do. If it keeps more, such as a solver with its own fields and history, say so beside the block's `method`:
+
+| The code | In `plugin.json` | It costs |
+| --- | --- | --- |
+| can hand over all it keeps | `"memory": "saved"`, and two more functions | what it hands over is kept, every ten steps unless the model says otherwise |
+| cannot | `"memory": "replayed"` | going back takes as long as getting there did: the program is started again and given the same calls |
+
+```python
+import pickle
+
+def heat_save():
+    return pickle.dumps((mesh, fields))    # bytes: everything that changed since init
+
+def heat_restore(data):
+    global mesh, fields
+    mesh, fields = pickle.loads(data)
+```
+
+- **Every block then has a program of its own,** started afresh by `init`. `restore` is always called after `init`, and may be called at any time after.
+- **List one state at least,** such as a clock, `c.x[0] += c.dt`: a block without states is evaluated, not stepped.
+- **For `replayed`, the same calls must do the same.** What reads a clock or draws its own random numbers does not; use `c.unit` and the like. With `"exactness": "here"` a different answer stops the run. With `"approximate"` it goes on from about there.
+- `plugin test` starts the program again and tells you if something was left out.
 
 ### Another language
 
@@ -237,10 +262,11 @@ The program reads its standard input and writes its standard output; what it pri
 
 | | Call | Answer |
 | --- | --- | --- |
-| 4 bytes, whole number | 1 `init`, 2 `rhs`, 3 `step`, 4 `outputs` | 0 done, 1 failed |
+| 4 bytes, whole number | 1 `init`, 2 `rhs`, 3 `step`, 4 `outputs`, 5 `save`, 6 `restore` | 0 done, 1 failed |
 | 4 bytes | 0 | 0 |
 | 8 bytes, whole number | how many bytes follow | how many bytes follow |
 | then | `t`, `dt` (8-byte numbers), the step and the random stream (8-byte whole numbers), then the lists `p`, `u`, `x` (8-byte numbers) | `init`: `x`. `rhs`: `dx`. `step`: `x`, then `y` at the end of the step. `outputs`: `y`. Failed: the reason, in UTF-8 |
+| `save`, `restore` | `save`: nothing. `restore`: the bytes it gave | `save`: any bytes, up to 1 GB. `restore`: nothing |
 
 ## Views
 
@@ -340,7 +366,8 @@ It sees only what happens in those few steps, with the default parameters.
 | input 'spring.push' is not connected | [Wire it](#wiring-it-in-a-model), from an `input.value` if it is just a number |
 | shape mismatch: cannot connect scalar to vector 2 | The wire must carry as many numbers as the input's `size`: [how](#wiring-it-in-a-model) |
 | no signal '…'; ignored | A view names a signal that is not there: `BLOCK.OUTPUT`, `[0]` for one of several, `USE/BLOCK.OUTPUT` inside a used model |
-| it remembers more than its states | A variable outside the functions changes. Make it a state |
+| it remembers more than its states | A variable outside the functions changes. Make it a state, or say [`memory`](#a-code-that-keeps-more) |
+| gave other numbers than the first time it was given the same calls | It is not the same each time it runs: threads, a clock, random numbers of its own. Remove that, or say `"exactness": "approximate"` |
 | its output y changes at once with its input u | Add `"reads": ["u"]` to `y` |
 | wasm trap: out of bounds memory access | An index past a list's end, or a large array inside a function: make it `static const`, or give `-Wl,-z,stack-size=1000000` |
 | wasm trap: … unreachable | The code gave up: a failed check, `abort`, a Rust panic such as an index past the end |

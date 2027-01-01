@@ -379,7 +379,7 @@ pub(super) fn interface(
     Interface {
         spec: BlockSpec {
             exactness: Default::default(),
-            program: false,
+            programs: Vec::new(),
             name: name.into(),
             domain: Domain::Equations,
             ports,

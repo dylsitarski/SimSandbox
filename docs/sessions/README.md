@@ -12,6 +12,7 @@ One note per non-trivial working session (human or agent): what was done, what w
 
 | Date | Note | Summary |
 | --- | --- | --- |
+| 2027-01-01 | [Programs that keep more than their states](2027-01-01-programs-that-keep-more.md) | ADR 0126 step 3: saved and replayed memory, where a run ended in its run file |
 | 2027-01-01 | [Plugins that run a program, in the app](2027-01-01-plugin-programs-in-the-app.md) | ADR 0126 step 2: the question in the window, runs that wait for a program, what programs print, stopping |
 | 2027-01-01 | [Plugins that run a program, headless](2027-01-01-plugin-programs.md) | ADR 0126 accepted and its step 1 built: allowing, the exchange, the Python helper, the exactness label |
 | 2026-12-31 | [Plugins that run a program: the design](2026-12-31-plugin-processes-design.md) | ADR 0126 proposed: programs allowed by their contents, numbers over pipes, rewinding and exactness; exchanges with Python measured |

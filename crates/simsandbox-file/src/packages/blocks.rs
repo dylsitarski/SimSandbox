@@ -111,9 +111,9 @@ impl Code {
                 (None, Some(_)) => {
                     "exactness: only a block that runs in a program says it; a module's is exact"
                 }
-                (Some(_), _) if b.memory.is_some() => {
-                    "memory: a program that keeps more than its states is not built yet (ADR \
-                     0126 step 3): keep them all in `states`"
+                (None, None) if b.memory == Some(MemoryUse::Replayed) => {
+                    "memory: only a block that runs in a program is `replayed`; a module's \
+                     memory can be `saved`"
                 }
                 _ => continue,
             };
@@ -150,8 +150,8 @@ pub struct BlockDef {
     /// SimSandbox integrates, or formulas (without).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub method: Option<MethodDef>,
-    /// `saved`: it remembers more than its states, so its memory is saved
-    /// with each snapshot (ADR 0123 point 5).
+    /// It remembers more than its states (ADR 0123 point 5, ADR 0126
+    /// point 5).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub memory: Option<MemoryUse>,
     /// Said by every block that runs in a program, and by no other.
@@ -169,7 +169,11 @@ pub struct BlockDef {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum MemoryUse {
+    /// Its memory, or what its program hands over, is saved with each
+    /// snapshot.
     Saved,
+    /// Its program is started again and given the same calls.
+    Replayed,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -336,8 +340,6 @@ impl BlockDef {
         };
         let mut s = BlockSpec::new(name, domain);
         s.summary = self.summary.clone();
-        // Only a program's block says it ([`Code::check`]).
-        s.program = self.exactness.is_some();
         s.exactness = match self.exactness {
             None => Exactness::Exact,
             Some(Repeats::Here) => Exactness::ExactHere,

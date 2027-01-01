@@ -2,14 +2,14 @@
 //! with their neighbours, formulas, or a method of their own.
 
 use crate::host::{compile, Call, Function, Instance, Sizes, State};
-use crate::process::Program;
+use crate::process::{Keeps, Program};
 use crate::programs::Package;
 use simsandbox_core::block::*;
 use simsandbox_core::reading;
 use simsandbox_core::registry::{BlockConfig, PluginType, Registry, TypeInfo};
 use simsandbox_core::{Result, SimError};
 use simsandbox_eq::{Integrator, OdeBlock, OdeSystem};
-use simsandbox_file::packages::blocks::{BlockDef, Kind};
+use simsandbox_file::packages::blocks::{BlockDef, Kind, MemoryUse, Repeats};
 use simsandbox_file::packages::Manifest;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
@@ -39,6 +39,16 @@ struct Type {
 enum Source {
     Module(PathBuf),
     Program(Arc<Package>),
+}
+
+impl Type {
+    fn spec(&self, name: &str) -> Result<BlockSpec> {
+        let mut spec = self.def.spec(name).map_err(bad)?;
+        if let Source::Program(p) = &self.code {
+            spec.programs = vec![p.label.clone()];
+        }
+        Ok(spec)
+    }
 }
 
 /// Register the block types of the package in `folder` as `alias.NAME`: the
@@ -108,7 +118,7 @@ fn info(ty: &Type, m: &Manifest, notices: Vec<String>) -> Result<TypeInfo> {
             Source::Program(p) => ty.def.without_words() + &p.process.without_words(),
         },
         program: None,
-        spec: Some(ty.def.spec("example").map_err(bad)?),
+        spec: Some(ty.spec("example")?),
         method: match ty.def.kind() {
             Kind::Equations => None,
             _ => Some(method(ty)),
@@ -182,7 +192,7 @@ fn build(ty: &Type, name: &str, c: &BlockConfig) -> Result<Box<dyn Block>> {
 /// What a block's calls go to.
 enum Runner {
     /// Its own copy of the module.
-    Module(Instance),
+    Module(Box<Instance>),
     Program(Program),
 }
 
@@ -194,12 +204,19 @@ fn program(
     ty: &Type,
     name: &str,
     sizes: Sizes,
-    needed: Vec<Function>,
+    needed: &[Function],
 ) -> std::result::Result<Runner, String> {
     if let Err(why) = package.permitted() {
         reading::note_unavailable(&package.label, &package.folder, &why, name);
     }
-    let p = Program::new(Arc::clone(package), (name, &ty.name), sizes, needed);
+    let keeps = match ty.def.memory {
+        None => Keeps::Nothing,
+        Some(MemoryUse::Saved) => Keeps::Saved,
+        Some(MemoryUse::Replayed) => Keeps::Replayed {
+            exact: ty.def.exactness == Some(Repeats::Here),
+        },
+    };
+    let p = Program::new(Arc::clone(package), (name, &ty.name), sizes, needed, keeps);
     if reading::is_computing() {
         p.start()?;
     }
@@ -221,7 +238,7 @@ struct Code {
 
 impl Code {
     fn new(ty: &Type, name: &str) -> Result<Self> {
-        let spec = ty.def.spec(name).map_err(bad)?;
+        let spec = ty.spec(name)?;
         let sizes = Sizes {
             p: spec.params.len(),
             u: spec.input_len(),
@@ -247,9 +264,11 @@ impl Code {
             Source::Module(at) => {
                 let bytes = reading::read(at, None).map_err(bad)?;
                 let module = compile(&bytes).map_err(shown)?;
-                Runner::Module(Instance::new(&module, &ty.name, sizes).map_err(shown)?)
+                Runner::Module(Box::new(
+                    Instance::new(&module, &ty.name, sizes).map_err(shown)?,
+                ))
             }
-            Source::Program(p) => program(p, ty, name, sizes, needed.clone()).map_err(shown)?,
+            Source::Program(p) => program(p, ty, name, sizes, &needed).map_err(shown)?,
         };
         for f in needed {
             if matches!(&runner, Runner::Module(i) if !i.has(f)) {
@@ -399,6 +418,12 @@ impl Equations for Code {
     }
 }
 
+impl Code {
+    fn failed_to(&self, why: String) -> SimError {
+        SimError::Block(format!("{}: {why}", self.spec.name))
+    }
+}
+
 impl OdeSystem for Code {
     fn spec(&self) -> &BlockSpec {
         &self.spec
@@ -423,15 +448,21 @@ impl Memory for Code {
     fn save(&self) -> Result<Vec<u8>> {
         match &self.runner {
             Runner::Module(i) => i.save().map_err(SimError::Block),
-            // None of these keeps a memory.
-            _ => Ok(Vec::new()),
+            Runner::Program(p) => p.save().map_err(|e| self.failed_to(e)),
         }
     }
 
     fn restore(&self, memory: &[u8]) -> Result<()> {
         match &self.runner {
             Runner::Module(i) => i.restore(memory).map_err(SimError::Block),
-            _ => Ok(()),
+            Runner::Program(p) => p.restore(memory).map_err(|e| self.failed_to(e)),
+        }
+    }
+
+    fn beside(&self, most: usize) -> usize {
+        match &self.runner {
+            Runner::Module(_) => 0,
+            Runner::Program(p) => p.beside(most),
         }
     }
 }

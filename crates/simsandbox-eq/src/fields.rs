@@ -31,7 +31,7 @@ impl HeatRod {
         Self {
             spec: BlockSpec {
                 exactness: Default::default(),
-                program: false,
+                programs: Vec::new(),
                 name: name.into(),
                 domain: Domain::Equations,
                 ports: vec![
@@ -172,7 +172,7 @@ impl Grass {
         Self {
             spec: BlockSpec {
                 exactness: Default::default(),
-                program: false,
+                programs: Vec::new(),
                 name: name.into(),
                 domain: Domain::Equations,
                 ports: vec![
@@ -286,7 +286,7 @@ impl Orbits {
         Self {
             spec: BlockSpec {
                 exactness: Default::default(),
-                program: false,
+                programs: Vec::new(),
                 name: name.into(),
                 domain: Domain::Equations,
                 ports: vec![PortSpec::output(

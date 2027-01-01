@@ -858,9 +858,12 @@ class Model:
                 raise ModelError(_errors(report) if not report["ok"] else str(e)) from None
         model, track, start = self._with_inputs(inputs)
         text = model.to_json()
+        ended = None
+        if isinstance(inputs, Run) and inputs._is_replay and inputs.ended is not None:
+            ended = json.dumps(inputs.ended)
         try:
             with _reading(self, computing=True), _native_code(native):
-                raw = _native.run(text, t_end, dt, track, sig, every, start)
+                raw = _native.run(text, t_end, dt, track, sig, every, start, ended)
         except ModelError as e:
             with _reading(self):
                 report = json.loads(_native.check(text))
@@ -1529,6 +1532,11 @@ class Run:
         #: its time and state then, as the run file's ``from``. It is
         #: replayed from there; ``None`` for a run from its start.
         self.went_on: dict[str, Any] | None = None
+        #: Where the run ended, as the run file's ``ended`` (ADR 0126), if
+        #: its model is not exact: :meth:`replay` compares with it, in the
+        #: results' ``notes``.
+        self.ended: dict[str, Any] | None = None
+        self._is_replay = False
 
     @classmethod
     def load(
@@ -1563,6 +1571,7 @@ class Run:
             model_path=model_path,
         )
         run.went_on = data.get("from")
+        run.ended = data.get("ended")
         run.created = data.get("created", "")
         run.made_with = data.get("made_with", "")
         note = _native.version_note(run.made_with)
@@ -1592,13 +1601,15 @@ class Run:
             run["t_end"] = self.t_end
         run["inputs"] = copy.deepcopy(self.inputs)
         # With inputs given, even none, a model runs as one: Results.
-        inputs = self.track if self.went_on is None else self._of(m)
+        inputs = self._of(m)
         return cast(Results, m.run(t_end=t_end, inputs=inputs, native=native))
 
     def _of(self, model: "Model") -> "Run":
         """This run as one of ``model``, its model with its settings."""
         run = Run(model, inputs=self.inputs, track=self.track)
         run.went_on = self.went_on
+        run.ended = self.ended
+        run._is_replay = True
         return run
 
     def to_json(self, model_path: str | None = None) -> str:
@@ -1631,6 +1642,8 @@ class Run:
             data["from"] = self.went_on
         if self.track:
             data["track"] = [list(e) for e in self.track]
+        if self.ended is not None:
+            data["ended"] = self.ended
         return _native.run_file(json.dumps(data)).rstrip("\n")
 
     def save(self, path: str | os.PathLike[str]) -> None:

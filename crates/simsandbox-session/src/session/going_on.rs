@@ -18,6 +18,8 @@ use std::collections::BTreeMap;
 /// What a session hands the one that takes its place ([`Session::pass_on`]).
 pub struct Passed {
     point: Point,
+    /// Programs the run goes on with (ADR 0126 point 5).
+    _held: Vec<simsandbox_plugins::process::Held>,
     /// Its model: flat, and as written when the edited one was made of it.
     flat: ModelFile,
     seen: ModelFile,
@@ -201,12 +203,16 @@ impl Session {
             self.apply_due();
         }
         let point = self.sim.point().map_err(|e| e.to_string())?;
+        let held = (point.blocks.iter())
+            .filter_map(|b| simsandbox_plugins::process::held(b.memory.as_deref()?))
+            .collect();
         self.sync_file()?;
         let start = self.time() == 0.0 && self.sim.step_count() == 0;
         let untimed = self.timeless || self.iterates || self.unevaluated;
         let measures = measures(&self.flat, self);
         Ok(Passed {
             point,
+            _held: held,
             since: values_changed(seen, &self.file),
             seen: seen.clone(),
             flat: self.flat.clone(),

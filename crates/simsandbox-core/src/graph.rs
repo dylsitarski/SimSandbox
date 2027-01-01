@@ -375,6 +375,14 @@ impl Model {
         (0..self.blocks.len()).map(BlockId)
     }
 
+    /// The plugins in whose programs its Blocks compute
+    /// ([`BlockSpec::programs`](crate::block::BlockSpec)), each once.
+    pub fn programs(&self) -> Vec<String> {
+        let all = self.blocks.iter().flat_map(|b| &b.spec().programs);
+        let all: std::collections::BTreeSet<&String> = all.collect();
+        all.into_iter().cloned().collect()
+    }
+
     /// The input ports nothing is connected to: a model is run only when
     /// there are none.
     pub fn unconnected(&self) -> Vec<(BlockId, String)> {

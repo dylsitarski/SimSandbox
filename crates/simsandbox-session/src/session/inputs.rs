@@ -2,6 +2,7 @@
 //! replaying it after a rewind or from a run file (ADR 0059).
 
 use super::{short, ParamRow, Session};
+use crate::ended::{Compared, Expected, RunEnd};
 use simsandbox_core::graph::BlockId;
 use simsandbox_core::sim::Simulator;
 use simsandbox_file::runs::RunFile;
@@ -57,11 +58,16 @@ pub struct InputEvent {
 pub struct Replayed {
     pub from: Option<Box<simsandbox_core::sim::Point>>,
     pub track: Vec<InputEvent>,
+    /// Where it ended, to compare with (ADR 0126 point 6).
+    pub ended: Option<Box<RunEnd>>,
 }
 
 impl From<Vec<InputEvent>> for Replayed {
     fn from(track: Vec<InputEvent>) -> Self {
-        Self { from: None, track }
+        Self {
+            track,
+            ..Self::default()
+        }
     }
 }
 
@@ -70,6 +76,7 @@ impl From<&RunFile> for Replayed {
         Self {
             from: run.from.as_ref().map(|f| Box::new(f.point())),
             track: crate::runs::events(&run.track),
+            ended: run.ended.clone().map(Box::new),
         }
     }
 }
@@ -294,7 +301,11 @@ impl Session {
     /// Restart and replay `track` as recorded live input (a run file's,
     /// ADR 0059). Errors name the event that does not apply.
     pub fn replay(&mut self, recorded: impl Into<Replayed>) -> Result<(), String> {
-        let Replayed { from, mut track } = recorded.into();
+        let Replayed {
+            from,
+            mut track,
+            ended,
+        } = recorded.into();
         let events: Vec<(String, f64)> = track.iter().map(|e| (e.key.clone(), e.value)).collect();
         self.check_events(&events, "track")?;
         track.sort_by(|a, b| a.t.total_cmp(&b.t));
@@ -302,6 +313,7 @@ impl Session {
         if let Some(at) = from {
             self.go_on_at(&at)?;
             self.track.recorded = track;
+            self.expected = Expected::new(ended);
             return Ok(());
         }
         self.track.recorded = track;
@@ -315,15 +327,47 @@ impl Session {
         {
             self.restart_keeping_recorded().map_err(|e| e.to_string())?;
         }
+        self.expected = Expected::new(ended);
         Ok(())
+    }
+
+    /// How far from its recorded end the run replayed ended, once: for a
+    /// model that is not exact (ADR 0126 point 6).
+    pub fn take_compared(&mut self) -> Option<Compared> {
+        self.compared.take()
+    }
+
+    /// The replay goes no further: [`Session::take_compared`] then says so
+    /// if it did not get to the recorded end.
+    pub fn end_replay(&mut self) {
+        let t = self.time();
+        self.compared = self.compared.take().or_else(|| self.expected.over(t));
     }
 
     /// This run as a run file (ADR 0059): the model hash of the file it
     /// started from, its seed and settings, the schedule and the recorded
-    /// input. `model` is the model file's path relative to where the run
-    /// file goes.
-    pub fn run_file(&self, model: &str, name: &str, note: &str, created: &str) -> RunFile {
-        RunFile {
+    /// input; of a model that is not exact, also where it is now. `model`
+    /// is the model file's path relative to where the run file goes. An
+    /// error if what a plugin's program kept is no longer there to write.
+    pub fn run_file(
+        &self,
+        model: &str,
+        name: &str,
+        note: &str,
+        created: &str,
+    ) -> Result<RunFile, String> {
+        let mut from = self.went_on.clone();
+        for b in from.iter_mut().flat_map(|p| &mut p.blocks) {
+            if let Some(m) = &mut b.memory {
+                // With the calls noted here (ADR 0126 point 5).
+                *m = simsandbox_plugins::process::carried(m)
+                    .map_err(|e| format!("{}: {e}", b.name))?;
+            }
+        }
+        // At its start it ended nowhere yet.
+        let began = self.went_on_at().unwrap_or(0.0);
+        let ended = (self.time() > began).then(|| crate::ended::of(&self.sim, &self.ids));
+        Ok(RunFile {
             format: simsandbox_file::runs::RUN_FORMAT,
             model: model.into(),
             model_hash: simsandbox_file::runs::model_hash_with(&self.start_file, &self.data),
@@ -346,17 +390,15 @@ impl Session {
                     to: e.value,
                 })
                 .collect(),
-            from: self
-                .went_on
-                .as_ref()
-                .map(simsandbox_file::runs::RunFrom::of),
+            from: from.as_ref().map(simsandbox_file::runs::RunFrom::of),
             track: self
                 .track
                 .recorded
                 .iter()
                 .map(|e| (e.t, e.key.clone(), e.value))
                 .collect(),
-        }
+            ended: ended.flatten(),
+        })
     }
 
     /// Change a parameter by its key (`"block.param"`, or a declared
@@ -372,6 +414,8 @@ impl Session {
         let at_start = self.time() == 0.0 && self.sim.step_count() == 0;
         let t = self.time();
         self.track.record_live(t, key, value, at_start);
+        // It is another run from here on.
+        self.expected = Expected::default();
         self.after_param_change()
     }
 

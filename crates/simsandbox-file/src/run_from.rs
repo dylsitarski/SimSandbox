@@ -25,29 +25,60 @@ enum Value {
     Name(String),
 }
 
-impl Serialize for Values {
-    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        s.collect_seq(self.0.iter().map(|&v| match v {
+impl From<f64> for Value {
+    fn from(v: f64) -> Self {
+        match v {
             v if v.is_finite() => Value::Number(v),
             v if v.is_nan() => Value::Name("nan".into()),
             v if v > 0.0 => Value::Name("inf".into()),
             _ => Value::Name("-inf".into()),
-        }))
+        }
+    }
+}
+
+impl TryFrom<Value> for f64 {
+    type Error = String;
+
+    fn try_from(v: Value) -> Result<f64, String> {
+        match v {
+            Value::Number(v) => Ok(v),
+            Value::Name(n) => match n.as_str() {
+                "nan" => Ok(f64::NAN),
+                "inf" => Ok(f64::INFINITY),
+                "-inf" => Ok(f64::NEG_INFINITY),
+                _ => Err(format!("'{n}' is no number")),
+            },
+        }
+    }
+}
+
+/// One number, written as [`Values`] writes its own.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Number(pub f64);
+
+impl Serialize for Number {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        Value::from(self.0).serialize(s)
+    }
+}
+
+impl<'de> Deserialize<'de> for Number {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let v = f64::try_from(Value::deserialize(d)?);
+        v.map(Self).map_err(serde::de::Error::custom)
+    }
+}
+
+impl Serialize for Values {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.collect_seq(self.0.iter().map(|&v| Value::from(v)))
     }
 }
 
 impl<'de> Deserialize<'de> for Values {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         let values = Vec::<Value>::deserialize(d)?;
-        let number = |v: Value| match v {
-            Value::Number(v) => Ok(v),
-            Value::Name(n) => match n.as_str() {
-                "nan" => Ok(f64::NAN),
-                "inf" => Ok(f64::INFINITY),
-                "-inf" => Ok(f64::NEG_INFINITY),
-                _ => Err(serde::de::Error::custom(format!("'{n}' is no number"))),
-            },
-        };
+        let number = |v: Value| f64::try_from(v).map_err(serde::de::Error::custom);
         Ok(Self(
             values.into_iter().map(number).collect::<Result<_, _>>()?,
         ))

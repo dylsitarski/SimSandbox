@@ -372,7 +372,7 @@ fn a_run_that_went_on_is_saved_and_replayed_bit_for_bit() {
     steps(&mut new, 10);
     new.set_param_key("a.p", 0.5).unwrap();
     steps(&mut new, 20);
-    let run = new.run_file("m.ssbx.json", "r", "", "");
+    let run = new.run_file("m.ssbx.json", "r", "", "").unwrap();
     let text = run.to_json();
     let run = simsandbox_file::runs::RunFile::from_json(&text).unwrap();
     assert_eq!(run.to_json(), text);
@@ -506,7 +506,11 @@ fn a_run_file_that_went_on_is_read_as_every_interface_reads_it() {
     let path = |n: &str| dir.join(n).to_string_lossy().into_owned();
     let (model, run) = (path("m.ssbx.json"), path("m.r.run.json"));
     std::fs::write(&model, new.start_file().to_json()).unwrap();
-    std::fs::write(&run, new.run_file("m.ssbx.json", "r", "", "").to_json()).unwrap();
+    std::fs::write(
+        &run,
+        new.run_file("m.ssbx.json", "r", "", "").unwrap().to_json(),
+    )
+    .unwrap();
     let end = |r: &crate::runs::Replay| {
         assert!(r.warnings.is_empty(), "{:?}", r.warnings);
         let r = crate::run::run_with(

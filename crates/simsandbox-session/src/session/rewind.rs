@@ -23,6 +23,8 @@ pub(super) struct Rewind {
     /// The recorder (ADR 0064): without one, no snapshots and no rewind.
     recorder: Option<RecorderEntry>,
     steps_since_snapshot: usize,
+    /// What Blocks hold beside the snapshots to go back to them, in bytes.
+    beside: usize,
 }
 
 impl Rewind {
@@ -32,6 +34,7 @@ impl Rewind {
             snapshots: vec![start],
             recorder,
             steps_since_snapshot: 0,
+            beside: 0,
         }
     }
 
@@ -47,8 +50,10 @@ impl Rewind {
         self.steps_since_snapshot += 1;
         if self.steps_since_snapshot as u64 >= r.every() {
             self.steps_since_snapshot = 0;
-            self.snapshots.push(sim.snapshot());
-            self.fit(memory_mb);
+            // One it could not go on from is none.
+            self.snapshots
+                .extend(Some(sim.snapshot()).filter(Snapshot::is_whole));
+            self.fit(sim, memory_mb);
         }
     }
 
@@ -63,13 +68,15 @@ impl Rewind {
 
     /// Thin the snapshots to the recorder's budget: its own, or its share
     /// of the app's `memory_mb`.
-    pub(super) fn fit(&mut self, memory_mb: f64) {
+    pub(super) fn fit(&mut self, sim: &Simulator, memory_mb: f64) {
         let Some(r) = &self.recorder else {
             return;
         };
         // Its own budget, or its share of the app's.
         let mb = r.mb.unwrap_or(memory_mb / 4.0);
-        let budget = (mb * 1e6 / 8.0) as usize;
+        // Up to half of it goes to what Blocks hold beside them.
+        self.beside = sim.beside((mb * 1e6 / 2.0) as usize);
+        let budget = ((mb * 1e6) as usize).saturating_sub(self.beside) / 8;
         let held = |s: &[Snapshot]| s.iter().map(Snapshot::values).sum::<usize>();
         while self.snapshots.len() > 2
             && (self.snapshots.len() > MAX_SNAPSHOTS || held(&self.snapshots) > budget)
@@ -90,7 +97,7 @@ impl Rewind {
             _ => {}
         }
         self.recorder = recorder;
-        self.fit(memory_mb);
+        self.fit(sim, memory_mb);
     }
 
     /// Earliest and latest time it can rewind to (`now` without
@@ -103,7 +110,7 @@ impl Rewind {
 
     /// What the snapshots hold, in bytes.
     pub(super) fn bytes(&self) -> usize {
-        8 * self.snapshots.iter().map(Snapshot::values).sum::<usize>()
+        self.beside + 8 * self.snapshots.iter().map(Snapshot::values).sum::<usize>()
     }
 
     /// The latest snapshot at or before `t`.
@@ -165,6 +172,12 @@ impl Session {
         drop(self.recording.history_mut());
         let times: Vec<f64> = self.recording.shared().read().times().to_vec();
         let now = self.sim.snapshot();
+        if !now.is_whole() {
+            return Err(
+                "recomputing needs to come back to now, which a block's plugin could not save"
+                    .into(),
+            );
+        }
         let track = self.track.position();
         let plan = self.plan.clone();
         let warnings = self.warnings.len();

@@ -3,10 +3,12 @@
 //! it (the schedule in effect and the recorded live input, ADR 0058), the
 //! seed and settings used, and which model it was made with: a path and a
 //! hash of the model as saved, `controls` left out, so rearranging panes
-//! does not make a run stale. Results are not stored; replaying the run
-//! reproduces them.
+//! does not make a run stale. Results are not stored, as replaying the run
+//! reproduces them, but for where a run ended whose model is not exact
+//! ([`RunEnd`]).
 
-pub use crate::run_from::{BlockFrom, PartFrom, RunFrom, TableFrom, Values};
+pub use crate::run_end::{Compared, Level, RunEnd};
+pub use crate::run_from::{BlockFrom, Number, PartFrom, RunFrom, TableFrom, Values};
 use crate::{FileError, Loaded, ModelFile, ScheduledChange};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -66,6 +68,10 @@ pub struct RunFile {
     /// Recorded live input: `[t, key, value]` in the order it happened.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub track: Vec<(f64, String, f64)>,
+    /// Where it ended, if its model is not exact: a replay says how far
+    /// from there it ends (ADR 0126 point 6).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ended: Option<RunEnd>,
 }
 
 impl RunFile {
@@ -106,6 +112,9 @@ impl RunFile {
         }
         if let Some(message) = run.from.as_ref().and_then(RunFrom::problem) {
             return Err(bad("from".into(), message));
+        }
+        if let Some(message) = run.ended.as_ref().and_then(RunEnd::problem) {
+            return Err(bad("ended".into(), message));
         }
         if let Some(r) = &run.run {
             for (key, v) in [("dt", r.dt), ("t_end", r.t_end)] {
@@ -334,6 +343,7 @@ mod tests {
             }],
             from: None,
             track: vec![(0.5, "push.y".into(), 10.0)],
+            ended: None,
         };
         let again = RunFile::from_json(&run.to_json()).unwrap();
         assert_eq!(again, run);

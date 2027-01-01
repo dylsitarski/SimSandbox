@@ -165,7 +165,7 @@
               }
             }
           },
-          "memory": { "const": "saved", "description": "It remembers more than its states: its whole memory is saved with each snapshot. Needs a method." },
+          "memory": { "enum": [ "saved", "replayed" ], "description": "It remembers more than its states. saved: a module's whole memory, or what a program's NAME_save hands over, is saved with each snapshot. replayed, in a program only: to go back it is started again and given the same calls, which takes as long as getting there did. Needs a method and a state." },
           "exactness": { "enum": [ "here", "approximate" ], "description": "Said by every block that runs in a program: here, the same bits again on the same machine; or approximate." },
           "reads_time": { "type": "boolean", "description": "For a block without states: false if its outputs do not depend on the time, so that a model of such blocks is evaluated, not run. If absent, true." },
           "pictures": {

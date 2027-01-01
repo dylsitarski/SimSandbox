@@ -1278,6 +1278,41 @@ def test_a_plugins_program_runs_once_allowed(tmp_path, monkeypatch):
         ss.Model(allow_program=str(plugin))
 
 
+def test_a_replay_says_how_far_from_the_recorded_end_it_ends(tmp_path, monkeypatch):
+    """A model that is not exact (ADR 0126 point 6)."""
+    monkeypatch.setenv("SIMSANDBOX_SETTINGS", str(tmp_path / "settings"))
+    plugin = tmp_path / "heater"
+    ss.new_plugin(plugin, "python")
+    ss.Model().save(tmp_path / "m.ssbx.json")
+    m = ss.Model.load(tmp_path / "m.ssbx.json", allow_program=[plugin])
+    m.add_plugin(plugin, name="heater")
+    m.add_block("body", "heater.cooling")
+    m.add_block("room", "input.value", settings={"unit": "K"}, params={"y": 290.0})
+    m.connect("room.y", "body.room")
+    m.save(tmp_path / "m.ssbx.json")
+    r = m.run(t_end=1.0)
+    end = {
+        "exactness": "here",
+        "system": "elsewhere",
+        "processor": "x86_64",
+        "t": float(r.t[-1]),
+        "outputs": {"body.T": float(r["body.T"][-1]), "room.y": 290.0},
+    }
+    run = ss.Run(m, t_end=1.0, model_path=tmp_path / "m.ssbx.json")
+    run.ended = end
+    run.save(tmp_path / "m.r.run.json")
+    again = ss.Run.load(tmp_path / "m.r.run.json", allow_program=[plugin])
+    assert again.ended == end
+    assert any("bit for bit" in n and "elsewhere" in n for n in again.replay().notes)
+    again.ended["outputs"]["room.y"] = 280.0
+    assert any("furthest off is room.y" in n for n in again.replay().notes)
+    # Only its replay ends there.
+    assert not any("recorded" in n for n in m.run(t_end=1.0, inputs=again).notes)
+    again.ended["t"] = "late"
+    with pytest.raises(ss.ModelError, match="ended"):
+        again.replay()
+
+
 def test_a_plugins_block_is_added_and_run(tmp_path):
     """A block in WebAssembly (ADR 0123): SGP4's published first line."""
     import shutil
