@@ -2,7 +2,7 @@ use crate::implicit::System;
 use crate::integrators::Integrator;
 use simsandbox_core::block::{
     At, Block, BlockSpec, Changes, Derivatives, Equations, GeneratedCode, Lanes, MethodSpec,
-    Pictures, StepContext, StepIo,
+    Pictures, StepContext, StepIo, Unknowns,
 };
 use simsandbox_core::{Result, SimError};
 
@@ -37,6 +37,14 @@ pub trait OdeSystem: Equations + Send {
     fn as_generated_code(&self) -> Option<&dyn GeneratedCode> {
         None
     }
+
+    /// The unknowns it solves for ([`Block::as_unknowns`]).
+    fn as_unknowns(&self) -> Option<&dyn Unknowns> {
+        None
+    }
+
+    /// A run starts: what it keeps beside its state is as at first.
+    fn start(&self) {}
 
     /// The pictures it offers ([`Block::as_pictures`]).
     fn as_pictures(&self) -> Option<&dyn Pictures> {
@@ -93,6 +101,7 @@ impl Block for OdeBlock {
     }
 
     fn init(&mut self, params: &[f64], state: &mut [f64]) -> Result<()> {
+        self.system.start();
         self.system.initial_state(params, state);
         checked(self.system.as_ref())
     }
@@ -161,6 +170,10 @@ impl Block for OdeBlock {
 
     fn as_generated_code(&self) -> Option<&dyn GeneratedCode> {
         self.system.as_generated_code()
+    }
+
+    fn as_unknowns(&self) -> Option<&dyn Unknowns> {
+        self.system.as_unknowns()
     }
 
     fn as_pictures(&self) -> Option<&dyn Pictures> {

@@ -20,6 +20,7 @@ pub mod implicit;
 pub mod input;
 pub mod integrators;
 pub mod mesh;
+mod newton;
 pub mod ode;
 pub mod refine;
 pub mod registry;

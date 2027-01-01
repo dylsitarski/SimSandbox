@@ -8,9 +8,9 @@ use simsandbox_core::units::Unit;
 use simsandbox_core::{Result, SimError};
 use simsandbox_expr::{is_reserved, parse, Ast};
 /// The words that begin a statement other than an equation.
-const STATEMENTS: [&str; 14] = [
-    "grid", "table", "edges", "cells", "sides", "start", "remove", "add", "split", "merge", "edge",
-    "state", "param", "input",
+const STATEMENTS: [&str; 15] = [
+    "unknown", "grid", "table", "edges", "cells", "sides", "start", "remove", "add", "split",
+    "merge", "edge", "state", "param", "input",
 ];
 
 /// What follows `word` on a line that is its statement. `param = 2` and
@@ -165,6 +165,14 @@ pub(super) enum Lhs {
     State(String),
     Map(String),
     Defined(String),
+}
+
+/// An equation between two expressions, which the unknowns are found from
+/// (ADR 0127): `M = E - e*sin(E)`, `x^2 + y^2 = L^2`.
+pub(super) struct Implicit {
+    pub(super) number: usize,
+    /// Each side, with the character offset it starts at in the line.
+    pub(super) sides: [(Ast, usize); 2],
 }
 
 pub(super) fn definition_error(
@@ -547,7 +555,11 @@ impl StartLine {
 /// the block's kind is known (a map's `x[n]` is its present value).
 pub(super) struct EquationLine {
     pub(super) offset: usize,
-    pub(super) lhs: Lhs,
+    /// What the left side names, if it is one of the ways to; otherwise
+    /// it is an expression, which only an equation for unknowns has.
+    pub(super) lhs: Option<Lhs>,
+    /// The left side as written.
+    pub(super) left: String,
     pub(super) rhs: String,
     pub(super) unit: Option<(Unit, usize)>,
 }
@@ -560,13 +572,6 @@ fn read_equation(text: &str, line: usize) -> Result<EquationLine> {
             "expected an equation such as 'dx/dt = -k*x' or 'E = x^2'",
         ));
     };
-    let lhs_kind = read_lhs(lhs).ok_or_else(|| {
-        definition_error(
-            line,
-            1,
-            format!("'{}' is not 'dx/dt', 'x'', 'x[n+1]' or a name", lhs.trim()),
-        )
-    })?;
     let offset = lhs.chars().count() + 1;
     let (rhs, unit) = split_unit(rhs);
     let unit = match unit {
@@ -576,17 +581,34 @@ fn read_equation(text: &str, line: usize) -> Result<EquationLine> {
     };
     Ok(EquationLine {
         offset,
-        lhs: lhs_kind,
+        lhs: read_lhs(lhs),
+        left: lhs.to_string(),
         rhs,
         unit,
     })
+}
+
+impl EquationLine {
+    /// The mistake of a left side that names nothing, in a block without
+    /// unknowns.
+    pub(super) fn unnamed(&self, line: usize) -> SimError {
+        let left = self.left.trim();
+        definition_error(
+            line,
+            1,
+            format!(
+                "'{left}' is not 'dx/dt', 'x'', 'x[n+1]' or a name (an equation to solve needs \
+                 what it is solved for: 'unknown y')"
+            ),
+        )
+    }
 }
 
 /// One line of a definition, as its own text says it: which statement it
 /// is, and what its reader finds. A line that cannot be read keeps its
 /// mistake (`read` is an `Err`), reported when its turn comes among the
 /// lines ([`super::declare`] takes them in the language's order, not the
-/// written one). Declarations of names (`edge`, `state`, `param`, `input`)
+/// written one). Declarations of names (`edge`, `state`, `unknown`, `param`, `input`)
 /// stay as written: brackets after a name hold axes or a unit depending
 /// on the axes declared, so they are read once the axes are known.
 pub(super) enum Statement {
@@ -627,6 +649,13 @@ pub(super) enum Statement {
     },
     /// `state x[k] [m] = 0`, `rest` after `state`.
     State {
+        line: usize,
+        text: String,
+        rest: String,
+    },
+    /// `unknown E [rad] = 1`, `unknown E [rad] from M`, `rest` after
+    /// `unknown` (ADR 0127).
+    Unknown {
         line: usize,
         text: String,
         rest: String,
@@ -718,6 +747,11 @@ fn statement_of(text: &str, line: usize, maps: bool) -> Statement {
             rest,
         },
         "state" => Statement::State {
+            line,
+            text: text.to_string(),
+            rest,
+        },
+        "unknown" => Statement::Unknown {
             line,
             text: text.to_string(),
             rest,

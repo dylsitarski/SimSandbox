@@ -1,6 +1,6 @@
 # Method classification
 
-_Last updated: 2026-12-29_
+_Last updated: 2027-01-01_
 
 Every method carries two labels, one for speed and one for accuracy. They are separate because they are independent: an analytic pendulum is both real-time and verified, while a coarse CFD run can be slow and only roughly right. Rationale: [ADR 0004](../decisions/0004-method-classification.md). Code: `SpeedClass`, `AccuracyClass`, `MethodLabels` in `crates/simsandbox-core/src/block.rs`.
 
@@ -28,6 +28,8 @@ Shorthand for common combinations: **Interactive** = real-time; **Exploratory** 
 | Backward Euler (implicit, L-stable) | Real-time | Qualitative |
 | TR-BDF2 (implicit, L-stable) | Real-time | Quantitative |
 | Exact methods: unit conversions, input blocks, formulas, maps | Real-time | Quantitative (no method declares Verified, [ADR 0061](../decisions/0061-verified-is-earned-per-case.md)) |
+
+**Unknowns** ([ADR 0127](../decisions/0127-implicit-equations-and-steady-states.md)) do not change a block's labels: they are found to 1e-10 of their size at every evaluation, or the run stops. Where several solutions exist, the labels do not say that the one found is the one meant; that depends on where the search starts.
 
 ## Composition rules
 

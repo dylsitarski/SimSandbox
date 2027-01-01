@@ -11,8 +11,9 @@ use simsandbox_expr::Edge;
 /// The registers of a block's programs: what [`registers`] establishes.
 /// Each quantity is a variable (a place in `spans`), laid out in this
 /// order: t, states, inputs, each table's row ids and corners, parameters,
-/// defined quantities, the axes (these two read as outputs), the grid's
-/// ends and spacing, edge values, the rules' conditions and values, rates.
+/// unknowns and defined quantities, the axes (these two read as outputs), the grid's
+/// ends and spacing, edge values, the rules' conditions and values, the sides of the equations for
+/// the unknowns and where their searches start, rates.
 pub(super) struct Registers {
     /// Each variable's registers, and the factor from its unit to SI.
     pub(super) spans: Vec<Span>,
@@ -40,6 +41,11 @@ pub(super) struct Registers {
     /// Each rule's condition and the values of the rows it adds, over
     /// the rows it removes or those it adds from (ADR 0079).
     pub(super) rules: Vec<(usize, Vec<usize>)>,
+    /// The two sides of each equation for the unknowns, in SI (ADR 0127):
+    /// every left side's registers, then every right side's.
+    pub(super) sides: [Vec<usize>; 2],
+    /// Where the search for each unknown starts, if `from` an expression.
+    pub(super) froms: Vec<Option<usize>>,
     /// Each state's rate.
     pub(super) rates: Vec<usize>,
     /// Each array parameter: its elements' registers, one after another
@@ -129,6 +135,8 @@ pub(super) fn registers(d: &Declared, s: &Shaped, units: &Units) -> Registers {
         grid: Vec::new(),
         edges: Vec::new(),
         rules: Vec::new(),
+        sides: [Vec::new(), Vec::new()],
+        froms: Vec::new(),
         rates: Vec::new(),
         array_params: Vec::new(),
         layout: Layout {
@@ -217,6 +225,21 @@ pub(super) fn registers(d: &Declared, s: &Shaped, units: &Units) -> Registers {
                 .map(|(c, ..)| r.add(n, scale_of(c)))
                 .collect();
             (cond, vals)
+        })
+        .collect();
+    for side in 0..2 {
+        r.sides[side] = s
+            .over
+            .iter()
+            .map(|axes| r.add(super::shapes::cells_of(axes, grid), 1.0))
+            .collect();
+    }
+    r.froms = d
+        .unknowns
+        .iter()
+        .map(|u| {
+            u.from.as_ref()?;
+            Some(r.add(len_of(&u.name), scale_of(&u.name)))
         })
         .collect();
     r.rates = d

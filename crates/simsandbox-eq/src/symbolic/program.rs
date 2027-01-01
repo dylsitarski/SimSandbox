@@ -30,6 +30,10 @@ pub(super) struct Steps {
     edges: Vec<Step>,
     /// Array states' initial values.
     init: Vec<Step>,
+    /// Each side of each equation for the unknowns, and where the searches
+    /// start that do `from` an expression (ADR 0127).
+    sides: Vec<Step>,
+    froms: Vec<Step>,
     /// Rules' conditions and the values of new rows (ADR 0079), from
     /// the values after a step.
     rules: Vec<Step>,
@@ -118,14 +122,24 @@ impl Lowering<'_> {
             &r.ends,
         )
         .map_err(|e| {
-            let hint = if d
+            let hint = match d
                 .defined
                 .iter()
-                .any(|x| e.message == format!("unknown name '{x}'"))
+                .find(|x| e.message == format!("unknown name '{x}'"))
             {
-                " (it is defined further down; define it above this line)"
-            } else {
-                ""
+                // It depends on itself: an equation to solve.
+                Some(x)
+                    if d.equations.iter().any(|l| {
+                        matches!(&l.lhs, Lhs::Defined(n) if n == x)
+                            && d.used_by(&[&l.ast]).contains(x)
+                    }) =>
+                {
+                    format!(
+                        " ({x} depends on itself here; to solve for it declare it: 'unknown {x}')"
+                    )
+                }
+                Some(_) => " (it is defined further down; define it above this line)".into(),
+                None => String::new(),
             };
             definition_error(line, offset + e.column, format!("{}{hint}", e.message))
         })?;
@@ -217,6 +231,30 @@ pub(super) fn steps(d: &Declared, s: &Shaped, r: &Registers) -> Result<Steps> {
             }
         }
     }
+    // In SI, whatever the units of what stands in them.
+    let mut sides = Vec::new();
+    for (k, (i, axes)) in d.implicit.iter().zip(&s.over).enumerate() {
+        for (side, (ast, at)) in i.sides.iter().enumerate() {
+            let e = low.resolve(ast, d.defined.len(), Some(axes), i.number, *at)?;
+            let var = r.sides[side][k];
+            sides.push((var, low.stored(e, var)));
+        }
+    }
+    let mut froms = Vec::new();
+    for (u, var) in d.unknowns.iter().zip(&r.froms) {
+        if let (Some((ast, col)), Some(var)) = (&u.from, var) {
+            let own = s.arrays.of(&u.name);
+            let e = match number(ast) {
+                Some(v) => fit(Expr::Num(v), &[], &own, None, &d.grid),
+                None => {
+                    let visible = d.defined.len();
+                    let e = low.resolve(ast, visible, Some(&own), u.line, col - 1)?;
+                    low.stored(e, *var)
+                }
+            };
+            froms.push((*var, e));
+        }
+    }
     // One per state, in state order.
     rates.sort_by_key(|x| x.0);
     let grid = low.grid_steps()?;
@@ -264,6 +302,8 @@ pub(super) fn steps(d: &Declared, s: &Shaped, r: &Registers) -> Result<Steps> {
         grid,
         edges,
         init,
+        sides,
+        froms,
         rules,
     })
 }
@@ -297,6 +337,10 @@ pub(super) struct Programs {
     pub(super) init: Option<Program>,
     /// Computes the rules' conditions and values, if there are rules.
     pub(super) rules: Option<Program>,
+    /// Computes the two sides of the equations for the unknowns, and
+    /// where their searches start (ADR 0127).
+    pub(super) sides: Option<Program>,
+    pub(super) froms: Option<Program>,
     pub(super) outputs_copy: Copies,
     pub(super) rates_copy: Copies,
     /// Register buffers: outputs, rates, initial values, rules.
@@ -313,9 +357,19 @@ pub(super) fn programs(d: &Declared, r: &Registers, steps: &Steps) -> Programs {
         steps
             .defined
             .iter()
-            .enumerate()
-            .map(|(k, e)| (r.defined[k], e)),
+            .zip(&r.defined[d.unknowns.len()..])
+            .map(|(e, &v)| (v, e)),
     );
+    let of = |steps: &[Step]| {
+        let wanted: Vec<usize> = steps.iter().map(|s| s.0).collect();
+        let mut all = output_steps.clone();
+        all.extend(steps.iter().map(|(v, e)| (*v, e)));
+        let mut p = Program::with_layout(&r.spans, r.size, &needed(all, &wanted));
+        simsandbox_compiled::compile(&mut p);
+        p
+    };
+    let sides = (!steps.sides.is_empty()).then(|| of(&steps.sides));
+    let froms = (!steps.froms.is_empty()).then(|| of(&steps.froms));
     let mut rate_steps = output_steps.clone();
     rate_steps.extend(steps.rates.iter().enumerate().map(|(k, e)| (r.rates[k], e)));
     let rate_steps = needed(rate_steps, &r.rates);
@@ -370,6 +424,8 @@ pub(super) fn programs(d: &Declared, r: &Registers, steps: &Steps) -> Programs {
         rates,
         init,
         rules,
+        sides,
+        froms,
         outputs_copy,
         rates_copy,
         scratch,

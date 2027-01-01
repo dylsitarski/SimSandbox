@@ -9,6 +9,7 @@ use super::shaped::shape;
 use super::statements::{definition_error, dynamics, statements};
 use super::tables::tables;
 use super::units::units;
+use super::unknowns::Unknowns;
 use super::EquationSet;
 use simsandbox_core::{Result, SimError};
 
@@ -82,11 +83,15 @@ impl EquationSet {
             rates,
             init,
             rules: rules_program,
+            sides,
+            froms,
             outputs_copy,
             rates_copy,
             scratch,
         } = programs(&declared, &registers, &steps);
+        let unknowns = Unknowns::new(&declared, &shaped, &registers, sides, froms)?;
         Ok(Self {
+            unknowns,
             kind: declared.kind,
             spec,
             layout: registers.layout,

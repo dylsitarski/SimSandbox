@@ -270,15 +270,15 @@ impl Workspace {
     }
 }
 
-struct Structure {
+pub(crate) struct Structure {
     /// For each column, the rows it appears in (the diagonal included).
-    rows_of: Vec<Vec<usize>>,
+    pub(crate) rows_of: Vec<Vec<usize>>,
     /// Columns perturbed together.
-    colours: Vec<Vec<usize>>,
+    pub(crate) colours: Vec<Vec<usize>>,
     /// The matrix's rows, column after column, where each column starts
     /// among them, and its LU's structure.
-    row_idx: Vec<usize>,
-    col_ptr: Vec<usize>,
+    pub(crate) row_idx: Vec<usize>,
+    pub(crate) col_ptr: Vec<usize>,
     lu: crate::sparse_lu::Symbolic,
     /// `faer`'s, made when a pivot first refuses the LU above.
     fallback: std::sync::OnceLock<std::result::Result<Pivoting, String>>,
@@ -288,14 +288,14 @@ struct Structure {
 type Pivoting = (SymbolicSparseColMat<usize>, SymbolicLu<usize>);
 
 /// A factorised matrix.
-enum Factor {
+pub(crate) enum Factor {
     Own(crate::sparse_lu::Numeric),
     Pivoted(Box<Lu<usize, f64>>),
 }
 
 impl Factor {
     /// Solve in place.
-    fn solve(&self, s: &Structure, x: &mut [f64], work: &mut crate::sparse_lu::Work) {
+    pub(crate) fn solve(&self, s: &Structure, x: &mut [f64], work: &mut crate::sparse_lu::Work) {
         match self {
             Factor::Own(f) => s.lu.solve_with(f, x, work),
             Factor::Pivoted(lu) => {
@@ -319,7 +319,7 @@ impl Workspace {
 
 impl Structure {
     /// From each row's columns (`deps[i]`: the states rate `i` reads).
-    fn new(n: usize, deps: &[Vec<usize>]) -> Result<Self> {
+    pub(crate) fn new(n: usize, deps: &[Vec<usize>]) -> Result<Self> {
         let mut rows_of: Vec<Vec<usize>> = vec![Vec::new(); n];
         for (i, cols) in deps.iter().enumerate() {
             for &j in cols {
@@ -383,6 +383,26 @@ impl Structure {
         });
         made.as_ref()
             .map_err(|e| SimError::Block(format!("implicit method: {e}")))
+    }
+
+    /// The matrix of `values`, in the pattern's order, factorised.
+    pub(crate) fn factor(
+        &self,
+        values: &[f64],
+        spare: Option<crate::sparse_lu::Numeric>,
+        work: &mut crate::sparse_lu::Work,
+    ) -> Result<Factor> {
+        if let Some(f) = self.lu.factorise_with(values, spare, work) {
+            return Ok(Factor::Own(f));
+        }
+        // A pivot too small without row interchanges: with them.
+        let (pattern, symbolic) = self.pivoted()?;
+        let matrix = SparseColMat::<usize, f64>::new(pattern.clone(), values.to_vec());
+        Lu::try_new_with_symbolic(symbolic.clone(), matrix.as_ref())
+            .map(|lu| Factor::Pivoted(Box::new(lu)))
+            .map_err(|e| {
+                SimError::Block(format!("implicit method: the matrix is singular ({e:?})"))
+            })
     }
 
     /// The structure of `f` when the system does not give it: dense up
@@ -577,15 +597,8 @@ fn factorise_with_faer(
         }
     }
     let differences = !differences.is_empty();
-    if let Some(f) = s.lu.factorise_with(values, spare.take(), lu) {
-        return Ok((Factor::Own(f), differences));
-    }
-    // A pivot too small without row interchanges: with them.
-    let (pattern, symbolic) = s.pivoted()?;
-    let matrix = SparseColMat::<usize, f64>::new(pattern.clone(), values.clone());
-    Lu::try_new_with_symbolic(symbolic.clone(), matrix.as_ref())
-        .map(|lu| (Factor::Pivoted(Box::new(lu)), differences))
-        .map_err(|e| SimError::Block(format!("implicit method: the matrix is singular ({e:?})")))
+    let factor = s.factor(values, spare.take(), lu)?;
+    Ok((factor, differences))
 }
 
 /// How a stage's corrections stand.

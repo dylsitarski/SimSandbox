@@ -30,8 +30,12 @@ fn comment_at(line: &str) -> Option<usize> {
     None
 }
 
-/// The name a line declares: `param m …`, `input F …`, `state x …`, or an
-/// equation's left side (`x = …`, `dx/dt = …`, `x' = …`, `x[n+1] = …`).
+/// Words that declare the name after them.
+const WORDS: [&str; 4] = ["param ", "input ", "state ", "unknown "];
+
+/// The name a line declares: `param m …`, `input F …`, `state x …`,
+/// `unknown E …`, or an equation's left side (`x = …`, `dx/dt = …`,
+/// `x' = …`, `x[n+1] = …`).
 fn declared(code: &str) -> Option<String> {
     let t = code.trim();
     let ident = |s: &str| -> Option<String> {
@@ -41,7 +45,7 @@ fn declared(code: &str) -> Option<String> {
             .collect();
         (!n.is_empty()).then_some(n)
     };
-    for word in ["param ", "input ", "state "] {
+    for word in WORDS {
         if let Some(rest) = t.strip_prefix(word) {
             return ident(rest.trim_start());
         }
@@ -50,7 +54,10 @@ fn declared(code: &str) -> Option<String> {
     if let Some(inner) = lhs.strip_prefix('d').and_then(|r| r.strip_suffix("/dt")) {
         return ident(inner.trim());
     }
-    ident(lhs)
+    // An expression (`x^2 + y^2 = L^2`) names nothing.
+    let n = ident(lhs)?;
+    let rest = lhs[n.len()..].trim_start();
+    (rest.is_empty() || rest.starts_with(['\'', '['])).then_some(n)
 }
 
 /// The lines without their notes, and the notes. A role that is not one
@@ -60,6 +67,8 @@ pub(super) fn read(lines: &[String]) -> Result<(Vec<String>, Notes)> {
     let mut code_lines = Vec::with_capacity(lines.len());
     let mut started = false;
     let mut summary: Vec<String> = Vec::new();
+    // The notes of lines `name = …`, and the names other lines declare.
+    let (mut plain, mut elsewhere) = (Vec::new(), Vec::new());
     for (k, line) in lines.iter().enumerate() {
         let (code, comment) = match comment_at(line) {
             Some(i) => (&line[..i], Some(line[i + 1..].trim())),
@@ -100,7 +109,25 @@ pub(super) fn read(lines: &[String]) -> Result<(Vec<String>, Notes)> {
         if let (Some(c), Some(n)) = (comment.filter(|c| !c.is_empty()), declared(&code)) {
             notes.descriptions.push((n, c.to_string()));
         }
+        let left = code.split_once('=').map_or("", |(l, _)| l.trim());
+        match declared(&code) {
+            Some(n) if n == left => plain.extend(
+                comment
+                    .filter(|c| !c.is_empty())
+                    .map(|_| notes.descriptions.len() - 1),
+            ),
+            Some(n) => elsewhere.push(n),
+            None => {}
+        }
         code_lines.push(code);
+    }
+    // An equation between names declared elsewhere (ADR 0127), `M = E -
+    // e*sin(E)`, is described by its note, not M.
+    for k in plain.into_iter().rev() {
+        let n = &notes.descriptions[k].0;
+        if elsewhere.contains(n) || notes.descriptions[..k].iter().any(|d| d.0 == *n) {
+            notes.descriptions.remove(k);
+        }
     }
     notes.summary = summary.join("\n");
     Ok((code_lines, notes))

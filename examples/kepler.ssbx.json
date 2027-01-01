@@ -1,0 +1,62 @@
+{
+  "format": 1,
+  "agent": true,
+  "description": "A comet on Kepler's ellipse. Where it is at a time t follows from the eccentric anomaly E, which is not a formula of t: it solves Kepler's equation M = E - e*sin(E), with M growing evenly. The line 'unknown E [rad] = 1' asks for that (ADR 0127): the search starts from 1 rad once and then from the solution of the step before. Near the sun the comet sweeps past (E runs ahead of M), far out it lingers. Drag e: 0 is a circle, 0.99 a long thin ellipse.",
+  "run": {
+    "dt": 0.01,
+    "t_end": 30
+  },
+  "blocks": [
+    {
+      "name": "comet",
+      "type": "eq.equations",
+      "equations": [
+        "# A body on an ellipse around the sun, which is at the origin, by Kepler's equation.",
+        "param a = 1  # half the ellipse's length, in astronomical units",
+        "param e = 0.8  # the eccentricity: 0 a circle, towards 1 a long ellipse",
+        "param P [s] = 10  # how long one turn takes (10 s stand for a year or a century)",
+        "unknown E [rad] = 1  # the eccentric anomaly: the angle from the ellipse's centre",
+        "M = 2*pi*t/P [rad]  # the mean anomaly: what the angle would be at an even pace",
+        "r = a*(1 - e*cos(E))  # the distance from the sun",
+        "x = a*(cos(E) - e)",
+        "y = a*sqrt(1 - e^2)*sin(E)",
+        "M = E - e*sin(E)  # Kepler's equation, for E"
+      ]
+    }
+  ],
+  "controls": {
+    "params": {
+      "comet.e": {
+        "slider": true,
+        "range": [
+          0.0,
+          0.99
+        ],
+        "pin": true
+      }
+    },
+    "views": [
+      {
+        "type": "plot.xy",
+        "bind": {
+          "x": "comet.x",
+          "y": "comet.y"
+        },
+        "style": {
+          "equal_scales": 1.0
+        }
+      },
+      {
+        "type": "plot.xy",
+        "bind": {
+          "x": "t",
+          "y": [
+            "comet.E",
+            "comet.M"
+          ]
+        }
+      }
+    ],
+    "recorder": {}
+  }
+}

@@ -8,12 +8,12 @@ use super::shapes::{cells_of, Shapes};
 use super::starts::{quoted_file, read_starts, StartCsv, Starts};
 use super::statements::{
     as_read, column_of, definition_error, is_name, name_and_unit, read_edges, read_unit,
-    split_dims, split_top, EdgeLine, EquationLine, Lhs, Line, Statement, Written,
+    split_dims, split_top, EdgeLine, EquationLine, Implicit, Lhs, Line, Statement, Written,
 };
 use super::{element_name, Axis, Kind};
 use simsandbox_core::units::Unit;
 use simsandbox_core::{Result, SimError};
-use simsandbox_expr::{is_reserved, parse};
+use simsandbox_expr::{is_reserved, parse, Ast};
 
 /// A `state` line (ADR 0049), once its state is found among the
 /// equations' left sides.
@@ -27,6 +27,16 @@ pub(super) struct StateDecl {
     pub(super) array: bool,
     /// An array's initial value as written.
     pub(super) init: Option<Written>,
+}
+
+/// An `unknown` line (ADR 0127).
+pub(super) struct UnknownDecl {
+    pub(super) name: String,
+    pub(super) line: usize,
+    /// Where every search for it starts, `from M`, with its column; else
+    /// it starts from the last solution, and the first from its parameter
+    /// `E0`.
+    pub(super) from: Option<(Ast, usize)>,
 }
 
 /// An array parameter (ADR 0069), `param m[k] = 1000`: a parameter per
@@ -52,7 +62,11 @@ pub(super) struct Declared {
     /// Units by name, as declared (ADR 0045) or given by a rate's.
     pub(super) units: std::collections::HashMap<String, Unit>,
     pub(super) kind: Kind,
-    /// The equations, in written order, their right sides parsed.
+    /// The unknowns (ADR 0127), in written order, and the equations they
+    /// are found from.
+    pub(super) unknowns: Vec<UnknownDecl>,
+    pub(super) implicit: Vec<Implicit>,
+    /// The other equations, in written order, their right sides parsed.
     pub(super) equations: Vec<Line>,
     /// For each equation, its left side's place: among the states for a
     /// state's, among the defined quantities for one of those.
@@ -61,7 +75,8 @@ pub(super) struct Declared {
     /// keeps them in its tables, the rest in its fixed state (ADR 0079).
     /// Each has one equation.
     pub(super) states: Vec<String>,
-    /// The defined quantities, in written order.
+    /// The quantities computed at each instant: the unknowns, then those
+    /// defined by a line, each in written order.
     pub(super) defined: Vec<String>,
     pub(super) inputs: Vec<String>,
     /// The declared parameters (an array's elements each), with their
@@ -75,6 +90,49 @@ pub(super) struct Declared {
     pub(super) array_params: Vec<ArrayParam>,
     pub(super) edges: Vec<EdgeLine>,
     pub(super) rules: Vec<RuleLine>,
+}
+
+impl Declared {
+    /// Every side of an equation there is, and where searches start, in
+    /// written order: where the names a definition uses stand.
+    pub(super) fn expressions(&self) -> Vec<&Ast> {
+        let mut all: Vec<(usize, &Ast)> = Vec::new();
+        all.extend(self.equations.iter().map(|l| (l.number, &l.ast)));
+        for i in &self.implicit {
+            all.extend(i.sides.iter().map(|s| (i.number, &s.0)));
+        }
+        for u in &self.unknowns {
+            all.extend(u.from.iter().map(|f| (u.line, &f.0)));
+        }
+        all.sort_by_key(|a| a.0);
+        all.into_iter().map(|a| a.1).collect()
+    }
+
+    /// The names `of` uses, and those the defined quantities among them
+    /// use, and so on.
+    pub(super) fn used_by(&self, of: &[&Ast]) -> Vec<String> {
+        let mut names: Vec<String> = Vec::new();
+        let add = |a: &Ast, names: &mut Vec<String>| {
+            for (n, _) in a.names() {
+                if !names.contains(&n) {
+                    names.push(n);
+                }
+            }
+        };
+        of.iter().for_each(|a| add(a, &mut names));
+        let mut k = 0;
+        while k < names.len() {
+            let line = self
+                .equations
+                .iter()
+                .find(|l| matches!(&l.lhs, Lhs::Defined(n) if *n == names[k]));
+            if let Some(l) = line {
+                add(&l.ast, &mut names);
+            }
+            k += 1;
+        }
+        names
+    }
 }
 
 /// The axes' names, by place.
@@ -105,6 +163,8 @@ struct Names<'a> {
     /// `state` lines: name, line, and for an array its initial value as
     /// written, if any.
     states: Vec<(String, usize, Option<Option<Written>>)>,
+    /// `unknown` lines: name, line, and where its searches start if given.
+    unknowns: Vec<(String, usize, Option<Written>)>,
     arrays: Shapes,
     array_params: Vec<ArrayParam>,
     edges: Vec<EdgeLine>,
@@ -152,20 +212,71 @@ impl Names<'_> {
             init = Some(value.map(|v| (v.to_string(), number, column_of(text, v.trim()))));
             self.arrays.insert(n.clone(), dims);
         } else if let Some(v) = value {
-            let v = v.trim().parse::<f64>().map_err(|_| {
-                definition_error(number, 1, format!("'{}' is not a number", v.trim()))
-            })?;
-            let p = format!("{n}0");
-            if self.params.iter().any(|d| d.0 == p) {
-                return Err(definition_error(
-                    number,
-                    1,
-                    format!("{p} is declared twice (here as the initial value of {n})"),
-                ));
-            }
-            self.params.push((p, v, number));
+            self.start_param(number, &n, v, "initial value")?;
         }
         self.states.push((n, number, init));
+        Ok(())
+    }
+
+    /// The parameter `n0` where `n` starts, declared by its own line.
+    fn start_param(&mut self, number: usize, n: &str, v: &str, what: &str) -> Result<()> {
+        let v = v
+            .trim()
+            .parse::<f64>()
+            .map_err(|_| definition_error(number, 1, format!("'{}' is not a number", v.trim())))?;
+        let p = format!("{n}0");
+        if self.params.iter().any(|d| d.0 == p) {
+            return Err(definition_error(
+                number,
+                1,
+                format!("{p} is declared twice (here as the {what} of {n})"),
+            ));
+        }
+        self.params.push((p, v, number));
+        Ok(())
+    }
+
+    /// `unknown E [rad] = 1`, `unknown f[x] = 0`, `unknown E [rad] from M`
+    /// (ADR 0127); `rest` after `unknown`.
+    fn unknown(&mut self, number: usize, text: &str, rest: &str) -> Result<()> {
+        // `from` stands after the name, its axes and its unit.
+        let from = rest
+            .match_indices(" from ")
+            .map(|(i, w)| (&rest[..i], &rest[i + w.len()..]))
+            .find(|(head, _)| head.matches('[').count() == head.matches(']').count());
+        let (head, from, value) = match (from, rest.split_once('=')) {
+            (Some((h, f)), _) if !h.contains('=') => (h, Some(f), None),
+            (_, Some((h, v))) => (h, None, Some(v)),
+            _ => (rest, None, None),
+        };
+        let (head, array) = split_dims(head, &self.axes, number)?;
+        let (n, unit) = name_and_unit(&head);
+        if !self.free(&n) {
+            let how = if n.contains([',', ' ']) {
+                "write a line for each unknown, 'unknown E [rad] = 1'".to_string()
+            } else {
+                format!("'{n}' cannot be an unknown's name")
+            };
+            return Err(definition_error(number, 1, how));
+        }
+        if self.unknowns.iter().any(|d| d.0 == n) {
+            return Err(definition_error(
+                number,
+                1,
+                format!("'{n}' is declared twice"),
+            ));
+        }
+        if let Some(u) = unit {
+            self.units.insert(n.clone(), read_unit(&u, number, 1)?);
+        }
+        if let Some(dims) = array {
+            self.arrays.insert(n.clone(), dims);
+        }
+        if let Some(v) = value {
+            self.start_param(number, &n, v, "start of the search for")?;
+        }
+        let from = from.map(|f| (f.to_string(), number, column_of(text, f.trim())));
+        self.unknowns.push((n, number, from));
         Ok(())
     }
 
@@ -217,15 +328,17 @@ impl Names<'_> {
             ));
         }
         if let Some(d) = self.params.iter().find(|d| d.0 == n) {
-            let state = n
-                .strip_suffix('0')
-                .filter(|x| self.states.iter().any(|s| s.0 == *x));
-            let why = match state {
-                Some(x) => format!(
+            let x = n.strip_suffix('0').unwrap_or_default();
+            let why = match () {
+                _ if self.states.iter().any(|s| s.0 == x) => format!(
                     "{n} is declared twice (line {} gives it as the initial value of {x})",
                     d.2
                 ),
-                None => format!("'{n}' is declared twice"),
+                _ if self.unknowns.iter().any(|s| s.0 == x) => format!(
+                    "{n} is declared twice (line {} gives it as the start of the search for {x})",
+                    d.2
+                ),
+                _ => format!("'{n}' is declared twice"),
             };
             return Err(definition_error(number, 1, why));
         }
@@ -394,8 +507,16 @@ impl Names<'_> {
             return Ok(());
         };
         match &eq.lhs {
-            Lhs::State(n) => self.rates.push((n.clone(), unit, number, column)),
-            Lhs::Map(n) | Lhs::Defined(n) => {
+            None => {
+                return Err(definition_error(
+                    number,
+                    column,
+                    "a unit after an equation is that of the name on its left; here there is \
+                     an expression",
+                ))
+            }
+            Some(Lhs::State(n)) => self.rates.push((n.clone(), unit, number, column)),
+            Some(Lhs::Map(n) | Lhs::Defined(n)) => {
                 if let Some(d) = self.units.get(n).filter(|d| d.dim != unit.dim) {
                     return Err(definition_error(
                         number,
@@ -418,8 +539,12 @@ fn kind_of(equations: &[(usize, &EquationLine)]) -> Result<Kind> {
                 .into(),
         ));
     }
-    let continuous = equations.iter().find(|s| matches!(s.1.lhs, Lhs::State(_)));
-    let map = equations.iter().find(|s| matches!(s.1.lhs, Lhs::Map(_)));
+    let continuous = equations
+        .iter()
+        .find(|s| matches!(s.1.lhs, Some(Lhs::State(_))));
+    let map = equations
+        .iter()
+        .find(|s| matches!(s.1.lhs, Some(Lhs::Map(_))));
     match (continuous, map) {
         (Some(_), Some(m)) => Err(definition_error(
             m.0,
@@ -490,12 +615,16 @@ fn read_names<'a>(
         params: Vec::new(),
         input_params: Vec::new(),
         states: Vec::new(),
+        unknowns: Vec::new(),
         array_params: Vec::new(),
         edges: Vec::new(),
         rules: Vec::new(),
         rates: Vec::new(),
         equations: Vec::new(),
     };
+    let solves = statements
+        .iter()
+        .any(|s| matches!(s, Statement::Unknown { .. }));
     for s in statements {
         match s {
             Statement::Blank
@@ -511,10 +640,14 @@ fn read_names<'a>(
                 names.edges.extend(edges);
             }
             Statement::State { line, text, rest } => names.state(*line, text, rest)?,
+            Statement::Unknown { line, text, rest } => names.unknown(*line, text, rest)?,
             Statement::Param { line, rest } => names.param(*line, rest)?,
             Statement::Input { line, rest } => names.input(*line, rest)?,
             Statement::Equation { line, read } => {
                 let eq = as_read(read)?;
+                if eq.lhs.is_none() && !solves {
+                    return Err(eq.unnamed(*line));
+                }
                 names.equation_unit(*line, eq)?;
                 names.equations.push((*line, eq));
             }
@@ -523,26 +656,49 @@ fn read_names<'a>(
     Ok(names)
 }
 
-/// The equations' right sides, parsed.
-fn parse_equations(kind: Kind, sides: &[(usize, &EquationLine)]) -> Result<Vec<Line>> {
-    let mut equations = Vec::new();
+/// The equations, parsed: those giving what their left side names, and
+/// those the unknowns are found from, whose left side is an expression or
+/// a name `known` by another line.
+fn parse_equations(
+    kind: Kind,
+    sides: &[(usize, &EquationLine)],
+    solves: bool,
+    known: &dyn Fn(&str) -> bool,
+) -> Result<(Vec<Line>, Vec<Implicit>)> {
+    let mut equations: Vec<Line> = Vec::new();
+    let mut implicit = Vec::new();
     for &(number, eq) in sides {
         // In maps, x[n] is the current value: blank out "[n]" so columns stay put.
-        let rhs = if kind == Kind::Map {
-            eq.rhs.replace("[n]", "   ")
-        } else {
-            eq.rhs.clone()
+        let read = |text: &str, offset: usize| {
+            let text = if kind == Kind::Map {
+                text.replace("[n]", "   ")
+            } else {
+                text.to_string()
+            };
+            parse(&text).map_err(|e| definition_error(number, offset + e.column, e.message))
         };
-        let ast =
-            parse(&rhs).map_err(|e| definition_error(number, eq.offset + e.column, e.message))?;
-        equations.push(Line {
-            number,
-            offset: eq.offset,
-            lhs: eq.lhs.clone(),
-            ast,
-        });
+        let ast = read(&eq.rhs, eq.offset)?;
+        let defined = |n: &str| {
+            equations
+                .iter()
+                .any(|l| matches!(&l.lhs, Lhs::Defined(m) if m == n))
+        };
+        match &eq.lhs {
+            Some(lhs) if !(solves && matches!(lhs, Lhs::Defined(n) if known(n) || defined(n))) => {
+                equations.push(Line {
+                    number,
+                    offset: eq.offset,
+                    lhs: lhs.clone(),
+                    ast,
+                })
+            }
+            _ => implicit.push(Implicit {
+                number,
+                sides: [(read(&eq.left, 0)?, 0), (ast, eq.offset)],
+            }),
+        }
     }
-    Ok(equations)
+    Ok((equations, implicit))
 }
 
 /// Read what the statements declare, in the language's order: the
@@ -567,6 +723,7 @@ pub(super) fn declare(
         params,
         input_params,
         states: state_lines,
+        unknowns: unknown_lines,
         arrays,
         array_params,
         edges,
@@ -576,12 +733,53 @@ pub(super) fn declare(
         ..
     } = read_names(statements, &grid, units)?;
     let kind = kind_of(&sides)?;
-    let equations = parse_equations(kind, &sides)?;
+    // In a block with unknowns a line whose left side is not a new name
+    // is an equation for them (ADR 0127 point 1).
+    let is_state = |n: &str| {
+        sides
+            .iter()
+            .any(|s| matches!(&s.1.lhs, Some(Lhs::State(m) | Lhs::Map(m)) if m == n))
+            || state_lines.iter().any(|s| s.0 == n)
+    };
+    let (equations, implicit) = parse_equations(kind, &sides, !unknown_lines.is_empty(), &|n| {
+        unknown_lines.iter().any(|u| u.0 == n)
+            || is_state(n)
+            || n == "t"
+            || inputs.iter().any(|i| i == n)
+            || params.iter().any(|p| p.0 == n)
+            || array_params.iter().any(|a| a.name == n)
+            || axes.contains(&n)
+    })?;
+    let mut unknowns = Vec::new();
+    for (name, line, from) in unknown_lines {
+        let clash = equations
+            .iter()
+            .any(|l| matches!(&l.lhs, Lhs::State(n) | Lhs::Map(n) | Lhs::Defined(n) if *n == name))
+            || inputs.contains(&name)
+            || params.iter().any(|p| p.0 == name)
+            || array_params.iter().any(|a| a.name == name)
+            || state_lines.iter().any(|s| s.0 == name);
+        if clash {
+            return Err(definition_error(
+                line,
+                1,
+                format!("'{name}' is defined twice"),
+            ));
+        }
+        let from = match from {
+            Some((src, number, col)) => Some((
+                parse(&src).map_err(|e| definition_error(number, col + e.column - 1, e.message))?,
+                col,
+            )),
+            None => None,
+        };
+        unknowns.push(UnknownDecl { name, line, from });
+    }
 
     // Names of states and defined quantities, checked for clashes; each
     // state with its equation.
     let mut states: Vec<(String, usize)> = Vec::new();
-    let mut defined: Vec<String> = Vec::new();
+    let mut defined: Vec<String> = unknowns.iter().map(|u| u.name.clone()).collect();
     let mut places = vec![0; equations.len()];
     for (k, line) in equations.iter().enumerate() {
         let n = match &line.lhs {
@@ -647,6 +845,8 @@ pub(super) fn declare(
         starts,
         units,
         kind,
+        unknowns,
+        implicit,
         equations,
         places,
         states,

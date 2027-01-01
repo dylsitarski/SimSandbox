@@ -14,6 +14,10 @@
 //!   A block is either continuous or a map. `n` is reserved in maps.
 //! - A block with only `name = …` lines is a set of formulas with no state
 //!   (ADR 0019), evaluated from its parameters (and `t`).
+//! - `unknown E [rad] = 1` makes `E` what equations are solved for (ADR
+//!   0127), searching from 1 at first and then from the last solution (or
+//!   always `from` an expression). In a block with unknowns a line whose
+//!   left side is not a new name is such an equation: `M = E - e*sin(E)`.
 //! - `name = …` defines a quantity computed from the states, e.g. an
 //!   energy; it may use quantities defined above it.
 //! - `input u, F` makes `u` and `F` input ports (ADR 0040), set by whatever
@@ -63,11 +67,13 @@ mod tables;
 #[cfg(test)]
 mod tests;
 mod units;
+mod unknowns;
 
 pub use explicit::ExplicitBlock;
 pub use functions::{FunctionInfo, DD_AXIS, FUNCTIONS};
 pub use starts::StartCsv;
 pub use statements::DEFAULT_MAX_ROWS;
+pub use unknowns::SOLVER_OPTIONS;
 
 use simsandbox_core::block::BlockSpec;
 use simsandbox_core::registry::MethodSettings;
@@ -169,6 +175,8 @@ pub struct EquationSet {
     /// program computing their conditions and new rows' values.
     rules: Vec<RuleRun>,
     rules_program: Option<Program>,
+    /// What finds its unknowns (ADR 0127), if it has any.
+    unknowns: Option<unknowns::Unknowns>,
     /// Each input in declaration order: its values' number as compiled,
     /// and for one over a table's rows, that table (place in `tables`).
     inputs_in: Vec<(usize, Option<usize>)>,

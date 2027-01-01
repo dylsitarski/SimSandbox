@@ -25,6 +25,20 @@ pub enum Integrator {
     TrBdf2 { substeps: usize, newton: Newton },
 }
 
+impl Jacobian {
+    /// The option `jacobian` of `m`.
+    pub(crate) fn of(m: &MethodSettings) -> Result<Self> {
+        match m.options.get("jacobian") {
+            None => Ok(Jacobian::Exact),
+            Some(MethodOption::Choice(c)) if c == EXACT => Ok(Jacobian::Exact),
+            Some(MethodOption::Choice(c)) if c == DIFFERENCES => Ok(Jacobian::Differences),
+            Some(v) => Err(SimError::InvalidMethod(format!(
+                "jacobian must be '{EXACT}' or '{DIFFERENCES}', got {v}"
+            ))),
+        }
+    }
+}
+
 impl Integrator {
     pub fn labels(&self) -> MethodLabels {
         match self {
@@ -134,16 +148,7 @@ impl Integrator {
         };
         let newton = || -> Result<Newton> {
             Ok(Newton {
-                jacobian: match m.options.get("jacobian") {
-                    None => Jacobian::Exact,
-                    Some(MethodOption::Choice(c)) if c == EXACT => Jacobian::Exact,
-                    Some(MethodOption::Choice(c)) if c == DIFFERENCES => Jacobian::Differences,
-                    Some(v) => {
-                        return Err(SimError::InvalidMethod(format!(
-                            "jacobian must be '{EXACT}' or '{DIFFERENCES}', got {v}"
-                        )))
-                    }
-                },
+                jacobian: Jacobian::of(m)?,
                 atol: tol("atol", 0.0)?,
             })
         };

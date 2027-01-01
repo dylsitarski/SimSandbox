@@ -63,7 +63,7 @@ pub fn register(registry: &mut Registry) -> Result<()> {
         // ADR 0069 step 3) are read from the block's folder when its
         // configuration gives one (the diagram's, the Inspector's), else
         // from the thread's (`reading::in_folder`).
-        let set = match &c.folder {
+        let mut set = match &c.folder {
             Some(f) => simsandbox_core::reading::in_folder(Some(f), || {
                 EquationSet::parse(name, &c.definition)
             })?,
@@ -75,6 +75,13 @@ pub fn register(registry: &mut Registry) -> Result<()> {
                 set.kind().default_method()
             } else {
                 c.method.clone()
+            },
+            ..c.clone()
+        };
+        let c = &BlockConfig {
+            method: match set.kind() {
+                Kind::Continuous => set.take_solver_options(&c.method)?,
+                _ => c.method.clone(),
             },
             ..c.clone()
         };
@@ -154,7 +161,10 @@ fn describe(r: &mut Registry) -> Result<()> {
              states (an ODE method), 'x[n+1] = ...' for a map (method iterate), only \
              'name = ...' for formulas (method evaluate); 'input u, F' declares inputs, \
              'param k = 2' a parameter, 'state x = 0' a state with its initial value; every \
-             other name is a parameter (1 unless set). Units in brackets ('param m [kg] = 2', \
+             other name is a parameter (1 unless set). 'unknown E = 1' with 'M = E - e*sin(E)' \
+             finds E from the equation, the search starting at E0 = 1, then from the last \
+             solution ('unknown E from M': each time from M); then any method also takes \
+             'rtol' (1e-10) and 'jacobian' ('exact' or 'differences'). Units in brackets ('param m [kg] = 2', \
              'E = m*v^2/2 [J]') make every line checked. Arrays on grids with stencils, tables \
              of rows, edges and meshes are in the language too: 'simsandbox describe \
              eq.equations' gives the whole of it under 'reference', and every function with its \

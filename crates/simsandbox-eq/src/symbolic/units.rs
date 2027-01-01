@@ -181,6 +181,38 @@ fn check_balance(d: &Declared, s: &Shaped, units: &Units, dims: &ArrayDims) -> R
             line.offset + 1,
         )?;
     }
+    // The two sides of an equation for the unknowns (0 is 0 in any unit).
+    for i in &d.implicit {
+        let of = |(ast, at): &(Ast, usize)| {
+            if matches!(ast, Ast::Num(v) if *v == 0.0) {
+                return Ok(None);
+            }
+            dimension_with(ast, &|m| units.dim_of(m), &|n, a, c| dims.apply(n, a, c))
+                .map(Some)
+                .map_err(|(c, m)| definition_error(i.number, at + c, m))
+        };
+        if let (Some(l), Some(r)) = (of(&i.sides[0])?, of(&i.sides[1])?) {
+            if l != r {
+                return Err(definition_error(
+                    i.number,
+                    i.sides[1].1 + 1,
+                    format!(
+                        "the left side is in {} but the right side is in {}",
+                        dim_text(l),
+                        dim_text(r)
+                    ),
+                ));
+            }
+        }
+    }
+    for u in &d.unknowns {
+        let Some((ast, col)) = &u.from else { continue };
+        if number(ast).is_none() {
+            let what = format!("the start of the search for {}", u.name);
+            let want = units.dim_of(&u.name);
+            balance(units, dims, ast, want, &what, u.line, *col)?;
+        }
+    }
     for (a, dim) in d.grid.iter().zip(&units.axis_dims) {
         for end in [&a.lo, &a.hi].into_iter().filter(|e| number(e).is_none()) {
             let what = format!("the axis {}", a.name);
@@ -256,8 +288,15 @@ pub(super) fn units<'a>(d: &'a Declared, s: &Shaped) -> Result<Units<'a>> {
         },
         axis_dims: Vec::new(),
     };
-    // A state's initial-value parameter is in the state's unit.
-    for (state, i) in d.states.iter().zip(&s.initial) {
+    // The parameter a state or a search starts from is in its unit.
+    let states = d
+        .states
+        .iter()
+        .zip(&s.initial)
+        .map(|x| (x, "initial value"));
+    let names = d.unknowns.iter().map(|u| &u.name);
+    let searches = names.zip(&s.searches).map(|x| (x, "start of the search"));
+    for ((state, i), what) in states.chain(searches) {
         let Some(i) = *i else { continue };
         let x = units.get(state).unwrap_or(Unit::DIMENSIONLESS);
         let p = &s.params[i];
@@ -267,7 +306,7 @@ pub(super) fn units<'a>(d: &'a Declared, s: &Shaped) -> Result<Units<'a>> {
                 return Err(definition_error(
                     number,
                     1,
-                    format!("{p} is the initial value of {state}, so it is in {x}, not {u}"),
+                    format!("{p} is the {what} of {state}, so it is in {x}, not {u}"),
                 ));
             }
             Some(_) => {}

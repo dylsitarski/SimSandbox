@@ -846,6 +846,12 @@ impl Session {
             let name = self.flat.blocks[i].name.clone();
             let id = self.ids[&name];
             let now = self.sim.current(id);
+            // Unknowns' searches start from the solution now (ADR 0127), so
+            // that the run goes on with the same one where there are several.
+            let found = self.start_searches_from_now(id)?;
+            if !found.is_empty() {
+                notes.push(format!("{name}: {}", found.join(", ")));
+            }
             if now.state.is_empty() && now.tables.is_empty() {
                 continue;
             }
@@ -898,6 +904,28 @@ impl Session {
         self.restart().map_err(|e| e.to_string())?;
         notes.insert(0, format!("Starting from the state at t = {}", short(t)));
         Ok(notes)
+    }
+
+    /// Set the parameters block `id`'s searches for its unknowns first
+    /// start from to the solution it has now: each as `E0 = 1.2`.
+    fn start_searches_from_now(&mut self, id: BlockId) -> Result<Vec<String>, String> {
+        let model = self.sim.model();
+        let block = model.block(id).map_err(|e| e.to_string())?;
+        let (Some(u), Some(y)) = (block.as_unknowns(), self.sim.outputs_of(id)) else {
+            return Ok(Vec::new());
+        };
+        let params = model.params(id).map_err(|e| e.to_string())?;
+        let changed: Vec<(String, f64)> = u
+            .start_params(y)
+            .into_iter()
+            .filter(|&(i, v)| params[i] != v && !model.is_driven(id, &block.spec().params[i].name))
+            .map(|(i, v)| (block.spec().params[i].name.clone(), v))
+            .collect();
+        for (n, v) in &changed {
+            self.sim.set_param(id, n, *v).map_err(|e| e.to_string())?;
+        }
+        let shown = changed.iter().map(|(n, v)| format!("{n} = {}", short(*v)));
+        Ok(shown.collect())
     }
 
     /// Where a block sits on the node canvas (ADR 0042); layout only, so

@@ -187,6 +187,11 @@ pub const EXAMPLES: &[Example] = &[
         files: &[],
     },
     Example {
+        name: "A comet's orbit (Kepler's equation, solved)",
+        text: include_str!("../../../examples/kepler.ssbx.json"),
+        files: &[],
+    },
+    Example {
         name: "Orbiting particles (a point set)",
         text: include_str!("../../../examples/orbits.ssbx.json"),
         files: &[],

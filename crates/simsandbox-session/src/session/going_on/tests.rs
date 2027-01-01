@@ -545,3 +545,37 @@ fn a_run_file_that_went_on_is_read_as_every_interface_reads_it() {
     assert!(other.recorded.from.is_none() && other.warnings[0].contains("another model"));
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+/// An unknown with two solutions stays on the one the run found, also
+/// where its block changed or `E0` would give the other (ADR 0127).
+#[test]
+fn an_unknown_goes_on_from_its_solution() {
+    let lines = |x0: &str, rest: &str| {
+        vec![
+            format!("unknown x = {x0}"),
+            "x^2 = 4 + t".to_string(),
+            format!("y = x{rest}"),
+        ]
+    };
+    let text = |x0: &str, rest: &str| {
+        let b = json!({"name": "a", "type": "eq.equations", "equations": lines(x0, rest)});
+        eq(json!([b]), json!({}))
+    };
+    let x = |s: &Session| s.sim.output(s.ids["a"], "x").unwrap()[0];
+    let mut old = load(&text("-1", ""));
+    steps(&mut old, 10);
+    assert!(x(&old) < -2.0);
+    let mut new = after(
+        &mut old,
+        &[&|f: &mut ModelFile| {
+            f.blocks[0].params.clear();
+            f.blocks[0].equations = lines("1", " + 1");
+        }],
+    );
+    went_on(&mut new);
+    steps(&mut new, 1);
+    assert!((x(&new) + 4.11f64.sqrt()).abs() < 1e-12, "{}", x(&new));
+    // A new run starts where its text says.
+    new.restart().unwrap();
+    assert!(x(&new) > 0.0);
+}

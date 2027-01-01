@@ -5,7 +5,7 @@ use crate::implicit::System;
 use crate::ode::OdeSystem;
 use simsandbox_core::block::{
     AccuracyClass, At, Block, BlockSpec, Changes, Derivatives, Equations, GeneratedCode, Lanes,
-    MethodLabels, MethodSpec, SpeedClass, StepContext, StepIo,
+    MethodLabels, MethodSpec, SpeedClass, StepContext, StepIo, Unknowns,
 };
 use simsandbox_core::registry::MethodSettings;
 use simsandbox_core::table::RowsFrame;
@@ -199,9 +199,16 @@ fn merge(
 }
 
 impl ExplicitBlock {
+    /// An error where the last evaluation did not find the unknowns.
+    fn solved(&self) -> Result<()> {
+        self.set
+            .unsolved()
+            .map_or(Ok(()), |e| Err(SimError::Block(e)))
+    }
+
     /// Wrap a map or formula set; `method` must be `iterate` for maps and
     /// `evaluate` for formulas.
-    pub fn new(set: EquationSet, method: &MethodSettings) -> Result<Self> {
+    pub fn new(mut set: EquationSet, method: &MethodSettings) -> Result<Self> {
         let (expected, label) = match set.kind {
             Kind::Map => (ITERATE, "Iterate the map once per step"),
             Kind::Formulas => (EVALUATE, "Evaluate the formulas"),
@@ -211,21 +218,30 @@ impl ExplicitBlock {
                 ))
             }
         };
+        let method = set.take_solver_options(method)?;
         if method.name != expected || !method.options.is_empty() {
             let what = if set.kind == Kind::Map {
                 "maps are iterated"
             } else {
                 "formulas are evaluated"
             };
+            let options = match set.unknowns {
+                Some(_) => "no options but its solver's ('rtol', 'jacobian')",
+                None => "no options",
+            };
             return Err(SimError::InvalidMethod(format!(
-                "{what}: use method '{expected}' with no options"
+                "{what}: use method '{expected}' with {options}"
             )));
         }
         let states = set.spec.states.len();
+        let name = match &set.unknowns {
+            Some(u) => format!("{label}, its unknowns solved for to {:e}", u.rtol()),
+            None => label.into(),
+        };
         Ok(Self {
             set,
             method: MethodSpec {
-                name: label.into(),
+                name,
                 stable_to: None,
                 stated: false,
                 // No discretisation error, but not benchmarked case by case.
@@ -600,6 +616,7 @@ impl Block for ExplicitBlock {
     }
 
     fn init(&mut self, params: &[f64], state: &mut [f64]) -> Result<()> {
+        self.set.forget_solution();
         if self.set.tables.is_empty() {
             self.set.initial_state(params, state);
         } else {
@@ -746,11 +763,12 @@ impl Block for ExplicitBlock {
             // All states update together from the current values.
             self.set
                 .rhs(ctx.t, io.state, io.inputs, io.params, &mut self.next);
+            self.solved()?;
             io.state.copy_from_slice(&self.next);
         }
         self.set
             .outputs(ctx.t + ctx.dt, io.state, io.inputs, io.params, io.outputs);
-        Ok(())
+        self.solved()
     }
 
     fn compute_outputs(&self, t: f64, io: StepIo<'_>) -> Result<()> {
@@ -759,7 +777,11 @@ impl Block for ExplicitBlock {
         }
         self.set
             .outputs(t, io.state, io.inputs, io.params, io.outputs);
-        Ok(())
+        self.solved()
+    }
+
+    fn as_unknowns(&self) -> Option<&dyn Unknowns> {
+        self.set.as_unknowns()
     }
 
     /// Formulas can join a fused group (ADR 0051); maps step on their own.

@@ -12,7 +12,8 @@ use serde_json::{json, Value};
 /// What a line of typed equations declares or defines, and its name:
 /// `param k`, `state x`, `input u`, `rate x` (`dx/dt = …`), `map x`
 /// (`x[n+1] = …`), `defined y` (`y = …`), another statement by its word
-/// (`table pts`), or `note` for a comment line.
+/// (`table pts`), `equation` for one between expressions (`x^2 = a`), or
+/// `note` for a comment line.
 pub fn declares(line: &str) -> Option<(&'static str, String)> {
     let code = line.split('#').next().unwrap_or("").trim();
     if code.is_empty() {
@@ -30,6 +31,7 @@ pub fn declares(line: &str) -> Option<(&'static str, String)> {
     for (word, what) in [
         ("param", "param"),
         ("state", "state"),
+        ("unknown", "unknown"),
         ("input", "input"),
         ("grid", "grid"),
         ("table", "table"),
@@ -56,7 +58,34 @@ pub fn declares(line: &str) -> Option<(&'static str, String)> {
         return Some(("map", ident(lhs)));
     }
     let name = ident(lhs);
-    (!name.is_empty()).then_some(("defined", name))
+    if name != lhs || name.starts_with(|c: char| c.is_ascii_digit()) {
+        return Some(("equation", String::new()));
+    }
+    Some(("defined", name))
+}
+
+/// [`declares`] of each line of a block: with unknowns (ADR 0127), a line
+/// `name = …` whose name another declares is an equation for them.
+pub fn declared_by(lines: &[String]) -> Vec<Option<(&'static str, String)>> {
+    let mut all: Vec<_> = lines.iter().map(|l| declares(l)).collect();
+    if !all.iter().flatten().any(|d| d.0 == "unknown") {
+        return all;
+    }
+    for k in 0..all.len() {
+        let Some(("defined", name)) = &all[k] else {
+            continue;
+        };
+        let of = |j: usize| all[j].as_ref().filter(|d| d.1 == *name).map(|d| d.0);
+        let known = (0..all.len()).any(|j| match of(j) {
+            Some("defined") => j < k,
+            Some(what) => what != "equation",
+            None => false,
+        });
+        if known {
+            all[k] = Some(("equation", String::new()));
+        }
+    }
+    all
 }
 
 /// The definition of a node of the data layer (ADR 0118 point 6): a
@@ -260,10 +289,11 @@ fn defined(
         let lines: Vec<Value> = entry
             .equations
             .iter()
+            .zip(declared_by(&entry.equations))
             .enumerate()
-            .map(|(k, text)| {
+            .map(|(k, (text, declared))| {
                 let mut line = json!({"line": k + 1, "text": text});
-                if let Some((what, name)) = declares(text) {
+                if let Some((what, name)) = declared {
                     line["what"] = json!(what);
                     if !name.is_empty() {
                         line["name"] = json!(name);
@@ -638,5 +668,11 @@ mod tests {
         assert_eq!(declares("# what it is"), Some(("note", String::new())));
         assert_eq!(declares("param = 2"), Some(("defined", "param".into())));
         assert_eq!(declares(""), None);
+        assert_eq!(
+            declares("unknown E [rad] = 1"),
+            Some(("unknown", "E".into()))
+        );
+        assert_eq!(declares("x^2 = 4"), Some(("equation", String::new())));
+        assert_eq!(declares("0 = x + 1"), Some(("equation", String::new())));
     }
 }

@@ -2,10 +2,10 @@
 //! equations, initial values, edges and rules checked against the axes
 //! and tables, and the parameters found.
 
-use super::declare::{axis_names, row_table, Declared};
+use super::declare::{axis_names, row_table, Declared, UnknownDecl};
 use super::rules::{check_rules, CheckedRule, RuleLine};
 use super::shapes::{axes_of, cells_of, union, Shapes};
-use super::statements::{definition_error, EdgeKind, Lhs};
+use super::statements::{definition_error, EdgeKind, Implicit, Lhs};
 use super::{Axis, Kind, RuleKind};
 use simsandbox_core::Result;
 use simsandbox_expr::{parse, Ast};
@@ -70,6 +70,12 @@ pub(super) struct Shaped<'a> {
     /// For each state, the parameter it starts from (`x0`); `None` for
     /// an array, which starts from its initial expression (0 if none).
     pub(super) initial: Vec<Option<usize>>,
+    /// For each unknown, the parameter its first search starts from (`E0`,
+    /// for every cell of an array); `None` where the search starts `from`
+    /// an expression.
+    pub(super) searches: Vec<Option<usize>>,
+    /// The axes of each equation for the unknowns.
+    pub(super) over: Vec<Vec<usize>>,
     /// The rules, in written order.
     pub(super) rules: Vec<CheckedRule<'a>>,
     /// The tables of cells some rule refines, by axis.
@@ -154,6 +160,112 @@ fn line_of_name(d: &Declared, n: &str) -> usize {
                 .map(|p| p.2)
         })
         .unwrap_or(1)
+}
+
+/// The unknowns and the equations they are found from (ADR 0127): as many
+/// of one as of the other, an array's each counting its cells, and where
+/// a search starts told without them.
+fn check_unknowns(d: &Declared, arrays: &Arrays) -> Result<Vec<Vec<usize>>> {
+    let Some(first) = d.unknowns.first() else {
+        return Ok(Vec::new());
+    };
+    if let Some(t) = d.grid.iter().find(|a| a.table.is_some()) {
+        return Err(definition_error(
+            first.line,
+            1,
+            format!(
+                "a block with a table ({}) cannot have unknowns yet: solve for them in a block of \
+                 their own, connected to this one",
+                t.name
+            ),
+        ));
+    }
+    let mut over = Vec::new();
+    for i in &d.implicit {
+        let mut axes: Vec<usize> = Vec::new();
+        for (ast, at) in &i.sides {
+            let own = arrays
+                .of_ast(ast)
+                .map_err(|(c, m)| definition_error(i.number, at + c, m))?;
+            axes = union(&axes, &own);
+        }
+        over.push(axes);
+    }
+    let is_unknown = |n: &String| d.unknowns.iter().any(|u| u.name == *n);
+    let values: usize = d.unknowns.iter().map(|u| arrays.len_of(&u.name)).sum();
+    let equations: usize = over.iter().map(|a| cells_of(a, arrays.grid)).sum();
+    if values != equations {
+        let counted = |n: usize, of: usize, one: &str| {
+            let s = if n == 1 { "" } else { "s" };
+            if of == n {
+                format!("{n} {one}{s}")
+            } else {
+                format!("{n} {one}{s} (each cell of an array one)")
+            }
+        };
+        let names: Vec<&str> = d.unknowns.iter().map(|u| u.name.as_str()).collect();
+        let lines: Vec<String> = d.implicit.iter().map(|i| i.number.to_string()).collect();
+        // A line meant as an equation whose left side nothing declares.
+        let taken = d.equations.iter().find_map(|l| match &l.lhs {
+            Lhs::Defined(n)
+                if equations < values && d.used_by(&[&l.ast]).iter().any(is_unknown) =>
+            {
+                Some(format!(
+                    "; line {} defines {n}, since no other line declares it: for an equation \
+                     declare it ('param {n}', 'input {n}')",
+                    l.number
+                ))
+            }
+            _ => None,
+        });
+        return Err(definition_error(
+            first.line,
+            1,
+            format!(
+                "there must be as many equations as unknowns, and there are {} ({}) and {}{}{}",
+                counted(values, d.unknowns.len(), "unknown"),
+                names.join(", "),
+                counted(equations, d.implicit.len(), "equation"),
+                match lines.len() {
+                    0 => String::new(),
+                    1 => format!(" (line {})", lines[0]),
+                    _ => format!(" (lines {})", lines.join(", ")),
+                },
+                taken.unwrap_or_default()
+            ),
+        ));
+    }
+    for u in &d.unknowns {
+        let Some((ast, col)) = &u.from else { continue };
+        if let Some(n) = d.used_by(&[ast]).iter().find(|n| is_unknown(n)) {
+            return Err(definition_error(
+                u.line,
+                *col,
+                format!("where a search starts is told without unknowns, and this uses {n}"),
+            ));
+        }
+        let got = arrays
+            .of_ast(ast)
+            .map_err(|(c, m)| definition_error(u.line, col + c - 1, m))?;
+        let own = arrays.of(&u.name);
+        if got.iter().any(|a| !own.contains(a)) {
+            return Err(definition_error(
+                u.line,
+                *col,
+                format!(
+                    "the search for {} starts from values over {}, but it is over {}",
+                    u.name,
+                    arrays.list(&got),
+                    if own.is_empty() {
+                        "none".into()
+                    } else {
+                        arrays.list(&own)
+                    }
+                ),
+            ));
+        }
+    }
+    Ok(over)
 }
 
 /// Tables (ADR 0079 stage 1a): which follow an input's rows; a table
@@ -319,7 +431,7 @@ fn parameters(d: &Declared, inits: &[Init]) -> Result<Vec<String>> {
         }
         params.push(n.clone());
     }
-    let mut used: Vec<&Ast> = d.equations.iter().map(|l| &l.ast).collect();
+    let mut used = d.expressions();
     used.extend(d.grid.iter().flat_map(|a| [&a.lo, &a.hi]));
     used.extend(inits.iter().map(|i| &i.ast));
     used.extend(d.edges.iter().filter_map(|e| match &e.kind {
@@ -437,6 +549,14 @@ fn check_uses(d: &Declared, arrays: &Arrays, inits: &[Init], params: &[String]) 
             .iter()
             .find(|l| uses_n(&l.ast))
             .map(|l| l.number)
+            .or_else(|| {
+                let of = |i: &&Implicit| i.sides.iter().any(|s| uses_n(&s.0));
+                d.implicit.iter().find(of).map(|i| i.number)
+            })
+            .or_else(|| {
+                let of = |u: &&UnknownDecl| u.from.iter().any(|f| uses_n(&f.0));
+                d.unknowns.iter().find(of).map(|u| u.line)
+            })
             .or_else(|| d.rules.iter().find(in_rule).map(|r| r.line));
         if let Some(line) = line {
             return Err(definition_error(
@@ -482,26 +602,23 @@ fn mesh_coords(d: &Declared, arrays: &Arrays) -> Result<Vec<(usize, Vec<usize>)>
     Ok(out)
 }
 
+/// The place among the parameters of `n0`, where `n` starts, added if not
+/// declared.
+fn start_param(n: &str, params: &mut Vec<String>) -> usize {
+    let p = format!("{n}0");
+    params.iter().position(|q| *q == p).unwrap_or_else(|| {
+        params.push(p);
+        params.len() - 1
+    })
+}
+
 /// Scalar states start from a parameter `x0`, added if not declared;
 /// arrays from their initial expression.
 fn initial_params(d: &Declared, arrays: &Arrays, params: &mut Vec<String>) -> Vec<Option<usize>> {
-    let mut initial: Vec<Option<usize>> = Vec::new();
-    for s in &d.states {
-        if !arrays.of(s).is_empty() {
-            initial.push(None);
-            continue;
-        }
-        let p = format!("{s}0");
-        let i = match params.iter().position(|q| *q == p) {
-            Some(i) => i,
-            None => {
-                params.push(p);
-                params.len() - 1
-            }
-        };
-        initial.push(Some(i));
-    }
-    initial
+    d.states
+        .iter()
+        .map(|s| arrays.of(s).is_empty().then(|| start_param(s, params)))
+        .collect()
 }
 
 /// Find every quantity's axes and check the definition against them.
@@ -518,13 +635,21 @@ pub(super) fn shape(d: &Declared) -> Result<Shaped<'_>> {
     check_uses(d, &arrays, &inits, &params)?;
     let mesh_coords = mesh_coords(d, &arrays)?;
     let (rules, refined) = check_rules(d, &arrays, &inits)?;
+    let over = check_unknowns(d, &arrays)?;
     let initial = initial_params(d, &arrays, &mut params);
+    let searches = d
+        .unknowns
+        .iter()
+        .map(|u| u.from.is_none().then(|| start_param(&u.name, &mut params)))
+        .collect();
     Ok(Shaped {
         arrays,
         followed,
         inits,
         params,
         initial,
+        searches,
+        over,
         rules,
         refined,
         mesh_coords,

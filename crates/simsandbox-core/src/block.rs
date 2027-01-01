@@ -862,6 +862,9 @@ pub trait Block: Send {
     fn as_memory(&self) -> Option<&dyn Memory> {
         None
     }
+    fn as_unknowns(&self) -> Option<&dyn Unknowns> {
+        None
+    }
     fn as_derivatives(&self) -> Option<&dyn Derivatives> {
         None
     }
@@ -919,6 +922,24 @@ pub trait Memory {
         let _ = most;
         0
     }
+}
+
+/// Capability: the Block solves equations for some of its outputs, and
+/// each search starts from the last solution (ADR 0127 point 2). That is
+/// what its outputs hold, so nothing else is saved: between steps the
+/// kernel gives it its own outputs, in a model that runs in time, and
+/// until the next step every evaluation searches from those. `init` starts
+/// it afresh. Its [`Equations`] are then still what solvers may evaluate any
+/// number of times a step.
+pub trait Unknowns {
+    /// The outputs it solves for.
+    fn ports(&self) -> Vec<String>;
+    /// Search from the values in `outputs` from now on; for one that is
+    /// not a number, from where the first search starts.
+    fn start_from(&self, outputs: &[f64]);
+    /// Parameters, by place, with the values with which the first search
+    /// would start from `outputs`, where there are any.
+    fn start_params(&self, outputs: &[f64]) -> Vec<(usize, f64)>;
 }
 
 /// How many sets of changes [`Derivatives`] carries at once.

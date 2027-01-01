@@ -766,6 +766,9 @@ pub struct Simulator {
     held: Vec<bool>,
     /// Per Block: whether it is a member of a fused group, which steps it.
     grouped: Vec<bool>,
+    /// The Blocks that search for unknowns from their last solution
+    /// ([`Simulator::keep_solutions`]).
+    solving: Vec<usize>,
 }
 
 /// Stands in for a Block lent to a thread of the pool for one instant;
@@ -1090,9 +1093,11 @@ impl Simulator {
             .iter()
             .zip(&driven)
             .map(|(b, d)| {
-                // A call may change what a Block with a memory keeps.
+                // A call may change what a Block with a memory keeps; one
+                // that solves equations starts from its outputs.
                 d.is_empty()
                     && b.as_memory().is_none()
+                    && b.as_unknowns().is_none()
                     && b.spec()
                         .outputs()
                         .all(|p| p.feedthrough.is_empty() && !p.shape.is_variable())
@@ -1136,7 +1141,15 @@ impl Simulator {
             starts: Vec::new(),
             held: vec![false; blocks],
             grouped: Vec::new(),
+            solving: Vec::new(),
         };
+        // A model with nothing in time is evaluated: each of its points
+        // starts its searches afresh (ADR 0127 point 2).
+        let in_time = (sim.model.blocks.iter())
+            .any(|b| b.spec().follows_time() || b.spec().instants.is_some());
+        sim.solving = (0..blocks)
+            .filter(|&b| in_time && sim.model.blocks[b].as_unknowns().is_some())
+            .collect();
         sim.grouped = (0..blocks)
             .map(|b| sim.model.group_of(BlockId(b)).is_some())
             .collect();
@@ -1195,7 +1208,20 @@ impl Simulator {
         // drivers' outputs, in order, until nothing they start from moves
         // (one pass per link of the longest chain).
         let starting = self.starting.clone();
-        self.start_driven(&starting, t0, &mut |sim, bi| sim.start_block(bi, t0, false))
+        self.start_driven(&starting, t0, &mut |sim, bi| sim.start_block(bi, t0, false))?;
+        self.keep_solutions();
+        Ok(())
+    }
+
+    /// Blocks that solve equations search from the solutions they have
+    /// now: between steps, so that within one every evaluation starts from
+    /// the same (ADR 0127 point 2).
+    fn keep_solutions(&self) {
+        for &b in &self.solving {
+            if let Some(u) = self.model.blocks[b].as_unknowns() {
+                u.start_from(&self.outputs[b]);
+            }
+        }
     }
 
     /// Start the blocks `starting`, whose starting values are driven, by
@@ -1238,7 +1264,13 @@ impl Simulator {
         if fresh && self.late.get(bi).copied().unwrap_or(false) {
             return Ok(());
         }
-        self.outputs_of_block(bi, t0)
+        let done = self.outputs_of_block(bi, t0);
+        // Equations may have no solution for inputs not there yet: those
+        // that matter are solved again in `resolve`.
+        if fresh && self.n_in[bi] > 0 && self.model.blocks[bi].as_unknowns().is_some() {
+            return Ok(());
+        }
+        done
     }
 
     /// Block `bi`'s state and tables as it starts; `fresh` clears its
@@ -1312,6 +1344,7 @@ impl Simulator {
         }
         self.resolve(t)?;
         self.exchange();
+        self.keep_solutions();
         Ok(())
     }
 
@@ -1539,6 +1572,7 @@ impl Simulator {
         }
         self.resolve(self.t)?;
         self.exchange();
+        self.keep_solutions();
         Ok(())
     }
 
@@ -1706,6 +1740,7 @@ impl Simulator {
         self.step += 1;
         self.resolve(self.t)?;
         self.exchange();
+        self.keep_solutions();
         Ok(())
     }
 
@@ -1780,6 +1815,7 @@ impl Simulator {
         if started {
             self.resolve(self.t)?;
             self.exchange();
+            self.keep_solutions();
         }
         Ok(())
     }
@@ -2204,6 +2240,7 @@ impl Simulator {
                 let _ = m.restore(saved.as_deref().unwrap_or_default());
             }
         }
+        self.keep_solutions();
         self.population_outputs.clone_from(&snap.population_outputs);
         if snap.clocks.is_empty() {
             self.exchange();

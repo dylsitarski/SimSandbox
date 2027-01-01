@@ -53,6 +53,14 @@ fn param_specs(d: &Declared, s: &Shaped, units: &Units) -> Vec<ParamSpec> {
             p.description = format!("Initial value of {state}");
         }
     }
+    for (u, i) in d.unknowns.iter().zip(&s.searches) {
+        if let Some(i) = *i {
+            let p = &mut specs[i];
+            p.role = simsandbox_core::block::ParamRole::Start;
+            p.suggested_min = -10.0;
+            p.description = format!("Where the first search for {} starts", u.name);
+        }
+    }
     // Parameters in array states' initial values mark them too:
     // changing them changes where the run starts.
     for init in &s.inits {
@@ -60,9 +68,9 @@ fn param_specs(d: &Declared, s: &Shaped, units: &Units) -> Vec<ParamSpec> {
             if let Some(spec) = specs.iter_mut().find(|q| q.name == p) {
                 if !spec.initial_condition() && !d.states.iter().any(|x| x == &p) {
                     let used_elsewhere = d
-                        .equations
+                        .expressions()
                         .iter()
-                        .any(|l| l.ast.names().iter().any(|(m, _)| *m == p));
+                        .any(|a| a.names().iter().any(|(m, _)| *m == p));
                     if !used_elsewhere {
                         spec.role = simsandbox_core::block::ParamRole::Start;
                         spec.description = format!("Sets the initial value of {}", init.name);
@@ -114,6 +122,23 @@ impl Reads<'_> {
         let d = self.d;
         let mut uses: Vec<Vec<String>> = Vec::new();
         let mut reads: Vec<Vec<String>> = Vec::new();
+        // An unknown depends on all that the equations it is found from
+        // read, and where its search starts.
+        if !d.unknowns.is_empty() {
+            let sides = d.implicit.iter().flat_map(|i| &i.sides);
+            let froms = d.unknowns.iter().filter_map(|u| u.from.as_ref());
+            let all: Vec<&simsandbox_expr::Ast> = sides.chain(froms).map(|s| &s.0).collect();
+            let names = d.used_by(&all);
+            let u = d.inputs.iter().filter(|i| names.contains(i));
+            let u: Vec<String> = u.cloned().collect();
+            let starts = self.s.searches.iter().flatten();
+            let mut r: Vec<String> = names.iter().flat_map(|n| self.param_names(n)).collect();
+            r.extend(starts.map(|&i| self.s.params[i].clone()));
+            r.sort_by_key(|p| self.params.iter().position(|q| &q.name == p));
+            r.dedup();
+            uses.resize(d.unknowns.len(), u);
+            reads.resize(d.unknowns.len(), r);
+        }
         for line in &d.equations {
             let Lhs::Defined(name) = &line.lhs else {
                 continue;
@@ -297,9 +322,8 @@ fn table_specs(tables: &[TableRows]) -> Vec<TableSpec> {
 
 /// Whether any equation, initial value, edge value or rule reads `t`.
 fn reads_time(d: &Declared, s: &Shaped) -> bool {
-    d.equations
-        .iter()
-        .map(|l| &l.ast)
+    d.expressions()
+        .into_iter()
         .chain(s.inits.iter().map(|i| &i.ast))
         .chain(d.edges.iter().filter_map(|e| match &e.kind {
             EdgeKind::Value(a) | EdgeKind::Gradient(a) => Some(a),

@@ -1,6 +1,6 @@
 # Typed equations: the language
 
-_Last updated: 2026-11-17_
+_Last updated: 2027-01-01_
 
 The lines of an `eq.equations` block's `equations` ([ADR 0017](../decisions/0017-typed-equations.md)), the primary way to build a model ([ADR 0091](../decisions/0091-equations-first-hosting-for-existing-codes.md)). This page is the whole language as the code reads it; the decisions behind each part are in the ADRs it links. Every block of lines marked `ssbx` here is parsed by a test (`crates/simsandbox-eq/tests/reference.rs`), which also checks that every function is listed, so the page cannot fall behind the code.
 
@@ -13,6 +13,8 @@ A block is one of three kinds, by its equations:
 | Formulas | only lines `name = …` | `evaluate` | none |
 
 A block cannot be both continuous and a map. Options are written beside the method's name: `"method": {"name": "dopri5", "rtol": 1e-6}`.
+
+A block with [unknowns](#unknown) also takes, with any method, `rtol` (1e-10: how closely they are found, beside their size) and `jacobian` (`exact`, or `differences`). With `dopri5`, `rtol` is the tolerance of its steps, and the unknowns are found to 1e-10 or to `rtol`, whichever is smaller. A stiff method's `jacobian` is for both.
 
 The stiff methods, `backward_euler` and `trbdf2`, solve each step to 1e-10 of each state's own size, with derivatives taken exactly from the equations ([ADR 0127](../decisions/0127-implicit-equations-and-steady-states.md#as-built)). `atol` is a size, in the states' units, below which a state need not be right: give one where everything settles at 0 and a step "did not converge".
 
@@ -113,6 +115,44 @@ state NAME[axes] [unit] [= expression]      a state per cell, or per row of a ta
 - A scalar state need not be declared: `dx/dt = …` makes `x` a state with initial value `x0` (default 1). An array state must be.
 - An array's initial value is an expression of parameters, the axes and a starting mesh's coordinates (0 if not given); it has no `x0`.
 - Every declared state needs its line `dx/dt = …` or `x[n+1] = …`.
+
+### `unknown`
+
+```text
+unknown NAME [axes] [unit] [= number]            a value that equations determine; its search starts at parameter NAME0
+unknown NAME [axes] [unit] from expression       the same; every search starts at the expression's value
+expression = expression                          an equation for the unknowns
+```
+
+A value known only by an equation it satisfies ([ADR 0127](../decisions/0127-implicit-equations-and-steady-states.md)). Declare it, and write the equation as it stands:
+
+```ssbx
+# Kepler's equation: where a body is on its ellipse
+param e = 0.8
+param P [s] = 10
+unknown E [rad] = 1
+M = 2*pi*t/P [rad]
+M = E - e*sin(E)
+x = cos(E) - e
+```
+
+- **What is an equation.** In a block with unknowns, a line whose left side is anything but a new name: `M = …` where `M` is a formula above, a parameter or an input; `x^2 + y^2 = L^2`; `0 = …`; or an unknown itself, `f = g(f)`. A new name on the left is a formula, as elsewhere. Both sides must have the same dimension.
+- **How many.** As many equations as unknowns, an array's counting one for each cell. The error says how many there are of each.
+- **What may use what.** Equations use states, inputs, `t`, formulas and other unknowns. Formulas, rates and a map's lines use unknowns. An unknown is an output of the block.
+- **Which solution.** In a run, the search starts from the last solution, and the first one from `NAME0` (1 if no number is given), so the solution follows its branch. `from` starts every search at a value the model gives: a number, an input, or a formula without unknowns, such as an approximation. The solution then does not depend on what came before, but may jump to another. In a model with nothing in time, and at each point of a study, the search starts from `NAME0`; to find other solutions, study `NAME0`.
+- **No solution is an error,** never a number. It names the block, the unknown, the time, how far the equation is from holding, and why: the search does not converge, the equations do not determine the unknown there (they are singular), or something is not a number.
+- **Singular by nature:** a system whose equations do not determine its unknowns at each instant, such as a pendulum in `x` and `y` with its tension, is refused.
+- A block with [tables](#table-start-rows-that-come-and-go) cannot have unknowns yet.
+
+```ssbx
+# the temperature of a wall that radiates and is cooled by air
+input q [W/m^2]
+param h [W/(m^2*K)] = 10
+param sigma [W/(m^2*K^4)] = 5.67e-8
+param T_air [K] = 293
+unknown T [K] from T_air
+q = h*(T - T_air) + sigma*(T^4 - T_air^4)
+```
 
 ### Equations
 
@@ -310,8 +350,8 @@ A study's `reduce` formulas have functions of their own over a run in time (`fin
 
 ## What a block offers
 
-- **Ports**: the inputs; then each state and each formula as an output of its name; then each grid axis as an output of its cells' centres; then each table of cells started from a grid or mesh as an output of its corners.
+- **Ports**: the inputs; then each unknown, each state and each formula as an output of its name; then each grid axis as an output of its cells' centres; then each table of cells started from a grid or mesh as an output of its corners.
 - **Shapes**: one value; a line of cells (one axis); a grid (two); a tensor (more, up to 8); rows (over a table).
-- **Parameters**: those declared, in order (with `x0` for `state x = …` and `m[0]`, `m[1]`, … for a parameter per cell); then every other name in order of first use (in the equations, the grids' ends, initial values and edge values, then in the rules); then `x0` for each scalar state without one.
+- **Parameters**: those declared, in order (with `x0` for `state x = …` and `m[0]`, `m[1]`, … for a parameter per cell); then every other name in order of first use (in the equations, the grids' ends, initial values and edge values, then in the rules); then `x0` for each scalar state without one. An unknown `E` without `from` has the parameter `E0`, where its first search starts.
 
 `simsandbox check FILE` reports all of these for a model as written.

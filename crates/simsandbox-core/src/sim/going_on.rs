@@ -47,6 +47,8 @@ pub struct BlockPoint {
     pub population_inputs: Vec<Vec<f64>>,
     /// What it keeps beside its state (ADR 0123 point 5).
     pub memory: Option<Vec<u8>>,
+    /// The outputs it solves equations for (ADR 0127): name, unit, values.
+    pub solved: Vec<(String, Unit, Vec<f64>)>,
     /// Its clock, by place.
     pub clock: usize,
 }
@@ -144,6 +146,7 @@ impl Simulator {
                     false => Vec::new(),
                 },
                 memory: block.as_memory().map(|m| m.save()).transpose()?,
+                solved: self.solved(b),
                 clock: self.model.clock_of.get(b).copied().unwrap_or(0),
             });
         }
@@ -314,6 +317,13 @@ impl Simulator {
         // Something changed: it acts now, whatever the clocks, as a
         // changed parameter does.
         self.active.fill(true);
+        for &b in self.solving.iter().filter(|&&b| changed[b]) {
+            let of = origin(&self.model.blocks[b].spec().name);
+            let was = of.and_then(|o| at.blocks.iter().find(|x| x.name == o.block));
+            if let Some(was) = was {
+                self.search_on(b, was);
+            }
+        }
         let compute = |sim: &mut Self, b: usize| {
             if sim.late[b] {
                 return Ok(());
@@ -325,6 +335,7 @@ impl Simulator {
         }
         self.resolve(at.t).map_err(fail)?;
         self.exchange();
+        self.keep_solutions();
         // What starts from a driven value starts from it as it is now.
         let starting: Vec<usize> = (self.starting.iter().copied())
             .filter(|&b| starts[b])
@@ -349,8 +360,47 @@ impl Simulator {
                 compute(sim, b)
             })
             .map_err(fail)?;
+            self.keep_solutions();
         }
         Ok(out)
+    }
+
+    /// The outputs block `b` solves for, as they are.
+    fn solved(&self, b: usize) -> Vec<(String, Unit, Vec<f64>)> {
+        let block = &self.model.blocks[b];
+        let Some(u) = block.as_unknowns() else {
+            return Vec::new();
+        };
+        let (ports, spec) = (u.ports(), block.spec());
+        let mut at = 0;
+        let mut out = Vec::new();
+        for p in spec.outputs() {
+            let end = at + p.shape.len();
+            if ports.contains(&p.name) {
+                out.push((p.name.clone(), p.unit, self.outputs[b][at..end].to_vec()));
+            }
+            at = end;
+        }
+        out
+    }
+
+    /// Block `b`, which changed, searches from the solutions `was` had for
+    /// the unknowns still there.
+    fn search_on(&self, b: usize, was: &BlockPoint) {
+        let Some(u) = self.model.blocks[b].as_unknowns() else {
+            return;
+        };
+        let mut outputs = vec![f64::NAN; self.outputs[b].len()];
+        let mut at = 0;
+        for p in self.model.blocks[b].spec().outputs() {
+            let n = p.shape.len();
+            let old = was.solved.iter().find(|s| s.0 == p.name && s.1 == p.unit);
+            if let Some((_, _, v)) = old.filter(|s| s.2.len() == n) {
+                outputs[at..at + n].copy_from_slice(v);
+            }
+            at += n;
+        }
+        u.start_from(&outputs);
     }
 
     /// The time block `b` computes at: its clock's, or the model's.

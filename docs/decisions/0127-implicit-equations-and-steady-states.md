@@ -1,6 +1,6 @@
 # 0127 — Implicit equations and steady states
 
-- **Status:** Accepted (owner, 2027-01-01: all five recommendations, the stiff methods first). Built: step 3, for the stiff methods ([as built](#as-built))
+- **Status:** Accepted (owner, 2027-01-01: all five recommendations, the stiff methods first). Built: step 1, unknowns, and step 3, for unknowns and the stiff methods ([as built](#as-built))
 - **Date:** 2027-01-01
 - **Builds on:** [ADR 0019](0019-equations-without-time.md) (implicit equations and steady states come, by Newton's method), [ADR 0020](0020-methods-for-approximations.md) (derivatives for Jacobians are a method choice), [ADR 0040](0040-feedthrough-and-algebraic-loops.md) (loops), [ADR 0097](0097-implicit-steps-relative-tolerances-and-fallback.md) (relative tolerances)
 - **Amends:** ADR 0019 (how a steady state is searched for), [ADR 0097](0097-implicit-steps-relative-tolerances-and-fallback.md) points 1 and 6 (each state its own tolerance), [ADR 0070](0070-studies-are-blocks.md) point 6 (loop solving leaves the kernel, here)
@@ -155,6 +155,17 @@ Tests against known solutions ([verification policy](../guides/verification-poli
 5. **The stiff methods switch to exact derivatives, with a tolerance for each state** (point 5). Recommended: it corrects wrong results. The owner accepts that runs change once (2027-01-01).
 
 ## As built
+
+**Unknowns** (step 1, 2027-01-01), with exact derivatives from the start. The language is in the [reference](../reference/typed-equations.md#unknown); the solver in `crates/simsandbox-eq/src/newton.rs`; the example is `examples/kepler.ssbx.json`.
+
+- **Where the last solution is kept.** It is the block's own output, so nothing is stored twice. The kernel hands a block its outputs at the step's beginning through the capability `Unknowns` ([block contract](../architecture/block-contract.md)), and keeps them in snapshots, where outputs are otherwise computed again. A changed model goes on from them, and **start from now** sets `E0` from them.
+- **The first evaluation with inputs not there yet.** When a run starts, blocks are evaluated once before their inputs have arrived. A search that fails then is not an error: it is repeated with the inputs, and only that one counts.
+- **A block's equations are solved together,** with a sparse matrix. Each unknown is first matched to an equation that holds it; if that cannot be done for all, the model is refused when it is read. Every unknown counts as depending at the same instant on every input its block's equations read.
+- **Converged,** more exactly: the last correction is below `rtol` of each unknown's size, or the equations hold to rounding. Corrections below 1e-9 are taken whole, without asking whether they bring the equations closer: in units far apart, the rounding of large values hides the progress of small ones.
+- **Options.** `rtol` and `jacobian` go beside any method of a block with unknowns. `dopri5` already has an `rtol`, for its steps; the unknowns then take the smaller of it and 1e-10.
+- **Derivatives through unknowns.** A stiff method gets them exactly, by solving the equations' own matrix for the changes.
+- **`unknown f[x] = number`** has one parameter, `f0`, for all its cells.
+- **Left out:** unknowns in blocks with tables, which are refused with a message.
 
 **Exact derivatives and a tolerance for each state in `backward_euler` and `trbdf2`** (step 3, built first, 2027-01-01).
 

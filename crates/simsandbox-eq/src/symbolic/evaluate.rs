@@ -81,6 +81,8 @@ impl EquationSet {
     /// Run every phase on the interpreter, for comparing with the
     /// compiled code.
     pub fn interpret(&mut self) {
+        let solver = self.unknowns.iter_mut().flat_map(|u| u.programs_mut());
+        solver.for_each(Program::interpret);
         for p in [
             Some(&mut self.outputs),
             Some(&mut self.rates),
@@ -106,6 +108,9 @@ impl EquationSet {
             -> Option<std::sync::Arc<dyn simsandbox_expr::PhaseKernel>>,
     ) -> usize {
         let mut n = self.outputs.compile_phases(compiler) + self.rates.compile_phases(compiler);
+        for p in self.unknowns.iter_mut().flat_map(|u| u.programs_mut()) {
+            n += p.compile_phases(compiler);
+        }
         for p in [&mut self.init, &mut self.rules_program]
             .into_iter()
             .flatten()
@@ -363,6 +368,7 @@ impl EquationSet {
         let at = self.layout.rates_at;
         let mut v = self.scratch.borrow()[1].clone();
         self.fill(t, x, u, p, &mut v);
+        self.find_unknowns(&mut v);
         self.rates.run(&mut v);
         self.rates.dependencies_at(Some(&v), 1..1 + ns, at..at + ns)
     }
@@ -419,6 +425,22 @@ impl EquationSet {
         }
         v[1 + ns + ni..1 + ns + ni + np].copy_from_slice(&p[..np]);
     }
+
+    /// The unknowns (ADR 0127) for what [`EquationSet::fill`] put in the
+    /// registers `v`, into theirs.
+    fn find_unknowns(&self, v: &mut [f64]) {
+        if let Some(u) = &self.unknowns {
+            let (given, rest) = v.split_at_mut(u.at);
+            u.find(&self.spec.name, given, &mut rest[..u.len]);
+        }
+    }
+
+    /// Searches for the unknowns start from their parameters again.
+    pub(crate) fn forget_solution(&self) {
+        if let Some(u) = &self.unknowns {
+            u.forget();
+        }
+    }
 }
 
 /// Where each of a table's rows lies, by its id: ids in ascending order
@@ -455,13 +477,20 @@ impl Equations for EquationSet {
         let copies = &self.rates_copy;
         if !copies.placed || dx.len() < ns {
             self.fill(t, x, u, p, v);
+            self.find_unknowns(v);
             self.rates.run(v);
             let n = dx.len().min(ns);
             dx[..n].copy_from_slice(&v[at..at + n]);
             return;
         }
-        // Large arrays read from `x` and written to `dx` where they are.
-        self.fill_parts(t, x, &copies.states, u, p, v);
+        // Large arrays read from `x` and written to `dx` where they are
+        // (the unknowns are found from the registers).
+        if self.unknowns.is_some() {
+            self.fill(t, x, u, p, v);
+            self.find_unknowns(v);
+        } else {
+            self.fill_parts(t, x, &copies.states, u, p, v);
+        }
         self.rates.run_outside(
             v,
             Outside {
@@ -486,12 +515,18 @@ impl Equations for EquationSet {
             let nf = self.layout.fixed;
             y[..nf].copy_from_slice(&x[..nf]);
             self.fill(t, x, u, p, v);
+            self.find_unknowns(v);
             self.outputs.run(v);
             y[nf..nf + len].copy_from_slice(&v[at..at + len]);
             return;
         }
         y[..ns].copy_from_slice(&x[..ns]);
-        self.fill_parts(t, x, &copies.states, u, p, v);
+        if self.unknowns.is_some() {
+            self.fill(t, x, u, p, v);
+            self.find_unknowns(v);
+        } else {
+            self.fill_parts(t, x, &copies.states, u, p, v);
+        }
         // Large arrays read from `x` and written to `y` where they are.
         let (_, rest) = y.split_at_mut(ns);
         self.outputs.run_outside(
@@ -506,6 +541,10 @@ impl Equations for EquationSet {
         for r in &copies.results {
             y[ns + r.start..ns + r.end].copy_from_slice(&v[at + r.start..at + r.end]);
         }
+    }
+
+    fn failure(&self) -> Option<String> {
+        self.unsolved()
     }
 }
 
@@ -528,12 +567,14 @@ impl EquationSet {
             ..
         } = self.layout;
         let program = [&self.outputs, &self.rates][which];
-        let alone = by.u.is_empty() && by.p.is_empty();
+        let unknowns = self.unknowns.as_ref();
+        let alone = by.u.is_empty() && by.p.is_empty() && unknowns.is_none();
         let mut carried = self.carried.borrow_mut();
         let c = carried[2 * which + usize::from(alone)].get_or_insert_with(|| {
             // The registers of the states, or of the inputs and
             // parameters after them too.
-            let end = if alone { 1 + ns } else { 1 + ns + ni + np };
+            let solved = unknowns.map_or(0, |u| u.len);
+            let end = if alone { 1 + ns } else { 1 + ns + ni + np } + solved;
             Box::new(Carried {
                 tangents: program.along(1..end),
                 changes: program.changes(),
@@ -551,6 +592,11 @@ impl EquationSet {
         }
         let v = &mut self.scratch.borrow_mut()[which];
         self.fill(at.t, at.x, at.u, at.p, v);
+        if let Some(u) = unknowns {
+            self.find_unknowns(v);
+            let (given, rest) = c.changes.split_at_mut(u.at);
+            u.along(given, &mut rest[..u.len]);
+        }
         program.run_along(&c.tangents, v, &mut c.changes);
         out.copy_from_slice(&c.changes[from..from + out.len()]);
     }
@@ -593,12 +639,36 @@ impl OdeSystem for EquationSet {
         Some(self)
     }
 
+    fn as_unknowns(&self) -> Option<&dyn simsandbox_core::block::Unknowns> {
+        self.unknowns.is_some().then_some(self as _)
+    }
+
     /// Exact: each rate's dependencies on the states, read from the
     /// instructions that compute it (ADR 0060).
     fn sparsity(&self) -> Option<Vec<Vec<usize>>> {
         let ns = self.layout.states;
         let at = self.layout.rates_at;
-        Some(self.rates.dependencies(1..1 + ns, at..at + ns))
+        let Some(u) = &self.unknowns else {
+            return Some(self.rates.dependencies(1..1 + ns, at..at + ns));
+        };
+        // Through the unknowns too, which are after all they depend on.
+        let end = u.at + u.len;
+        let mut deps = self.rates.dependencies(1..end, at..at + ns);
+        for d in &mut deps {
+            let mut all: Vec<usize> = d.iter().copied().filter(|&k| k < ns).collect();
+            for &k in d.iter().filter(|&&k| k + 1 >= u.at) {
+                let on = u.reach()[k + 1 - u.at].iter();
+                all.extend(on.filter(|r| (1..=ns).contains(r)).map(|r| r - 1));
+            }
+            all.sort_unstable();
+            all.dedup();
+            *d = all;
+        }
+        Some(deps)
+    }
+
+    fn start(&self) {
+        self.forget_solution();
     }
 
     fn initial_state(&self, p: &[f64], x0: &mut [f64]) {
