@@ -12,6 +12,7 @@ One note per non-trivial working session (human or agent): what was done, what w
 
 | Date | Note | Summary |
 | --- | --- | --- |
+| 2027-01-01 | [Plugins that run a program, in the app](2027-01-01-plugin-programs-in-the-app.md) | ADR 0126 step 2: the question in the window, runs that wait for a program, what programs print, stopping |
 | 2027-01-01 | [Plugins that run a program, headless](2027-01-01-plugin-programs.md) | ADR 0126 accepted and its step 1 built: allowing, the exchange, the Python helper, the exactness label |
 | 2026-12-31 | [Plugins that run a program: the design](2026-12-31-plugin-processes-design.md) | ADR 0126 proposed: programs allowed by their contents, numbers over pipes, rewinding and exactness; exchanges with Python measured |
 | 2026-12-31 | [Editing several blocks at once: the design and its four steps](2026-12-31-editing-several-blocks.md) | ADR 0125 accepted, all of it built: every edit is kept, the run follows when the model works and goes on from where it is, problems are shown at their places with offers to put them right |

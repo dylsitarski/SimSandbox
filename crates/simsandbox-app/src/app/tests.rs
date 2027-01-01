@@ -1097,7 +1097,7 @@ fn a_covered_body_is_selected_from_its_joint() {
 }
 
 /// `draw` pressed on the last text painted that is exactly `label`.
-fn press_text(app: &mut SimApp, label: &str, draw: impl Fn(&mut SimApp, &mut egui::Ui)) {
+pub(super) fn press_text(app: &mut SimApp, label: &str, draw: impl Fn(&mut SimApp, &mut egui::Ui)) {
     fn find(shape: &egui::Shape, label: &str, at: &mut Option<egui::Pos2>) {
         match shape {
             egui::Shape::Text(t) if t.galley.text() == label => {

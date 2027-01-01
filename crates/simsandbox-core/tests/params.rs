@@ -38,7 +38,10 @@ impl Block for Decay {
     }
     fn init(&mut self, params: &[f64], state: &mut [f64]) -> Result<()> {
         // Starts at 1/k so restart shows whether current parameters are used.
-        state[0] = 1.0 / params[0];
+        // At 10 it sets nothing.
+        if params[0] != 10.0 {
+            state[0] = 1.0 / params[0];
+        }
         Ok(())
     }
     fn do_step(&mut self, ctx: StepContext, io: StepIo<'_>) -> Result<()> {
@@ -129,6 +132,17 @@ fn restart_reinitialises_from_current_parameters() {
     sim.restore(&start);
     assert_eq!(sim.state(id), &[1.0]);
     assert_eq!(sim.param(id, "k").unwrap(), 1.0);
+}
+
+#[test]
+fn what_a_block_does_not_set_restarts_at_zero() {
+    let mut model = Model::new();
+    let id = model.add(Box::new(Decay::new()));
+    let mut sim = Simulator::new(model, 0.0).unwrap();
+    sim.step(0.1).unwrap();
+    sim.set_param(id, "k", 10.0).unwrap();
+    sim.restart(0.0).unwrap();
+    assert_eq!(sim.state(id), &[0.0]);
 }
 
 #[test]

@@ -191,6 +191,8 @@ fn main() -> ExitCode {
             Ok(Box::new(Shared(app.shared())))
         }),
     );
+    // No program of a plugin outlives the window (ADR 0126).
+    simsandbox_plugins::process::end_all();
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {

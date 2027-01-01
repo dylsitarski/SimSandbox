@@ -62,7 +62,9 @@ simsandbox plugin disallow heat                               # take it back
 - **For one command:** `simsandbox run m.ssbx.json --allow-program plugins/heat`.
 - **In Python:** `simsandbox.allow_plugin("plugins/heat")`, `allowed_plugins()`, `disallow_plugin("heat")`; for one model, `Model.load("m.ssbx.json", allow_program=["plugins/heat"])`.
 - **Until it is allowed,** or where the program is not installed, the model still opens, is edited and checks as ok; `check` lists the plugin under `unavailable` with what to do, and running the model stops at once with the same words. Checking, describing and editing never start a program.
-- **In the app** such a model opens and is edited, and does not run yet; run it with the command line or Python.
+- **In the app** a model that needs one opens, with a strip that names the plugin and the program. **Look at its files** shows what the plugin holds; **Allow** lets it run, and the model starts. Until then you can edit the model, and it does not run. An edit that adds such a plugin to a running model waits the same way, while the run goes on.
+- **What it prints** is under **Printed**, beside the log. If the program ends by itself, the step fails with its last lines; **Run** or **Restart** starts another.
+- **Files…** lists the plugins you allowed, each with **Take back**. That counts from the next start: what runs goes on.
 - **Its results:** the model's [labels](headless.md#check-report) say **Exact on one machine** or **Approximate**. Another machine, or an update of what the program uses, may give slightly other numbers.
 - **Limits:** 10 s for a call unless the plugin asks for another time; `--plugin-time` overrides both. Starting may take 60 s. `--plugin-memory` does not bound it. A program that is stopped ends with everything it started.
 

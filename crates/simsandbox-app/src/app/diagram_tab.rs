@@ -31,6 +31,7 @@ impl SimApp {
             let (views, layout) = (views.clone(), layout.clone());
             live.call(move |s, _| s.save_json_with(speed, Some(views), Some(layout)))?
         };
+        self.diagram.run_waits = !m.unavailable.is_empty();
         let outcomes = f(&mut self.diagram, &self.registry, &current);
         self.diagram_outcomes(&m, outcomes);
     }
@@ -53,6 +54,7 @@ impl SimApp {
             live.call(move |s, _| s.save_json_with(speed, Some(views), Some(layout)))?
         };
         self.diagram.activations = live.status().activations;
+        self.diagram.run_waits = !m.unavailable.is_empty();
         self.diagram.view_problems = self.view_problems();
         let outcomes = self.diagram.show(
             ui,
@@ -137,7 +139,12 @@ impl SimApp {
                     // The run before hands over where it is.
                     let passed = match &self.session {
                         Some(live) if !starts => live
-                            .call(move |s, _| s.pass_on(&seen, renames))
+                            .call(move |s, c| {
+                                let passed = s.pass_on(&seen, renames);
+                                // It is not run on.
+                                c.running &= passed.is_err();
+                                passed
+                            })
                             .and_then(|p| p),
                         _ => Err(String::new()),
                     };

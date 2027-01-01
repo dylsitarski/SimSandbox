@@ -326,18 +326,21 @@ impl SimApp {
                         .on_hover_text("End the call its code is in: the step fails, saying so")
                         .clicked()
                 {
-                    simsandbox_plugins::limits::stop();
+                    live.stop_plugin();
                 }
                 ui.ctx().request_repaint_after(Duration::from_millis(100));
             }
             // A study in the step: its runs so far (ADR 0071 step 2).
             if study.is_none() && m.unevaluated {
-                ui.weak(if m.timeless {
-                    "about to evaluate"
-                } else {
-                    "studies about to run"
+                ui.weak(match (m.timeless, m.programs) {
+                    (true, _) => "about to evaluate",
+                    (false, true) => "about to start",
+                    (false, false) => "studies about to run",
                 })
-                .on_hover_text("Its studies run first, on the simulation's thread");
+                .on_hover_text(
+                    "Its studies run first and the programs of its plugins start, on the \
+                     simulation's thread",
+                );
             }
             if let Some((done, total)) = study {
                 ui.colored_label(

@@ -7,6 +7,7 @@
 //! A [`Pool`] keeps threads for a whole run, so that work which moves
 //! from instant to instant need not start them each time.
 
+use crate::reading;
 use std::sync::mpsc;
 use std::thread::JoinHandle;
 use std::time::Duration;
@@ -108,6 +109,7 @@ pub fn each<T: Send, R: Send>(items: Vec<T>, parallel: bool, f: impl Fn(T) -> R 
         shares[i % k].push((i, item));
     }
     let f = &f;
+    let computing = reading::is_computing();
     let mut out: Vec<Option<R>> = (0..n).map(|_| None).collect();
     let mine = shares.pop().unwrap_or_default();
     let done: Vec<Vec<(usize, R)>> = std::thread::scope(|s| {
@@ -115,6 +117,7 @@ pub fn each<T: Send, R: Send>(items: Vec<T>, parallel: bool, f: impl Fn(T) -> R 
             .into_iter()
             .map(|share| {
                 s.spawn(move || {
+                    reading::share_computing(computing);
                     share
                         .into_iter()
                         .map(|(i, t)| (i, f(t)))
@@ -189,7 +192,9 @@ impl Pool {
         let mut here: Vec<(usize, R)> = Vec::new();
         for (share, worker) in shares.into_iter().zip(&self.senders) {
             let back = tx.clone();
+            let computing = reading::is_computing();
             let job: Job = Box::new(move || {
+                reading::share_computing(computing);
                 let done: Vec<(usize, R)> = share.into_iter().map(|(i, t)| (i, f(t))).collect();
                 // The caller waits for it; if it has gone, so has the use.
                 let _ = back.send(done);

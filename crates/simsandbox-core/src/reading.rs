@@ -15,7 +15,7 @@
 //! wider: a folder given is then the project, and without any folder
 //! nothing can be read.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -83,9 +83,16 @@ pub struct Context {
     unavailable: Arc<Mutex<Unavailable>>,
 }
 
-/// What blocks of plugins that run a program would need to run here: by
-/// package and reason, the blocks' names.
-pub type Unavailable = BTreeMap<(String, String), BTreeSet<String>>;
+/// What blocks of plugins that run a program would need to run here, by
+/// package and reason.
+pub type Unavailable = BTreeMap<(String, String), Needed>;
+
+/// Where a package that cannot run here is, and the blocks that need it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Needed {
+    pub folder: PathBuf,
+    pub blocks: BTreeSet<String>,
+}
 
 impl Context {
     /// The context of a model file opened from `folder` (`None`: not
@@ -108,14 +115,11 @@ impl Context {
     pub fn with_programs(self, computing: bool, folders: &[PathBuf]) -> Self {
         Self {
             computing,
+            // Its own: what was noted before does not count.
             programs: folders.iter().map(|f| resolve(f)).collect(),
+            unavailable: Arc::default(),
             ..self
         }
-    }
-
-    /// Whether programs may start.
-    pub fn computing(&self) -> bool {
-        self.computing
     }
 
     /// Whether the user allowed the program of the package in `folder` for
@@ -188,18 +192,39 @@ impl Context {
 
 thread_local! {
     static CONTEXT: RefCell<Context> = RefCell::default();
+    /// Its `computing`, by itself: threads that share a step's work take
+    /// only this along.
+    static COMPUTING: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Whether this thread runs models: only then may a program start (ADR
+/// 0126 point 3).
+pub fn is_computing() -> bool {
+    COMPUTING.get()
+}
+
+/// Run models on this thread, which shares the work of one that does.
+pub(crate) fn share_computing(computing: bool) {
+    COMPUTING.set(computing);
 }
 
 /// This thread's context, to take to another.
 pub fn current() -> Context {
-    CONTEXT.with(|c| c.borrow().clone())
+    Context {
+        computing: COMPUTING.get(),
+        ..CONTEXT.with(|c| c.borrow().clone())
+    }
 }
 
 /// Set this thread's context until set again, for a caller that cannot
 /// wrap its work in a closure (Python, the app's window); returns the one
 /// it replaces.
 pub fn set(context: Context) -> Context {
-    CONTEXT.with(|c| c.replace(context))
+    let computing = COMPUTING.replace(context.computing);
+    Context {
+        computing,
+        ..CONTEXT.with(|c| c.replace(context))
+    }
 }
 
 /// Run `f` in `context`.
@@ -243,19 +268,38 @@ pub fn computing<T>(computing: bool, f: impl FnOnce() -> T) -> T {
     with(context, f)
 }
 
-/// Note that `block`, of the plugin `package`, cannot run here, and why.
-pub fn note_unavailable(package: &str, why: &str, block: &str) {
+/// Note that `block`, of the plugin `package` in `folder`, cannot run here,
+/// and why.
+pub fn note_unavailable(package: &str, folder: &Path, why: &str, block: &str) {
+    let needed = Needed {
+        folder: folder.into(),
+        blocks: BTreeSet::from([block.to_string()]),
+    };
+    note_all(&Unavailable::from([((package.into(), why.into()), needed)]));
+}
+
+fn note_all(noted: &Unavailable) {
     let context = current();
     let mut all = context
         .unavailable
         .lock()
         .unwrap_or_else(PoisonError::into_inner);
-    all.entry((package.into(), why.into()))
-        .or_default()
-        .insert(block.into());
+    for (k, n) in noted {
+        let e = all.entry(k.clone()).or_default();
+        e.folder.clone_from(&n.folder);
+        e.blocks.extend(n.blocks.iter().cloned());
+    }
 }
 
-/// Run `f` and also give what was noted unavailable during it.
+/// What was noted unavailable on this thread since last taken.
+pub fn take_unavailable() -> Unavailable {
+    let noted = current().unavailable;
+    let mut noted = noted.lock().unwrap_or_else(PoisonError::into_inner);
+    std::mem::take(&mut *noted)
+}
+
+/// Run `f` and also give what was noted unavailable during it; whoever
+/// notes around it gets it too.
 pub fn noting_unavailable<T>(f: impl FnOnce() -> T) -> (T, Unavailable) {
     let noted = Arc::<Mutex<Unavailable>>::default();
     let context = Context {
@@ -264,6 +308,9 @@ pub fn noting_unavailable<T>(f: impl FnOnce() -> T) -> (T, Unavailable) {
     };
     let r = with(context, f);
     let noted = std::mem::take(&mut *noted.lock().unwrap_or_else(PoisonError::into_inner));
+    if !noted.is_empty() {
+        note_all(&noted);
+    }
     (r, noted)
 }
 

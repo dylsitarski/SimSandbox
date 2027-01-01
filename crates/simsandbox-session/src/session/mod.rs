@@ -11,6 +11,7 @@
 use simsandbox_core::block::TimeSemantics;
 use simsandbox_core::graph::{BlockId, Model};
 use simsandbox_core::labels::ModelLabels;
+use simsandbox_core::reading;
 use simsandbox_core::registry::Registry;
 use simsandbox_core::sim::Simulator;
 use simsandbox_core::units::Unit;
@@ -155,8 +156,14 @@ pub struct Session {
     sim: Simulator,
     /// The app's memory budget in MB (ADR 0062 step 5).
     memory_mb: f64,
-    /// Built without running its studies ([`crate::study::without_running_studies`]),
-    /// or (evaluated later) changed since last evaluated: [`Session::evaluate`]
+    /// The plugins whose programs cannot run here (ADR 0126).
+    unavailable: reading::Unavailable,
+    /// Its last start failed, as with a program that ended: it has no
+    /// state to go on from.
+    unstarted: bool,
+    /// Built without running its studies
+    /// ([`crate::study::without_running_studies`]) or its plugins' programs
+    /// (ADR 0126), or (evaluated later) changed since last evaluated: [`Session::evaluate`]
     /// brings it up to date.
     unevaluated: bool,
     /// Nothing in it runs in time (ADR 0072): evaluated, not stepped.
@@ -206,12 +213,12 @@ impl Session {
     ) -> Result<Self, String> {
         // A model that uses model files runs as one simulator with clocks
         // (ADR 0066 step 4b).
-        let loaded = if simsandbox_file::compose::is_composition(text) {
-            simsandbox_file::compose::load_merged(text, registry, folder)
-        } else {
-            simsandbox_file::load_in(text, registry, folder)
-        }
-        .map_err(|e| e.to_string())?;
+        let (loaded, unavailable) =
+            reading::noting_unavailable(|| match simsandbox_file::compose::is_composition(text) {
+                true => simsandbox_file::compose::load_merged(text, registry, folder),
+                false => simsandbox_file::load_in(text, registry, folder),
+            });
+        let loaded = loaded.map_err(|e| e.to_string())?;
         let catalogue = Catalogue::of(&loaded)?;
         // Where a run only data drives ends (ADR 0067 step 4).
         let data_end = crate::run::data_end(&loaded.model);
@@ -265,6 +272,8 @@ impl Session {
             became: None,
             data,
             unevaluated: false,
+            unavailable,
+            unstarted: false,
             timeless: false,
             iterates: false,
             rounds_pending: false,
@@ -274,12 +283,9 @@ impl Session {
         session.timeless = session.nothing_in_time();
         session.iterates = !session.timeless && session.only_rounds();
         session.rounds_pending = session.iterates;
-        session.unevaluated = !crate::study::studies_run()
-            && session
-                .catalogue
-                .block_types
-                .iter()
-                .any(|t| t == crate::study::STUDY);
+        let studies = (session.catalogue.block_types.iter()).any(|t| t == crate::study::STUDY);
+        session.unevaluated = (studies && !crate::study::studies_run())
+            || (session.runs_programs() && !reading::is_computing());
         session.check_schedule()?;
         let (filters, problems) = session.compile_filters(&entries);
         session.catalogue.set_filters(filters, &entries);
@@ -595,11 +601,62 @@ impl Session {
         Ok(())
     }
 
-    /// Whether it was built without running its studies, or changed since
-    /// last evaluated with evaluation left for later: [`Session::evaluate`]
-    /// brings it up to date.
+    /// Whether it was built without running its studies or the programs of
+    /// its plugins, or changed since last evaluated with evaluation left
+    /// for later: [`Session::evaluate`] brings it up to date. Not while a
+    /// program it needs cannot run.
     pub fn unevaluated(&self) -> bool {
-        self.unevaluated
+        self.unevaluated && self.unavailable.is_empty()
+    }
+
+    /// Whether a block of it runs in a program (ADR 0126).
+    pub fn runs_programs(&self) -> bool {
+        let model = self.sim.model();
+        (self.ids.values()).any(|&id| model.block(id).is_ok_and(|b| b.spec().program))
+    }
+
+    /// The plugins whose programs it needs and that cannot run here: it
+    /// does not run until [`Session::look_for_programs`] finds that they
+    /// can.
+    pub fn unavailable(&self) -> &reading::Unavailable {
+        &self.unavailable
+    }
+
+    /// Programs found not to run as they were to start.
+    pub fn note_unavailable(&mut self, more: reading::Unavailable) {
+        self.unavailable.extend(more);
+    }
+
+    /// Before it is run on: if its last start failed, it starts again.
+    pub fn start_if_unstarted(&mut self) {
+        if std::mem::take(&mut self.unstarted) {
+            self.unevaluated = true;
+        }
+    }
+
+    /// Look again whether its programs can run, which were allowed or
+    /// installed meanwhile. Once they can, it is unevaluated: it starts
+    /// again. Returns why it cannot run, if it still cannot.
+    pub fn look_for_programs(&mut self) -> Result<(), String> {
+        use simsandbox_plugins::programs::Package;
+        if self.unavailable.is_empty() {
+            return Ok(());
+        }
+        for ((label, _), needed) in std::mem::take(&mut self.unavailable) {
+            let stands = Package::read(&needed.folder).and_then(|p| p.permitted());
+            if let Err(why) = stands {
+                let known = self.unavailable.entry((label, why)).or_default();
+                known.folder = needed.folder;
+                known.blocks.extend(needed.blocks);
+            }
+        }
+        match self.unavailable.keys().next() {
+            Some((_, why)) => Err(why.clone()),
+            None => {
+                self.unevaluated = true;
+                Ok(())
+            }
+        }
     }
 
     /// Nothing in it runs in time (ADR 0072): no block has states or
@@ -727,10 +784,13 @@ impl Session {
             }
         }
         let r = self.restart_keeping_recorded();
+        self.unstarted = r.is_err();
         self.rounds_pending = self.iterates;
         self.held_still = false;
-        // Any restart outside `without_running_studies` runs them.
-        if r.is_ok() && crate::study::studies_run() {
+        // Any restart outside `without_running_studies` runs them, and
+        // programs where they may start.
+        let programs = reading::is_computing() || !self.runs_programs();
+        if r.is_ok() && crate::study::studies_run() && programs {
             self.unevaluated = false;
         }
         r

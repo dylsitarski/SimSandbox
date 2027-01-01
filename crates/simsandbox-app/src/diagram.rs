@@ -14,6 +14,7 @@
 use crate::canvas::{type_menu, Canvas, Request, Selection};
 use crate::live::Model;
 use eframe::egui;
+use simsandbox_core::reading::{Needed, Unavailable};
 use simsandbox_core::registry::Registry;
 use simsandbox_file::{FilterEntry, ModelFile, ProbeEntry, ViewEntry};
 use simsandbox_session::diagram::{apply_in, Diagram, Edit, NodeKind, Port, Scope};
@@ -120,6 +121,10 @@ pub struct Document {
     pub offers: Vec<Vec<Offer>>,
     /// The first of them, as it is said.
     problem: Option<String>,
+    /// Plugins whose programs cannot run here: the model works but for
+    /// them, and the run keeps the version before until they can (ADR
+    /// 0126).
+    pub missing: Unavailable,
     /// What its blocks and states were called in the running one.
     renames: Renames,
     /// It was opened so (ADR 0125 point 6): nothing runs yet, only an empty
@@ -167,6 +172,9 @@ pub struct DiagramTab {
     /// that does not check, saved or a draft, ADR 0093), set before each
     /// frame: their nodes are marked.
     pub view_problems: Vec<(usize, String)>,
+    /// The running model itself waits for programs (ADR 0126), so one that
+    /// does too may take over; set as the others.
+    pub run_waits: bool,
     /// The level shown: the model, or a subsystem's inside.
     pub scope: Scope,
     /// The subsystem's name as typed for renaming.
@@ -886,6 +894,7 @@ impl DiagramTab {
                 problems: Vec::new(),
                 offers: Vec::new(),
                 problem: None,
+                missing: Unavailable::new(),
                 renames: Renames::default(),
                 opened: false,
             });
@@ -1910,8 +1919,10 @@ impl DiagramTab {
         renames.follow(before.as_ref().map_or(&run, |d| &d.file), &file);
         file.folder.clone_from(&self.folder);
         // What was wrong is shown until it is known what is now.
-        let (opened, problems, offers, problem) = before
-            .map_or((false, Vec::new(), Vec::new(), None), |d| {
+        let mut missing = Unavailable::new();
+        let (opened, problems, offers, problem) =
+            before.map_or((false, Vec::new(), Vec::new(), None), |d| {
+                missing = d.missing;
                 (d.opened, d.problems, d.offers, d.problem)
             });
         self.document = Some(Document {
@@ -1919,6 +1930,7 @@ impl DiagramTab {
             problems,
             offers,
             problem,
+            missing,
             renames,
             run,
             opened,
@@ -2018,7 +2030,21 @@ impl DiagramTab {
         self.version += 1;
         self.cache = None;
         self.inside_cache = None;
+        d.missing.clear();
         let mut session = match verdict {
+            // A run goes on rather than wait for a program.
+            Ok(s) if !(s.unavailable().is_empty() || self.run_waits || d.opened) => {
+                d.missing.clone_from(s.unavailable());
+                d.problems = d
+                    .missing
+                    .iter()
+                    .map(|((_, why), n)| needs_program(why, n))
+                    .collect();
+                d.offers = vec![Vec::new(); d.problems.len()];
+                d.problem = d.problems.first().map(Problem::to_string);
+                self.release = false;
+                return Ok(());
+            }
             Ok(session) => session,
             Err(found) => {
                 (d.problems, d.offers) = found.into_iter().unzip();
@@ -2084,6 +2110,7 @@ impl DiagramTab {
             problems: Vec::new(),
             offers: Vec::new(),
             problem: None,
+            missing: Unavailable::new(),
             renames: Renames::default(),
             run,
             opened: true,
@@ -2108,6 +2135,22 @@ impl DiagramTab {
             At::Block { name, .. } => Some(Selection::Block(name.clone())),
             At::Wire { to, .. } => Some(Selection::Wire(to.clone())),
         };
+    }
+}
+
+/// A program a block needs and that cannot run here, as a problem of the
+/// model.
+fn needs_program(why: &str, n: &Needed) -> Problem {
+    Problem {
+        message: why.into(),
+        at: match n.blocks.first() {
+            Some(b) => At::Block {
+                name: b.clone(),
+                item: None,
+            },
+            None => At::Model,
+        },
+        ..Default::default()
     }
 }
 

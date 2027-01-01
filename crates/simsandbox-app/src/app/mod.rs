@@ -42,6 +42,9 @@ mod mechanism;
 mod overview;
 mod param_rows;
 mod place;
+#[cfg(test)]
+mod program_tests;
+mod programs;
 mod reading;
 mod run_menu;
 mod scene;
@@ -151,6 +154,8 @@ pub struct SimApp {
     memory_mb: f64,
     /// The folders models may read (ADR 0092).
     allowed: reading::Allowed,
+    /// The programs of plugins asked about (ADR 0126).
+    programs: programs::Programs,
     /// What the model that last failed to open names.
     refused: simsandbox_core::reading::Reads,
     error: Option<String>,
@@ -306,6 +311,7 @@ impl SimApp {
             speed: 1.0,
             memory_mb: simsandbox_session::session::DEFAULT_MEMORY_MB,
             allowed: Default::default(),
+            programs: Default::default(),
             refused: Default::default(),
             error: None,
             log: Log::default(),
@@ -706,10 +712,18 @@ impl eframe::App for SimApp {
             ui.horizontal(|ui| {
                 let width = (ui.available_width() * 0.4).clamp(220.0, 480.0);
                 self.log_tile(ui, width);
+                self.printed_menu(ui);
                 self.rewind_bar(ui);
             });
             ui.add_space(4.0);
         });
+        if self.asks_about_programs() {
+            let fill = ui.visuals().warn_fg_color.gamma_multiply(0.15);
+            egui::Panel::top("programs")
+                .frame(egui::Frame::side_top_panel(ui.style()).fill(fill))
+                .show(ui, |ui| self.programs_strip(ui));
+        }
+        self.package_files_window(&ctx);
         egui::CentralPanel::default().show(ui, |ui| self.docked(ui));
 
         self.handle_screenshot(&ctx);

@@ -448,8 +448,8 @@ pub fn check(text: &str, r: &Registry) -> Value {
     if !missing.is_empty() {
         report["unavailable"] = missing
             .iter()
-            .map(|((package, why), blocks)| {
-                json!({"plugin": package, "blocks": blocks, "message": why})
+            .map(|((package, why), needed)| {
+                json!({"plugin": package, "blocks": needed.blocks, "message": why})
             })
             .collect();
     }

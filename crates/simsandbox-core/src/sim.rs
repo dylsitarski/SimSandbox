@@ -1071,6 +1071,9 @@ impl Simulator {
     fn init_block(&mut self, bi: usize, fresh: bool) -> Result<()> {
         let block = &mut self.model.blocks[bi];
         let params = &self.model.params[bi];
+        // As when it was built: what it does not set starts at 0, not
+        // where the last run left it.
+        self.states[bi].fill(0.0);
         block.init(params, &mut self.states[bi])?;
         for t in &mut self.tables[bi] {
             t.reset();

@@ -187,9 +187,14 @@ impl SimApp {
                     }
                 });
             }
+            ui.separator();
+            self.programs_allowed(ui);
         })
         .response
-        .on_hover_text("Which files outside its own folder a model may read");
+        .on_hover_text(
+            "Which files outside its own folder a model may read, and which plugins may run \
+             programs",
+        );
         if let Some(k) = remove {
             let mut folders = self.allowed.folders.clone();
             folders.remove(k);

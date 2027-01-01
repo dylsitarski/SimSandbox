@@ -85,7 +85,7 @@ In Rust it is the same with other spelling; `cooling.rs`, which `plugin new … 
 | `c->t` | `c.t` | The time, s | |
 | `c->p` | `c.p()` | Parameters | |
 | `c->u` | `c.u()` | Inputs. **Not known in `init`**, where they read as NaN: start from a parameter with `"role": "start"` | |
-| `c->x` | `c.x()` | States | `init`, `step` |
+| `c->x` | `c.x()` | States; all 0 when `init` is called | `init`, `step` |
 | `c->dx` | `c.dx()` | The states' rates, per second | `rhs` |
 | `c->y` | `c.y()` | Outputs | `outputs` |
 | `c->dt`, `c->step` | `c.dt`, `c.step` | How far to step, and the steps before this one | in `step` only |

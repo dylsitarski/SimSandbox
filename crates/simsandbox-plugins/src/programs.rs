@@ -11,6 +11,7 @@ use simsandbox_core::reading;
 use simsandbox_file::packages::blocks::Process;
 use simsandbox_file::packages::{files, Manifest};
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 /// The folder of the user's settings, in place of the system's.
 pub const VARIABLE: &str = "SIMSANDBOX_SETTINGS";
@@ -40,13 +41,21 @@ struct Settings {
     allowed: Vec<Allowed>,
 }
 
+/// The folder of the answers for the rest of this process, whatever the
+/// system says: for tests, which are not to touch a user's.
+pub fn keep_settings_in(folder: PathBuf) {
+    let _ = CHOSEN.set(folder);
+}
+
+static CHOSEN: OnceLock<PathBuf> = OnceLock::new();
+
 /// The file the answers are in.
 pub fn settings_file() -> Result<PathBuf, String> {
     let at = |v: &str| {
         let p = std::env::var_os(v).map(PathBuf::from);
         p.filter(|p| p.is_absolute())
     };
-    let folder = at(VARIABLE).or_else(|| {
+    let folder = CHOSEN.get().cloned().or_else(|| at(VARIABLE)).or_else(|| {
         let base = if cfg!(windows) {
             at("APPDATA")?
         } else if cfg!(target_os = "macos") {
@@ -113,7 +122,8 @@ impl Package {
         })
     }
 
-    fn read(folder: &Path) -> Result<Self, String> {
+    /// The package in `folder`, which runs a program.
+    pub fn read(folder: &Path) -> Result<Self, String> {
         let m = reading::with(reading::Context::open(Some(folder), &[]), || {
             Manifest::of(".", Some(folder))
         })?;
@@ -123,6 +133,13 @@ impl Package {
                 m.name, m.version
             )
         })
+    }
+
+    /// Everything in it, named from its folder, its manifest first.
+    pub fn files(&self) -> Result<Vec<String>, String> {
+        let mut all = files::all(&self.folder)?;
+        all.sort_by_key(|f| f != simsandbox_file::packages::MANIFEST);
+        Ok(all)
     }
 
     /// The digest of everything in it.
@@ -150,45 +167,69 @@ impl Package {
         )
     }
 
-    /// The program it may run here; else why not and what to do.
-    pub fn permitted(&self) -> Result<PathBuf, String> {
+    /// Whether its program may run here.
+    pub fn standing(&self) -> Result<Standing, String> {
         let contents = self
             .contents()
             .map_err(|e| format!("{}: {e}", self.label))?;
         let all = allowed()?;
+        let missing = |e: String| Ok(Standing::Missing(e));
         let found = all.iter().find(|a| match &a.folder {
             Some(f) => *f == self.folder,
             None => a.contents.as_ref() == Some(&contents),
         });
         if let Some(a) = found {
             return match &a.program {
-                Some(p) if p.is_file() => Ok(p.clone()),
-                Some(p) => Err(format!(
+                Some(p) if p.is_file() => Ok(Standing::Allowed(p.clone())),
+                Some(p) => missing(format!(
                     "{} (allow it again to look for another)",
                     self.missing(&p.display().to_string())
                 )),
-                None => self.find(),
+                None => self.find().map(Standing::Allowed).or_else(missing),
             };
         }
-        if reading::current().allows_program(&self.folder) {
-            return self.find();
-        }
         // One missing first: allowing would only ask for it next.
-        let program = self.find()?;
-        let changed = all.iter().any(|a| a.package == self.label);
+        let program = match self.find() {
+            Ok(p) => p,
+            Err(e) => return missing(e),
+        };
+        if reading::current().allows_program(&self.folder) {
+            return Ok(Standing::Allowed(program));
+        }
+        match all.iter().any(|a| a.package == self.label) {
+            true => Ok(Standing::Changed(program)),
+            false => Ok(Standing::New(program)),
+        }
+    }
+
+    /// The program it may run here; else why not and what to do.
+    pub fn permitted(&self) -> Result<PathBuf, String> {
+        let (why, program) = match self.standing()? {
+            Standing::Allowed(p) => return Ok(p),
+            Standing::Missing(why) => return Err(why),
+            Standing::New(p) => ("is not allowed to run here", p),
+            Standing::Changed(p) => ("is not what was allowed to run here under that name", p),
+        };
         Err(format!(
-            "{} {}: it would run {}. To allow it, as you would install a program: simsandbox \
+            "{} {why}: it would run {}. To allow it, as you would install a program: simsandbox \
              plugin allow {}",
             self.label,
-            if changed {
-                "is not what was allowed to run here under that name"
-            } else {
-                "is not allowed to run here"
-            },
             program.display(),
             quoted(&relative(&self.folder)),
         ))
     }
+}
+
+/// Whether a package's program may run here, and which that is.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Standing {
+    Allowed(PathBuf),
+    /// Never allowed.
+    New(PathBuf),
+    /// One of its name and version was, which held something else.
+    Changed(PathBuf),
+    /// The program is not there: what to do.
+    Missing(String),
 }
 
 /// `path` in full, links followed, as people and programs write it.
@@ -298,6 +339,13 @@ pub fn allow(
     all.push(new.clone());
     write(all)?;
     Ok(new)
+}
+
+/// Take back one of [`allowed`].
+pub fn take_back(one: &Allowed) -> Result<(), String> {
+    let mut all = allowed()?;
+    all.retain(|a| a != one);
+    write(all)
 }
 
 fn same(a: &Allowed, b: &Allowed) -> bool {

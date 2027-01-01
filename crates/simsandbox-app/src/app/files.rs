@@ -447,6 +447,13 @@ impl SimApp {
                 ));
             }
         }
+        // The programs of the version before go on with this one.
+        if let Some(before) = self.session.take().filter(|_| s.runs_programs()) {
+            match from.is_some() {
+                true => before.finish(),
+                false => drop(before),
+            }
+        }
         self.session = Some(Live::start_from(s, self.speed, running, from));
         self.error = None;
         self.param_edits.clear();

@@ -203,7 +203,7 @@ impl Session {
         let point = self.sim.point().map_err(|e| e.to_string())?;
         self.sync_file()?;
         let start = self.time() == 0.0 && self.sim.step_count() == 0;
-        let untimed = self.timeless || self.iterates || self.unevaluated();
+        let untimed = self.timeless || self.iterates || self.unevaluated;
         let measures = measures(&self.flat, self);
         Ok(Passed {
             point,

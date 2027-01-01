@@ -723,7 +723,7 @@ impl StudyBlock {
     /// Whether it runs its model now, which may need a program that
     /// starts only to compute (ADR 0126 point 3).
     fn runs(&self) -> bool {
-        studies_run() && (!self.spec.program || simsandbox_core::reading::current().computing())
+        studies_run() && (!self.spec.program || simsandbox_core::reading::is_computing())
     }
 
     /// Every output's values for these inputs and parameters, run or kept.

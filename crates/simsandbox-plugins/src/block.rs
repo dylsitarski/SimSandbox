@@ -184,33 +184,25 @@ enum Runner {
     /// Its own copy of the module.
     Module(Instance),
     Program(Program),
-    /// A program in a model loaded to be looked at, or that cannot run
-    /// here: why there are no values.
-    Absent(String),
 }
 
-/// The program of `package` for the block `name` of type `ty`: started, in
-/// a model loaded to be run (ADR 0126 point 3); else why it is not there.
+/// The program of `package` for the block `name` of type `ty`, noted if it
+/// cannot run here. In a model loaded to be run it is started, so that what
+/// is wrong is said now; else when the block computes (ADR 0126 point 3).
 fn program(
     package: &Arc<Package>,
     ty: &Type,
     name: &str,
     sizes: Sizes,
+    needed: Vec<Function>,
 ) -> std::result::Result<Runner, String> {
-    let permitted = package.permitted();
-    if let Err(why) = &permitted {
-        reading::note_unavailable(&package.label, why, name);
+    if let Err(why) = package.permitted() {
+        reading::note_unavailable(&package.label, &package.folder, &why, name);
     }
-    if !reading::current().computing() {
-        return Ok(Runner::Absent(permitted.err().unwrap_or_else(|| {
-            format!(
-                "{} was not started: the model was opened to be looked at. Programs run by \
-                 `simsandbox run`, `render` and Python so far, not in the app's window",
-                package.label
-            )
-        })));
+    let p = Program::new(Arc::clone(package), (name, &ty.name), sizes, needed);
+    if reading::is_computing() {
+        p.start()?;
     }
-    let p = Program::new(Arc::clone(package), &permitted?, &ty.name, sizes)?;
     Ok(Runner::Program(p))
 }
 
@@ -240,30 +232,29 @@ impl Code {
             Source::Module(m) => bad(format!("{}: {e}", m.display())),
             Source::Program(_) => bad(e),
         };
+        let kind = ty.def.kind();
+        let states = !spec.states.is_empty();
+        let needed: Vec<Function> = [
+            (states, Function::Init),
+            (kind == Kind::Equations, Function::Rhs),
+            (kind == Kind::Own && states, Function::Step),
+            (true, Function::Outputs),
+        ]
+        .into_iter()
+        .filter_map(|(needed, f)| needed.then_some(f))
+        .collect();
         let runner = match &ty.code {
             Source::Module(at) => {
                 let bytes = reading::read(at, None).map_err(bad)?;
                 let module = compile(&bytes).map_err(shown)?;
                 Runner::Module(Instance::new(&module, &ty.name, sizes).map_err(shown)?)
             }
-            Source::Program(p) => program(p, ty, name, sizes).map_err(shown)?,
+            Source::Program(p) => program(p, ty, name, sizes, needed.clone()).map_err(shown)?,
         };
-        let kind = ty.def.kind();
-        let states = !spec.states.is_empty();
-        for (needed, f) in [
-            (states, Function::Init),
-            (kind == Kind::Equations, Function::Rhs),
-            (kind == Kind::Own && states, Function::Step),
-            (true, Function::Outputs),
-        ] {
-            let (has, what) = match &runner {
-                Runner::Module(i) => (i.has(f), "the module"),
-                Runner::Program(p) => (p.has(f), "the program"),
-                Runner::Absent(_) => (true, ""),
-            };
-            if needed && !has {
+        for f in needed {
+            if matches!(&runner, Runner::Module(i) if !i.has(f)) {
                 return Err(shown(format!(
-                    "{what} has no function '{}_{}'",
+                    "the module has no function '{}_{}'",
                     ty.name,
                     f.name()
                 )));
@@ -292,26 +283,30 @@ impl Code {
                 Err("its memory was lost as its last call did not end; restart, or rewind".into())
             }
             Runner::Module(i) => i.call(f, c),
-            Runner::Program(p) => p.call(f, c),
-            // How it starts and what it gives then are not known; only a
-            // step is asked for what cannot be had.
-            Runner::Absent(_) if matches!(f, Function::Init | Function::Outputs) => {
-                if let State::Changed(x) = &mut c.x {
-                    x.fill(f64::NAN);
+            // How it starts and what it gives then are not known where it
+            // is only looked at; only a step asks for what cannot be had.
+            Runner::Program(p) if p.is_looked_at() => match f {
+                Function::Init | Function::Outputs => {
+                    if let State::Changed(x) = &mut c.x {
+                        x.fill(f64::NAN);
+                    }
+                    c.y.fill(f64::NAN);
+                    Ok(())
                 }
-                c.y.fill(f64::NAN);
-                Ok(())
-            }
-            Runner::Absent(why) => Err(why.clone()),
+                _ => {
+                    Err("its program was not started: the model was opened to be looked at".into())
+                }
+            },
+            Runner::Program(p) => p.call(f, c),
         }
         .map_err(|e| format!("{}: {e}", self.spec.name))
     }
 
     fn init(&self, p: &[f64], x: &mut [f64]) -> std::result::Result<(), String> {
-        if let Runner::Module(i) = &self.runner {
-            if self.remembers {
-                i.renew()?;
-            }
+        match &self.runner {
+            Runner::Module(i) if self.remembers => i.renew()?,
+            Runner::Module(_) => {}
+            Runner::Program(p) => p.starts(),
         }
         if x.is_empty() {
             return Ok(());

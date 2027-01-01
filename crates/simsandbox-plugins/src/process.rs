@@ -10,6 +10,7 @@ use crate::limits;
 use crate::programs::Package;
 use process_wrap::std::{ChildWrapper, CommandWrap};
 use serde_json::{json, Value};
+use simsandbox_core::reading;
 use std::collections::{HashMap, VecDeque};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
@@ -31,6 +32,9 @@ const STARTING: f64 = 60.0;
 
 /// How long one that is no longer needed may take to end.
 const ENDING: Duration = Duration::from_secs(2);
+
+/// How long one that no block uses is kept for the next.
+const KEPT: Duration = Duration::from_secs(60);
 
 /// How many lines a program printed are kept, and shown with a failure.
 const PRINTED: usize = 200;
@@ -95,21 +99,29 @@ impl Watched {
     }
 }
 
+/// The programs running.
+static RUNNING: Mutex<Vec<Weak<Watched>>> = Mutex::new(Vec::new());
+
+fn running() -> Vec<Arc<Watched>> {
+    let mut all = lock(&RUNNING);
+    all.retain(|w| w.strong_count() > 0);
+    all.iter().filter_map(Weak::upgrade).collect()
+}
+
 /// Have `w` looked at every tenth of a second for as long as it is there.
 fn watch(w: &Arc<Watched>) {
-    static ALL: Mutex<Vec<Weak<Watched>>> = Mutex::new(Vec::new());
     static LOOKING: OnceLock<()> = OnceLock::new();
-    lock(&ALL).push(Arc::downgrade(w));
+    lock(&RUNNING).push(Arc::downgrade(w));
     LOOKING.get_or_init(|| {
         let look = || loop {
             std::thread::sleep(limits::TICK);
-            let all: Vec<Arc<Watched>> = {
-                let mut all = lock(&ALL);
-                all.retain(|w| w.strong_count() > 0);
-                all.iter().filter_map(Weak::upgrade).collect()
-            };
-            for w in all {
+            for w in running() {
                 w.look();
+            }
+            let unused = long_idle();
+            if !unused.is_empty() {
+                // Each may take a while to go.
+                std::thread::spawn(move || drop(unused));
             }
         };
         let named = std::thread::Builder::new().name("programs".into());
@@ -132,6 +144,8 @@ struct Process {
     /// `None` once it is to end.
     stdin: Option<ChildStdin>,
     stdout: BufReader<ChildStdout>,
+    /// Its plugin's.
+    label: String,
     printed: Arc<Mutex<VecDeque<String>>>,
     /// Whether all it will print is there.
     all_printed: Arc<AtomicBool>,
@@ -164,13 +178,54 @@ impl Drop for Process {
     }
 }
 
-fn keep(printed: &Mutex<VecDeque<String>>, line: &[u8]) {
+/// What every program printed, newest last, and how many lines there were.
+static ALL_PRINTED: Mutex<(u64, VecDeque<Line>)> = Mutex::new((0, VecDeque::new()));
+
+/// How many of those are kept.
+const ALL: usize = 2000;
+
+/// A line a program printed.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Line {
+    /// Its plugin's name and version.
+    pub package: String,
+    pub text: String,
+}
+
+/// How many lines programs have printed.
+pub fn lines_printed() -> u64 {
+    lock(&ALL_PRINTED).0
+}
+
+/// The newest lines programs printed, for the app to show.
+pub fn printed() -> Vec<Line> {
+    lock(&ALL_PRINTED).1.iter().cloned().collect()
+}
+
+/// Forget them.
+pub fn forget_printed() {
+    lock(&ALL_PRINTED).1.clear();
+}
+
+fn keep(package: &str, printed: &Mutex<VecDeque<String>>, line: &[u8]) {
+    let line = &line[..line.len().min(1000)];
+    let text = String::from_utf8_lossy(line).trim_end().to_string();
+    {
+        let mut all = lock(&ALL_PRINTED);
+        all.0 += 1;
+        if all.1.len() == ALL {
+            all.1.pop_front();
+        }
+        all.1.push_back(Line {
+            package: package.into(),
+            text: text.clone(),
+        });
+    }
     let mut p = lock(printed);
     if p.len() == PRINTED {
         p.pop_front();
     }
-    let line = &line[..line.len().min(1000)];
-    p.push_back(String::from_utf8_lossy(line).trim_end().to_string());
+    p.push_back(text);
 }
 
 /// Read a line of at most a megabyte, without its end; `None` at the end.
@@ -230,10 +285,11 @@ impl Process {
         let printed = Arc::<Mutex<VecDeque<String>>>::default();
         let all_printed = Arc::<AtomicBool>::default();
         let (to, end) = (Arc::clone(&printed), Arc::clone(&all_printed));
+        let label = package.label.clone();
         std::thread::spawn(move || {
             let mut from = BufReader::new(stderr);
             while let Ok(Some(l)) = line(&mut from) {
-                keep(&to, &l);
+                keep(&label, &to, &l);
             }
             end.store(true, Release);
         });
@@ -249,6 +305,7 @@ impl Process {
             watched,
             stdin: Some(stdin),
             stdout: BufReader::new(stdout),
+            label: package.label.clone(),
             printed,
             all_printed,
             folder,
@@ -272,7 +329,7 @@ impl Process {
                 None => return Err(std::io::ErrorKind::UnexpectedEof.into()),
                 Some(l) => match serde_json::from_slice::<Value>(&l) {
                     Ok(v) if v.get("simsandbox").is_some() => return Ok(v),
-                    _ => keep(&self.printed, &l),
+                    _ => keep(&self.label, &self.printed, &l),
                 },
             }
         });
@@ -445,10 +502,25 @@ struct Key {
     sizes: [usize; 4],
 }
 
-/// Programs running that no block uses.
-fn idle() -> &'static Mutex<HashMap<Key, Vec<Process>>> {
-    static IDLE: OnceLock<Mutex<HashMap<Key, Vec<Process>>>> = OnceLock::new();
+/// Programs running that no block uses, and since when.
+type Idle = HashMap<Key, Vec<(Instant, Process)>>;
+
+fn idle() -> &'static Mutex<Idle> {
+    static IDLE: OnceLock<Mutex<Idle>> = OnceLock::new();
     IDLE.get_or_init(Mutex::default)
+}
+
+/// Those no block has used for a minute.
+fn long_idle() -> Vec<Process> {
+    let mut all = lock(idle());
+    let mut long = Vec::new();
+    for kept in all.values_mut() {
+        while kept.first().is_some_and(|(t, _)| t.elapsed() > KEPT) {
+            long.push(kept.remove(0).1);
+        }
+    }
+    all.retain(|_, kept| !kept.is_empty());
+    long
 }
 
 /// End the programs no block uses, and remove the folders they ran in: for
@@ -457,11 +529,23 @@ pub fn end_idle() {
     let all = std::mem::take(&mut *lock(idle()));
     // Each waits for its own to go.
     std::thread::scope(|s| {
-        for p in all.into_values().flatten() {
+        for (_, p) in all.into_values().flatten() {
             s.spawn(move || drop(p));
         }
     });
     let _ = std::fs::remove_dir(temporary());
+}
+
+/// End every program, also those at work, as the app closes.
+pub fn end_all() {
+    for w in running() {
+        *lock(&w.why) = Some("stopped".into());
+        let mut child = lock(&w.child);
+        let _ = child.start_kill();
+        let _ = child.wait();
+    }
+    end_idle();
+    let _ = std::fs::remove_dir_all(temporary());
 }
 
 thread_local! {
@@ -485,38 +569,60 @@ struct After {
     y: Vec<f64>,
 }
 
-/// A block's program.
+/// A block's program: started when the block first computes on a thread
+/// that runs models ([`reading::is_computing`]), not when it is built.
 pub struct Program {
     package: Arc<Package>,
-    key: Key,
+    /// The block's name in its model, and its type's in the package.
+    name: String,
+    block: String,
+    /// The functions its kind of block needs.
+    needed: Vec<Function>,
     sizes: Sizes,
     fresh: bool,
-    process: Mutex<Option<Process>>,
+    running: Mutex<Running>,
     after: Mutex<After>,
     /// Whether the outputs of the last step are all there is to them.
     stepped: AtomicBool,
 }
 
-impl Drop for Program {
-    fn drop(&mut self) {
-        let process = self
-            .process
-            .get_mut()
-            .unwrap_or_else(PoisonError::into_inner);
-        let Some(p) = process.take().filter(|_| !self.fresh) else {
+#[derive(Default)]
+struct Running {
+    /// What the block has computed with since it started.
+    key: Option<Key>,
+    /// `None` until it computes, and once it ended.
+    process: Option<Process>,
+    /// It starts again, so it takes the package as it is now.
+    starts: bool,
+}
+
+impl Running {
+    /// Keep its process for another block.
+    fn give_back(&mut self, fresh: bool) {
+        let (Some(p), Some(key), false) = (self.process.take(), &self.key, fresh) else {
             return;
         };
         let most = std::thread::available_parallelism().map_or(4, std::num::NonZero::get);
         let mut idle = lock(idle());
-        let mine = idle.entry(self.key.clone()).or_default();
-        let left = if mine.len() < most {
-            mine.push(p);
+        let kept = idle.entry(key.clone()).or_default();
+        let left = if kept.len() < most {
+            kept.push((Instant::now(), p));
             None
         } else {
             Some(p)
         };
         drop(idle);
         drop(left);
+    }
+}
+
+impl Drop for Program {
+    fn drop(&mut self) {
+        let fresh = self.fresh;
+        let running = self.running.get_mut();
+        running
+            .unwrap_or_else(PoisonError::into_inner)
+            .give_back(fresh);
     }
 }
 
@@ -529,53 +635,101 @@ fn bits(t: f64, lists: [&[f64]; 3]) -> Vec<u64> {
 }
 
 impl Program {
-    /// The program of `package` at `program`, started for its block
-    /// `block` unless one is there.
-    pub fn new(package: Arc<Package>, program: &Path, block: &str, n: Sizes) -> Result<Self> {
-        let key = Key {
-            program: program.to_path_buf(),
-            folder: package.folder.clone(),
-            contents: package.contents()?,
-            block: block.into(),
-            sizes: [n.p, n.u, n.x, n.y],
-        };
-        let p = Self {
+    /// The program of `package` for its block `block`.
+    pub fn new(
+        package: Arc<Package>,
+        (name, block): (&str, &str),
+        n: Sizes,
+        needed: Vec<Function>,
+    ) -> Self {
+        Self {
             package,
-            key,
+            name: name.into(),
+            block: block.into(),
+            needed,
             sizes: n,
             fresh: FRESH.get(),
-            process: Mutex::new(None),
+            running: Mutex::default(),
             after: Mutex::default(),
             stepped: AtomicBool::new(false),
-        };
-        *lock(&p.process) = Some(p.obtain()?);
-        Ok(p)
+        }
     }
 
-    fn obtain(&self) -> Result<Process> {
-        if !self.fresh {
-            let kept = lock(idle()).get_mut(&self.key).and_then(Vec::pop);
-            if let Some(p) = kept {
-                // One may have ended while it waited.
-                let there = matches!(lock(&p.watched.child).try_wait(), Ok(None));
-                if there {
-                    lock(&p.printed).clear();
-                    return Ok(p);
-                }
+    /// Start it, unless it runs.
+    pub fn start(&self) -> Result<()> {
+        self.ready(&mut lock(&self.running))
+    }
+
+    /// The block starts again: with the package as it is then.
+    pub fn starts(&self) {
+        lock(&self.running).starts = true;
+        self.stepped.store(false, Relaxed);
+    }
+
+    /// Whether it may not start here: this thread only looks at models.
+    pub fn is_looked_at(&self) -> bool {
+        !reading::is_computing() && lock(&self.running).key.is_none()
+    }
+
+    /// Have a process that is the package's as it is, and allowed.
+    fn ready(&self, r: &mut Running) -> Result<()> {
+        // Started again where programs may not start, it keeps the one it has.
+        if r.process.is_some() && !(r.starts && reading::is_computing()) {
+            return Ok(());
+        }
+        let program = self.package.permitted().inspect_err(|why| {
+            let p = &self.package;
+            reading::note_unavailable(&p.label, &p.folder, why, &self.name);
+        })?;
+        let n = self.sizes;
+        let key = Key {
+            program,
+            folder: self.package.folder.clone(),
+            contents: self.package.contents()?,
+            block: self.block.clone(),
+            sizes: [n.p, n.u, n.x, n.y],
+        };
+        if r.key.as_ref() != Some(&key) {
+            if r.key.is_some() && !r.starts {
+                return Err(format!(
+                    "{} changed since this run started: restart to run it as it is now",
+                    self.package.label
+                ));
+            }
+            r.give_back(self.fresh);
+            r.key = Some(key.clone());
+        }
+        if r.process.is_none() {
+            r.process = Some(self.obtain(&key)?);
+        }
+        r.starts = false;
+        Ok(())
+    }
+
+    fn obtain(&self, key: &Key) -> Result<Process> {
+        let kept = match self.fresh {
+            true => None,
+            false => lock(idle()).get_mut(key).and_then(Vec::pop),
+        };
+        // One may have ended while it waited.
+        let there = kept
+            .map(|(_, p)| p)
+            .filter(|p| matches!(lock(&p.watched.child).try_wait(), Ok(None)));
+        if let Some(p) = there {
+            lock(&p.printed).clear();
+            return Ok(p);
+        }
+        let p = Process::start(&self.package, &key.program, &self.block, self.sizes)?;
+        for f in &self.needed {
+            if !p.functions.iter().any(|n| n == f.name()) {
+                return Err(format!(
+                    "the program has no function '{}_{}'",
+                    self.block,
+                    f.name()
+                ));
             }
         }
-        Process::start(
-            &self.package,
-            &self.key.program,
-            &self.key.block,
-            self.sizes,
-        )
-    }
-
-    pub fn has(&self, f: Function) -> bool {
-        let p = lock(&self.process);
-        p.as_ref()
-            .is_some_and(|p| p.functions.iter().any(|n| n == f.name()))
+        Ok(p)
     }
 
     /// Call `BLOCK_function`; an error is why it failed, in its own words
@@ -592,17 +746,15 @@ impl Program {
                 return Ok(());
             }
         }
-        let mut process = lock(&self.process);
-        if process.is_none() {
-            // The last ended: it kept nothing, so another goes on.
-            *process = Some(self.obtain()?);
-        }
-        let p = process.as_mut().expect("made above");
-        let named = |e: String| format!("{}_{}: {e}", self.key.block, f.name());
+        let mut running = lock(&self.running);
+        // If the last ended, it kept nothing, so another goes on.
+        self.ready(&mut running)?;
+        let p = running.process.as_mut().expect("it is ready");
+        let named = |e: String| format!("{}_{}: {e}", self.block, f.name());
         let allowed = limits::allowed_program(self.package.process.seconds_per_call);
         match p.call(f, c, self.sizes, &mut after.y, allowed) {
             Err(e) => {
-                *process = None;
+                running.process = None;
                 Err(named(e))
             }
             Ok(Err(e)) => Err(e),

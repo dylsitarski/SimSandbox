@@ -1,6 +1,6 @@
 # 0126 — Plugins that run a program: allowed by their contents, spoken to over pipes
 
-- **Status:** Accepted (owner, 2027-01-01, with every recommendation under [the choices](#choices-for-the-owner)); step 1 built 2027-01-01 ([as built](#as-built))
+- **Status:** Accepted (owner, 2027-01-01, with every recommendation under [the choices](#choices-for-the-owner)); steps 1 and 2 built 2027-01-01 ([as built](#as-built))
 - **Date:** 2026-12-31
 - **Builds on:** [ADR 0122](0122-plugins-packages-webassembly-processes.md) point 3, [ADR 0123](0123-plugin-manifest-and-contract.md) point 12
 - **Amends:** [ADR 0082](0082-exactness-is-labelled.md) point 3 (what a run file keeps of a run that is not exact) and ADR 0123 points 5 and 9 (memory and limits, for programs only)
@@ -184,8 +184,19 @@ Tests run on the three systems: a program that hangs, crashes, prints, answers t
 - **A program that hangs while SimSandbox is ended from outside** stays behind, as one that ignores its closed input does: nothing is left to stop it. It is in a process group (Windows: a job) of its own.
 - **`plugin test` starts four processes for a block,** not one for each step repeated: steps 1, 2 and the last are repeated. Each is used for no other block.
 - **`memory` is refused** for programs until step 3, with that reason.
-- **In the app** a model that uses a program opens, is edited and checked, and says that it does not run there until step 2.
 - **The Python template** of step 4 came with step 1, since the helper needed a package to be tried in.
+
+**Step 2** (2027-01-01), in the app (`app/programs.rs` the question, the files and what is printed; `live.rs` the run):
+
+- **A block starts its program when it first computes,** not when it is built, and only on a thread that runs models. The session made by the app's edit check can so become the run. Headless, where a model is built to be run, it still starts at building, so that what is wrong is said first.
+- **A model whose program may not run, or is not there, waits:** it is open to edit, and **Run** says why. **Allow** starts it and runs it on, if it was to run.
+- **An edit that needs such a program does not stop the run.** It is kept as an edit that does not work yet ([ADR 0125](0125-edits-are-kept-the-run-follows.md)), and the run takes it once the program is allowed.
+- **Allow covers what the strip was shown for.** If the package changed meanwhile, nothing is allowed and the strip asks again.
+- **A permission taken back** (**Files…**) counts from the next start; what runs goes on. When the package's files change, a run keeps the program it started with until it is restarted.
+- **Look at its files** shows them in the app, its manifest first, and runs nothing.
+- **All a program prints** is under **Printed** beside the log, by package: the newest 2000 lines of all programs.
+- **A program no block uses** is kept for a minute for the next block, then ended. Closing the app ends all of them, also those at work.
+- **Stop** also ends a program that hangs as it starts, and takes back a **Run** pressed meanwhile.
 
 ## Consequences
 

@@ -6,6 +6,7 @@
 use crate::pacing::Pacer;
 use eframe::egui;
 use simsandbox_core::labels::ModelLabels;
+use simsandbox_core::reading;
 use simsandbox_core::SimError;
 use simsandbox_file::{FilterEntry, FusedGroup, ModelFile};
 use simsandbox_plugins::limits;
@@ -45,6 +46,11 @@ pub struct Model {
     pub real_time: bool,
     /// Its studies have not run yet (ADR 0071): the worker runs them first.
     pub unevaluated: bool,
+    /// The plugins whose programs cannot run here: it waits for them (ADR
+    /// 0126).
+    pub unavailable: reading::Unavailable,
+    /// A block of it runs in a program.
+    pub programs: bool,
     /// Nothing in it runs in time: evaluated, not run (ADR 0072).
     pub timeless: bool,
     /// Only maps that never read time: it iterates, unpaced (ADR 0083).
@@ -96,6 +102,8 @@ impl Model {
             labels: s.labels(),
             real_time: s.real_time(),
             unevaluated: s.unevaluated(),
+            unavailable: s.unavailable().clone(),
+            programs: s.runs_programs(),
             timeless: s.timeless(),
             iterates: s.iterates(),
             scalars: s.bindable_scalars().to_vec(),
@@ -182,6 +190,8 @@ pub struct Control {
     pub speed: f64,
     reset: bool,
     events: Vec<Event>,
+    /// Whether it runs once its programs can.
+    resumes: bool,
     /// The edits this model was made by, said with what became of the run.
     taken: Vec<String>,
 }
@@ -198,6 +208,19 @@ impl Control {
             true => self.info(format!("The run {b}")),
             false => taken.iter().for_each(|n| self.info(format!("{n}; {b}"))),
         }
+    }
+
+    /// Note the programs found not to run, which the model then waits for.
+    /// Whether there were any.
+    fn wait_for_programs(&mut self, s: &mut Session) -> bool {
+        let missing = reading::take_unavailable();
+        if missing.is_empty() {
+            return false;
+        }
+        s.note_unavailable(missing);
+        self.resumes |= self.running;
+        self.running = false;
+        true
     }
 
     /// Forget accumulated time (after pausing, restarting or rewinding).
@@ -257,8 +280,11 @@ impl Shared {
 /// stops the worker after the step in progress.
 pub struct Live {
     shared: Arc<Shared>,
-    commands: Sender<Command>,
+    /// `None` as it ends.
+    commands: Option<Sender<Command>>,
     history: SharedHistory,
+    /// Closed once the worker and its model are gone.
+    ended: Receiver<()>,
 }
 
 impl Live {
@@ -279,19 +305,24 @@ impl Live {
         // A model with nothing in time is evaluated here after a change,
         // where a newer change can give a study up (ADR 0072).
         session.evaluate_later();
+        // Until its programs can run it waits (ADR 0126 point 3).
+        let waits = !session.unavailable().is_empty();
+        let (running, resumes) = (running && !waits, running);
         let shared = Arc::new(Shared::default());
         let history = session.shared_history();
         *lock(&shared.model) = Some(Arc::new(Model::of(&session)));
         *lock(&shared.status) = status(&session, running, speed, false);
         let (commands, rx) = mpsc::channel();
         let worker_shared = Arc::clone(&shared);
-        let reading = simsandbox_core::reading::current();
+        // Its plugins' programs start on the worker, and only there.
+        let context = reading::current().with_programs(true, &[]);
         let edited = simsandbox_file::compose::edited();
         let mut control = Control {
             running,
             speed,
             reset: false,
             events: Vec::new(),
+            resumes,
             taken: Vec::new(),
         };
         // The worker takes it over first of all, and is waited for a
@@ -308,14 +339,16 @@ impl Live {
             });
             let _ = commands.send(Command { key: None, job });
         }
+        let (ends, ended) = mpsc::channel::<()>();
         std::thread::Builder::new()
             .name("simulation".into())
             .spawn(move || {
                 // What the model may read, as on the thread that opened it.
-                simsandbox_core::reading::set(reading);
+                reading::set(context);
                 // Used files edited and not saved, as they read there.
                 simsandbox_file::compose::set_edited(edited);
                 work(session, worker_shared, rx, control);
+                drop(ends);
             })
             .expect("the simulation thread starts");
         if goes_on {
@@ -323,9 +356,17 @@ impl Live {
         }
         Self {
             shared,
-            commands,
+            commands: Some(commands),
             history,
+            ended,
         }
+    }
+
+    /// End the worker and wait a little for it, so that the next model's
+    /// has its programs: for one whose run was passed on.
+    pub fn finish(mut self) {
+        self.commands = None;
+        let _ = self.ended.recv_timeout(TAKE_OVER_WAIT);
     }
 
     /// The model as last published.
@@ -396,10 +437,10 @@ impl Live {
             f(s, c);
             None
         });
-        let _ = self.commands.send(Command {
-            key: key.map(str::to_string),
-            job,
-        });
+        let key = key.map(str::to_string);
+        if let Some(c) = &self.commands {
+            let _ = c.send(Command { key, job });
+        }
     }
 
     /// Run `f` on the worker and wait for its result (after the step in
@@ -418,9 +459,9 @@ impl Live {
                 let _ = tx.send(r);
             }))
         });
-        self.commands
-            .send(Command { key: None, job })
-            .map_err(|_| STOPPED.to_string())?;
+        (self.commands.as_ref())
+            .and_then(|c| c.send(Command { key: None, job }).ok())
+            .ok_or(STOPPED)?;
         loop {
             match rx.recv_timeout(PLUGIN_WAIT) {
                 Ok(r) => return Ok(r),
@@ -443,9 +484,36 @@ impl Live {
     }
 
     pub fn set_running(&self, on: bool) {
-        self.send(Some("running"), move |_, c| {
+        self.send(Some("running"), move |s, c| {
             c.running = on;
             c.reset_pacer();
+            if !on {
+                return;
+            }
+            // Its programs may have been allowed or installed elsewhere.
+            if let Err(why) = s.look_for_programs() {
+                c.running = false;
+                c.resumes = true;
+                c.error(why);
+            }
+            s.start_if_unstarted();
+        });
+    }
+
+    /// Stop the plugin's call running now: what it was for fails. It is
+    /// not run again by a Run pressed meanwhile.
+    pub fn stop_plugin(&self) {
+        self.set_running(false);
+        limits::stop();
+    }
+
+    /// Look whether the programs it waits for can run now, and run if so.
+    pub fn look_for_programs(&self) {
+        self.send(Some("programs"), |s, c| {
+            if !s.unavailable().is_empty() && s.look_for_programs().is_ok() {
+                c.running = c.resumes;
+                c.reset_pacer();
+            }
         });
     }
 
@@ -458,8 +526,13 @@ impl Drop for Live {
     /// The worker stops after the step in progress, its studies given up.
     fn drop(&mut self) {
         self.give_up_studies();
-        // Nor does it finish a plugin's call.
-        if self.stepping_for().is_some() && limits::running().is_some() {
+        // Nor does it finish a plugin's call. Not in tests: the stop is for
+        // the whole process, where others run plugins at the same time.
+        if !cfg!(test)
+            && self.commands.is_some()
+            && self.stepping_for().is_some()
+            && limits::running().is_some()
+        {
             limits::stop();
         }
     }
@@ -536,6 +609,7 @@ fn work(mut s: Session, shared: Arc<Shared>, rx: Receiver<Command>, mut c: Contr
             for cmd in newest_of_each_key(commands) {
                 replies.extend((cmd.job)(&mut s, &mut c));
             }
+            c.wait_for_programs(&mut s);
             c.say(s.take_became());
             if std::mem::take(&mut c.reset) {
                 pacer.reset();
@@ -563,9 +637,16 @@ fn work(mut s: Session, shared: Arc<Shared>, rx: Receiver<Command>, mut c: Contr
             c.say(s.take_became());
             match r {
                 Err(e) if given_up(&e) => {}
+                // What to do about it is asked in the window.
+                Err(_) if c.wait_for_programs(&mut s) => {
+                    *lock(&shared.model) = Some(Arc::new(Model::of(&s)));
+                }
                 Err(e) => {
                     c.running = false;
-                    c.error(format!("its studies did not run: {e}"));
+                    c.error(match s.runs_programs() {
+                        true => format!("it did not start: {e}"),
+                        false => format!("its studies did not run: {e}"),
+                    });
                 }
                 Ok(()) => *lock(&shared.model) = Some(Arc::new(Model::of(&s))),
             }
@@ -639,6 +720,9 @@ fn work(mut s: Session, shared: Arc<Shared>, rx: Receiver<Command>, mut c: Contr
                 Err(Stop::Failed(e)) => {
                     c.running = false;
                     c.error(format!("stopped at t = {:.4}: {e}", s.time()));
+                    if c.wait_for_programs(&mut s) {
+                        *lock(&shared.model) = Some(Arc::new(Model::of(&s)));
+                    }
                 }
             }
         }

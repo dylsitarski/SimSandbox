@@ -234,6 +234,7 @@ This page is the map of every document in the repository and the rules for keepi
 | [sessions/_template.md](sessions/_template.md) | Session note | Template |
 | [sessions/2026-12-30-plugin-packages.md](sessions/2026-12-30-plugin-packages.md) | Session note | ADR 0123 accepted; plugin packages of models, blocks and views in WebAssembly built, and a guide for authors (steps 1 to 4) |
 | [sessions/2026-12-31-plugin-processes-design.md](sessions/2026-12-31-plugin-processes-design.md) | Session note | ADR 0126 proposed: plugins that run a program |
+| [sessions/2027-01-01-plugin-programs-in-the-app.md](sessions/2027-01-01-plugin-programs-in-the-app.md) | Session note | ADR 0126 step 2: plugins that run a program, in the app |
 | [sessions/2027-01-01-plugin-programs.md](sessions/2027-01-01-plugin-programs.md) | Session note | ADR 0126 step 1: plugins that run a program, headless |
 | [sessions/2026-12-31-editing-several-blocks.md](sessions/2026-12-31-editing-several-blocks.md) | Session note | ADR 0125 and its four steps: where edits go in the app, how problems are found, drawn and put right |
 | [sessions/2026-12-29-adr-status-audit.md](sessions/2026-12-29-adr-status-audit.md) | Session note | ADRs compared with STATUS.md and the code; the bodies table removed; the work found placed (ADR 0120); four checks built; what a model may read (ADR 0092); Definitions inside used models (ADR 0118); labels where results are read (ADR 0121); plugins decided and tried (ADR 0122) |
