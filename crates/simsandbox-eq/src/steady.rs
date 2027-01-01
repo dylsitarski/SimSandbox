@@ -24,7 +24,7 @@
 //! ([`Ends`]), and a start whose search ended at a state the run leaves is
 //! followed again more closely.
 
-use crate::implicit::Jacobian;
+use crate::implicit::{power_of_two, Jacobian};
 use crate::newton::{solve, Failure, Lost, Pattern, Residual};
 use simsandbox_core::block::{Lanes, LANES};
 
@@ -38,7 +38,10 @@ const GROWTH: f64 = 10.0;
 /// How closely each step's equations are solved, with exact derivatives:
 /// what the run keeps, a step then keeps whatever its tolerance. With
 /// differences only as far as it is solved, so that it is solved fully.
-const STEP_TOLERANCE: f64 = 1e-3;
+/// Looser is hardly cheaper, and gets stuck just past a fold, where the
+/// run lingers and then goes on: nearer to it than about the square of
+/// this, as a part of the parameter's value (measured 2027-01-01).
+const STEP_TOLERANCE: f64 = 1e-6;
 /// Newton's method takes over when a step moves no state by more than
 /// this, beside its size, and may itself move it by this much.
 const NEAR: f64 = 1e-3;
@@ -137,15 +140,22 @@ fn derivatives(
 ) {
     let n = x.len();
     let colours = pattern.colours();
+    let largest = x.iter().fold(0.0f64, |a, v| a.max(v.abs()));
+    let floor = if largest > 0.0 { largest } else { 1.0 };
     let mut differences = Vec::new();
     match m.along {
         Some(along) if jacobian == Jacobian::Exact => {
+            // Small, for parts of the system that can only take a step.
+            let small: Vec<f64> = x
+                .iter()
+                .map(|v| power_of_two(PERTURBATION * if *v == 0.0 { floor } else { v.abs() }))
+                .collect();
             let mut by = vec![[0.0; LANES]; n];
             let mut change = vec![[0.0; LANES]; n];
             for (c, together) in colours.chunks(LANES).enumerate() {
                 by.fill([0.0; LANES]);
                 for (l, colour) in together.iter().enumerate() {
-                    colour.iter().for_each(|&j| by[j][l] = 1.0);
+                    colour.iter().for_each(|&j| by[j][l] = small[j]);
                 }
                 let given = along(x, &by, &mut change);
                 for (l, colour) in together.iter().enumerate() {
@@ -158,7 +168,7 @@ fn derivatives(
                     for &j in colour {
                         pattern
                             .equations_of(j)
-                            .for_each(|i| put(j, i, change[i][l]));
+                            .for_each(|i| put(j, i, change[i][l] / small[j]));
                     }
                 }
             }
@@ -168,8 +178,6 @@ fn derivatives(
     if differences.is_empty() {
         return;
     }
-    let largest = x.iter().fold(0.0f64, |a, v| a.max(v.abs()));
-    let floor = if largest > 0.0 { largest } else { 1.0 };
     let (mut f0, mut f1) = (vec![0.0; n], vec![0.0; n]);
     let mut moved = x.to_vec();
     (m.rates)(x, &mut f0);

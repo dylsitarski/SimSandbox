@@ -19,6 +19,7 @@ pub mod file_input;
 pub mod implicit;
 pub mod input;
 pub mod integrators;
+pub mod loops;
 pub mod mesh;
 mod newton;
 pub mod ode;

@@ -5,44 +5,39 @@
 //! fused group) and the routes between them, an [`OutputPlan`] orders such
 //! outputs so each is computed from inputs whose sources are already final,
 //! and groups those that depend on each other in a cycle into loops, which
-//! [`OutputPlan::solve`] solves by the model's [`LoopMethod`].
+//! [`OutputPlan::solve`] has the model's [`LoopSolver`] solve.
 //!
 //! [`PortSpec::feedthrough`]: crate::block::PortSpec::feedthrough
 
-use crate::block::{BlockSpec, Causality, Lanes, LANES};
+use crate::block::{BlockSpec, Causality, Lanes, MethodSpec, LANES};
 use crate::{Result, SimError};
 
-/// How algebraic loops are solved (`run.loops`, ADR 0040).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum LoopMethod {
-    /// Newton's method on the loop's values, Jacobian by finite differences.
-    #[default]
-    Newton,
-    /// Repeat the loop until it settles; fails when its gain exceeds one.
-    FixedPoint,
-    /// A model with a loop does not run.
-    Refuse,
+/// The value of `run.loops` for a model whose loops are not solved: with
+/// one, it does not run.
+pub const REFUSE: &str = "refuse";
+
+/// An algebraic loop as its solver sees it: outputs that depend on each
+/// other at one instant.
+pub struct LoopSystem<'a> {
+    /// Every output of the loop computed from values of all of them.
+    pub pass: &'a mut dyn FnMut(&[f64]) -> Result<Vec<f64>>,
+    /// The outputs' names, `a.y → b.u`, for errors.
+    pub name: &'a dyn Fn() -> String,
 }
 
-impl LoopMethod {
-    pub const ALL: [LoopMethod; 3] = [
-        LoopMethod::Newton,
-        LoopMethod::FixedPoint,
-        LoopMethod::Refuse,
-    ];
-
-    /// The name used in model files.
-    pub fn name(self) -> &'static str {
-        match self {
-            LoopMethod::Newton => "newton",
-            LoopMethod::FixedPoint => "fixed_point",
-            LoopMethod::Refuse => "refuse",
-        }
-    }
-
-    pub fn from_name(name: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|m| m.name() == name)
-    }
+/// A method that solves algebraic loops (`run.loops`, ADR 0040), supplied
+/// by a domain (ADR 0127 point 6): the kernel finds the loops and the
+/// order of outputs, and holds no solver.
+pub trait LoopSolver: Send + Sync {
+    /// Its name in model files.
+    fn name(&self) -> &str;
+    fn method(&self) -> &MethodSpec;
+    /// Find values that a pass leaves as they are, from `v`, into `v`.
+    fn solve(&self, system: &mut LoopSystem<'_>, v: &mut [f64]) -> Result<()>;
+    /// How the solution changes, left in `by`, where a pass changes by
+    /// `by` and by `gains` (n by n, row by row) times the changes of the
+    /// values; false if that does not determine it.
+    fn along(&self, gains: &[f64], by: &mut [Lanes]) -> bool;
 }
 
 /// What a plan asks of its units as it computes their outputs.
@@ -78,10 +73,9 @@ pub(crate) enum Part {
     Steady(Vec<usize>, String),
 }
 
-/// Converged when the change is below this, relative to the values.
-const TOLERANCE: f64 = 1e-10;
-const NEWTON_ITERATIONS: usize = 50;
-const FIXED_POINT_ITERATIONS: usize = 500;
+/// The change of a loop's value, beside it, by which
+/// [`OutputPlan::along`] finds the loop's gains.
+const PERTURBATION: f64 = 1.5e-8;
 
 /// A route from a unit's outputs to another's inputs (offsets within the
 /// fixed arrays).
@@ -380,13 +374,13 @@ impl OutputPlan {
     /// between calls.
     pub fn solve(
         &self,
-        method: LoopMethod,
+        solver: Option<&dyn LoopSolver>,
         outputs: &mut [Vec<f64>],
         inputs: &mut [Vec<f64>],
         eval: &mut Eval<'_>,
         scratch: &mut Vec<f64>,
     ) -> Result<()> {
-        self.solve_active(method, outputs, inputs, eval, None, scratch)
+        self.solve_active(solver, outputs, inputs, eval, None, scratch)
     }
 
     /// [`OutputPlan::solve`] for the units `active` marks only (ADR 0066
@@ -394,7 +388,7 @@ impl OutputPlan {
     /// keep their outputs and their inputs.
     pub fn solve_active(
         &self,
-        method: LoopMethod,
+        solver: Option<&dyn LoopSolver>,
         outputs: &mut [Vec<f64>],
         inputs: &mut [Vec<f64>],
         eval: &mut Eval<'_>,
@@ -436,24 +430,19 @@ impl OutputPlan {
                     }
                 }
                 Item::Loop(ports) if ports.iter().all(|p| on(p.unit)) => {
-                    self.solve_loop(method, ports, outputs, inputs, eval)?
+                    self.solve_loop(solver, ports, outputs, inputs, eval)?
                 }
                 Item::Loop(ports) => {
                     // Part of a loop is between its instants: solved with
                     // those ports held.
                     let now: Vec<Port> = ports.iter().filter(|p| on(p.unit)).cloned().collect();
                     if !now.is_empty() {
-                        self.solve_loop(method, &now, outputs, inputs, eval)?;
+                        self.solve_loop(solver, &now, outputs, inputs, eval)?;
                     }
                 }
             }
         }
         Ok(())
-    }
-
-    /// Whether some outputs are found together, in a loop or at rest.
-    pub fn has_loops(&self) -> bool {
-        self.items.iter().any(|i| !matches!(i, Item::One(_)))
     }
 
     /// Route a unit's inputs from the current outputs.
@@ -467,31 +456,93 @@ impl OutputPlan {
 
     /// As [`OutputPlan::solve`], on the changes of outputs and inputs
     /// (ADR 0127 point 5): `eval` gives those of a unit's outputs from
-    /// those of its inputs. For plans without loops.
+    /// those of its inputs, and `values` are the outputs themselves. False
+    /// where a loop's equations do not determine them. For plans that
+    /// follow nothing to rest.
     pub fn along(
         &self,
+        solver: Option<&dyn LoopSolver>,
+        values: &[Vec<f64>],
         outputs: &mut [Vec<Lanes>],
         inputs: &mut [Vec<Lanes>],
         scratch: &mut Vec<Lanes>,
         eval: &mut EvalAlong<'_>,
-    ) {
+    ) -> bool {
         for item in &self.items {
-            let Item::One(ports) = item else { continue };
-            let unit = ports[0].unit;
-            for l in &self.into[unit] {
-                for k in 0..l.len {
-                    inputs[unit][l.to_offset + k] =
-                        outputs[l.from][l.from_offset + k].map(|v| l.factor * v);
+            match item {
+                Item::One(ports) => {
+                    self.compute_along(ports[0].unit, outputs, inputs, scratch, eval);
+                    for p in ports {
+                        outputs[p.unit][p.offset..p.offset + p.len]
+                            .copy_from_slice(&scratch[p.offset..p.offset + p.len]);
+                    }
                 }
-            }
-            scratch.clear();
-            scratch.resize(outputs[unit].len(), [0.0; LANES]);
-            eval(unit, &inputs[unit], scratch);
-            for p in ports {
-                outputs[p.unit][p.offset..p.offset + p.len]
-                    .copy_from_slice(&scratch[p.offset..p.offset + p.len]);
+                Item::Loop(ports) => {
+                    let Some(solver) = solver else {
+                        return false;
+                    };
+                    let mut pass = |v: &[Lanes]| -> Vec<Lanes> {
+                        scatter(ports, v, outputs);
+                        let mut out = Vec::with_capacity(v.len());
+                        for (k, p) in ports.iter().enumerate() {
+                            if k == 0 || ports[k - 1].unit != p.unit {
+                                self.compute_along(p.unit, outputs, inputs, scratch, eval);
+                            }
+                            out.extend_from_slice(&scratch[p.offset..p.offset + p.len]);
+                        }
+                        out
+                    };
+                    let at = ports
+                        .iter()
+                        .flat_map(|p| &values[p.unit][p.offset..p.offset + p.len]);
+                    let steps: Vec<f64> = at.map(|v| PERTURBATION * v.abs().max(1.0)).collect();
+                    let n = steps.len();
+                    // With the loop's values held, then with each moved.
+                    let mut by = pass(&vec![[0.0; LANES]; n]);
+                    let mut gains = vec![0.0; n * n];
+                    for first in (0..n).step_by(LANES) {
+                        let mut v = vec![[0.0; LANES]; n];
+                        let these = first..(first + LANES).min(n);
+                        for c in these.clone() {
+                            v[c][c - first] = steps[c];
+                        }
+                        let moved = pass(&v);
+                        for c in these {
+                            let l = c - first;
+                            for row in 0..n {
+                                gains[row * n + c] = (moved[row][l] - by[row][l]) / steps[c];
+                            }
+                        }
+                    }
+                    if !solver.along(&gains, &mut by) {
+                        return false;
+                    }
+                    scatter(ports, &by, outputs);
+                }
+                Item::Together(..) => return false,
             }
         }
+        true
+    }
+
+    /// The changes of all of a unit's outputs, into `scratch`.
+    fn compute_along(
+        &self,
+        unit: usize,
+        outputs: &[Vec<Lanes>],
+        inputs: &mut [Vec<Lanes>],
+        scratch: &mut Vec<Lanes>,
+        eval: &mut EvalAlong<'_>,
+    ) {
+        for l in &self.into[unit] {
+            for k in 0..l.len {
+                inputs[unit][l.to_offset + k] =
+                    outputs[l.from][l.from_offset + k].map(|v| l.factor * v);
+            }
+        }
+        scratch.clear();
+        scratch.resize(outputs[unit].len(), [0.0; LANES]);
+        eval(unit, &inputs[unit], scratch);
     }
 
     /// Route a unit's inputs from the current outputs and evaluate it into
@@ -539,7 +590,7 @@ impl OutputPlan {
 
     fn solve_loop(
         &self,
-        method: LoopMethod,
+        solver: Option<&dyn LoopSolver>,
         ports: &[Port],
         outputs: &mut [Vec<f64>],
         inputs: &mut [Vec<f64>],
@@ -552,70 +603,23 @@ impl OutputPlan {
                 .collect::<Vec<_>>()
                 .join(" → ")
         };
+        let Some(solver) = solver else {
+            return Err(SimError::AlgebraicLoop(format!(
+                "the loop {} is not solved (run.loops is '{REFUSE}')",
+                names()
+            )));
+        };
         let mut v: Vec<f64> = ports
             .iter()
             .flat_map(|p| outputs[p.unit][p.offset..p.offset + p.len].iter().copied())
             .collect();
-        let converged = |v: &[f64], d: &[f64]| {
-            let scale = v.iter().fold(1.0f64, |m, x| m.max(x.abs()));
-            d.iter().all(|x| x.abs() <= TOLERANCE * scale)
+        let mut system = LoopSystem {
+            pass: &mut |v| self.pass(ports, v, outputs, inputs, eval),
+            name: &names,
         };
-        let fail = |what: String| SimError::AlgebraicLoop(format!("the loop {} {what}", names()));
-        match method {
-            LoopMethod::Refuse => return Err(fail("is not solved (run.loops is 'refuse')".into())),
-            LoopMethod::FixedPoint => {
-                for _ in 0..FIXED_POINT_ITERATIONS {
-                    let g = self.pass(ports, &v, outputs, inputs, eval)?;
-                    let d: Vec<f64> = g.iter().zip(&v).map(|(a, b)| a - b).collect();
-                    v = g;
-                    if !v.iter().all(|x| x.is_finite()) {
-                        break;
-                    }
-                    if converged(&v, &d) {
-                        scatter(ports, &v, outputs);
-                        return Ok(());
-                    }
-                }
-                return Err(fail(format!(
-                    "did not settle in {FIXED_POINT_ITERATIONS} passes by fixed-point \
-                     iteration; try run.loops 'newton'"
-                )));
-            }
-            LoopMethod::Newton => {}
-        }
-        let n = v.len();
-        for _ in 0..NEWTON_ITERATIONS {
-            let g = self.pass(ports, &v, outputs, inputs, eval)?;
-            let r: Vec<f64> = g.iter().zip(&v).map(|(a, b)| a - b).collect();
-            if converged(&v, &r) {
-                v = g;
-                scatter(ports, &v, outputs);
-                return Ok(());
-            }
-            // J = dG/dv − I by forward differences; solve J Δ = −r.
-            let mut j = vec![0.0; n * n];
-            for c in 0..n {
-                let h = 1e-7 * v[c].abs().max(1.0);
-                let mut w = v.clone();
-                w[c] += h;
-                let gh = self.pass(ports, &w, outputs, inputs, eval)?;
-                for row in 0..n {
-                    j[row * n + c] = (gh[row] - g[row]) / h - if row == c { 1.0 } else { 0.0 };
-                }
-            }
-            let rhs: Vec<f64> = r.iter().map(|x| -x).collect();
-            let delta = gauss(&mut j, rhs, n)
-                .ok_or_else(|| fail("has no unique solution here (singular Jacobian)".into()))?;
-            for (x, d) in v.iter_mut().zip(&delta) {
-                *x += d;
-            }
-            if !v.iter().all(|x| x.is_finite()) {
-                break;
-            }
-        }
-        Err(fail(format!(
-            "did not converge in {NEWTON_ITERATIONS} Newton iterations"
-        )))
+        solver.solve(&mut system, &mut v)?;
+        scatter(ports, &v, outputs);
+        Ok(())
     }
 }
 
@@ -698,7 +702,7 @@ fn steady_sets<'a>(
     said(sets)
 }
 
-fn scatter(ports: &[Port], v: &[f64], outputs: &mut [Vec<f64>]) {
+fn scatter<T: Copy>(ports: &[Port], v: &[T], outputs: &mut [Vec<T>]) {
     let mut k = 0;
     for p in ports {
         outputs[p.unit][p.offset..p.offset + p.len].copy_from_slice(&v[k..k + p.len]);
@@ -720,37 +724,6 @@ fn input_range(spec: &BlockSpec, name: &str) -> Option<(usize, usize)> {
         offset += p.shape.len();
     }
     None
-}
-
-/// Solve the dense system `a x = b` (n × n, row-major) by Gaussian
-/// elimination with partial pivoting; `None` if singular.
-fn gauss(a: &mut [f64], mut b: Vec<f64>, n: usize) -> Option<Vec<f64>> {
-    for col in 0..n {
-        let pivot =
-            (col..n).max_by(|&i, &k| a[i * n + col].abs().total_cmp(&a[k * n + col].abs()))?;
-        if a[pivot * n + col].abs() < 1e-300 {
-            return None;
-        }
-        if pivot != col {
-            for c in 0..n {
-                a.swap(pivot * n + c, col * n + c);
-            }
-            b.swap(pivot, col);
-        }
-        for row in col + 1..n {
-            let f = a[row * n + col] / a[col * n + col];
-            for c in col..n {
-                a[row * n + c] -= f * a[col * n + c];
-            }
-            b[row] -= f * b[col];
-        }
-    }
-    let mut x = vec![0.0; n];
-    for row in (0..n).rev() {
-        let s: f64 = (row + 1..n).map(|c| a[row * n + c] * x[c]).sum();
-        x[row] = (b[row] - s) / a[row * n + row];
-    }
-    Some(x)
 }
 
 /// Strongly connected components (Tarjan), sources first: every edge goes
@@ -841,14 +814,5 @@ mod tests {
             .time(TimeSemantics::Stateless);
         let err = OutputPlan::new(&[(&spec, "b", &[])], &[], &[], &[Part::Alone]).unwrap_err();
         assert!(err.to_string().contains("b.y depends on 'v'"), "{err}");
-    }
-
-    #[test]
-    fn gaussian_elimination_solves_and_detects_singularity() {
-        let mut a = vec![0.0, 2.0, 1.0, 1.0];
-        let x = gauss(&mut a, vec![4.0, 3.0], 2).unwrap();
-        assert_eq!(x, [1.0, 2.0]);
-        let mut s = vec![1.0, 2.0, 2.0, 4.0];
-        assert!(gauss(&mut s, vec![1.0, 2.0], 2).is_none());
     }
 }

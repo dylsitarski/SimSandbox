@@ -11,7 +11,7 @@ use crate::block::{
     LANES,
 };
 use crate::graph::{population_index, port_offset, BlockId, Model};
-use crate::loops::{Ask, Link, LoopMethod, OutputPlan, Part, RowsLink};
+use crate::loops::{Ask, Link, LoopSolver, OutputPlan, Part, RowsLink};
 use crate::table::Table;
 use crate::{Result, SimError};
 use std::cell::RefCell;
@@ -144,7 +144,8 @@ struct GroupPlan {
     /// What [`OutputPlan::together`] gives: the members of each set that
     /// comes to rest together, as one system.
     together: Vec<GroupPlan>,
-    method: LoopMethod,
+    /// What solves the loops among the members.
+    solver: Option<Arc<dyn LoopSolver>>,
 }
 
 /// What block `b` is to those wired to it at the same instant.
@@ -252,7 +253,7 @@ impl GroupPlan {
             outputs,
             internal,
             together,
-            method: model.loops,
+            solver: model.loops.clone(),
         })
     }
 
@@ -414,7 +415,7 @@ impl GroupPlan {
         }
         if !self.outputs.is_empty() {
             self.outputs.solve(
-                self.method,
+                self.solver.as_deref(),
                 &mut ys[..m],
                 &mut us[..m],
                 &mut |ask| {
@@ -478,10 +479,10 @@ impl GroupPlan {
 }
 
 impl GroupPlan {
-    /// Whether some member has exact derivatives, and no loop between the
-    /// members stands in the way.
+    /// Whether some member has exact derivatives, and no system at rest
+    /// between several members stands in the way.
     fn has_along(&self, members: &Members<'_>) -> bool {
-        !self.outputs.has_loops() && members.blocks.iter().any(|b| b.as_derivatives().is_some())
+        self.together.is_empty() && members.blocks.iter().any(|b| b.as_derivatives().is_some())
     }
 
     /// The changes `dx` of the combined rates with the changes `by` of the
@@ -507,7 +508,7 @@ impl GroupPlan {
         done?;
         const STILL: Lanes = [0.0; LANES];
         let m = self.members.len();
-        let GroupScratch { us, along, .. } = scratch;
+        let GroupScratch { us, ys, along, .. } = scratch;
         let AlongScratch {
             us: du,
             ys: dy,
@@ -562,9 +563,16 @@ impl GroupPlan {
         for k in 0..m {
             run(k, &du[k], &mut dp[k], &mut dy[k], false);
         }
-        self.outputs.along(dy, du, computed, &mut |k, du, out| {
-            run(k, du, &mut dp[k], out, false)
-        });
+        let solver = self.solver.as_deref();
+        let given = self
+            .outputs
+            .along(solver, ys, dy, du, computed, &mut |k, du, out| {
+                run(k, du, &mut dp[k], out, false)
+            });
+        if !given {
+            dx.fill([f64::NAN; LANES]);
+            return Ok(());
+        }
         for r in &self.internal {
             for i in 0..r.len {
                 du[r.to_block][r.to_offset + i] =
@@ -1231,8 +1239,9 @@ impl Simulator {
             .collect();
         let outputs_plan = OutputPlan::new(&units, &links, &rows_links, &parts)?;
         let together = GroupPlan::together(&model, &outputs_plan, |b| b, &routes)?;
-        if model.loops == LoopMethod::Refuse {
-            if let Some(l) = outputs_plan.loops().first() {
+        if model.loops.is_none() {
+            let within = together.iter().flat_map(|g| g.outputs.loops());
+            if let Some(l) = outputs_plan.loops().into_iter().chain(within).next() {
                 return Err(SimError::AlgebraicLoop(format!(
                     "{} form a loop, and run.loops is 'refuse'; break it, or let it be \
                      solved with 'newton'",
@@ -1543,7 +1552,7 @@ impl Simulator {
             _ => t,
         };
         self.outputs_plan.solve_active(
-            self.model.loops,
+            self.model.loops.as_deref(),
             &mut self.outputs,
             &mut self.inputs,
             &mut |ask| {

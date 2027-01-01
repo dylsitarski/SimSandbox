@@ -7,11 +7,11 @@ use simsandbox_core::sim::Simulator;
 /// One note per algebraic loop (ADR 0040), saying how it is solved, and
 /// one per loop of equation blocks stepped apart ([`apart_notes`]).
 pub fn loop_notes(sim: &Simulator) -> Vec<String> {
-    let method = sim.model().loop_method().name();
+    let solver = sim.model().loop_solver();
     let mut notes: Vec<String> = sim
         .loops()
         .into_iter()
-        .map(|l| algebraic_note(&l, method))
+        .map(|l| algebraic_note(&l, solver))
         .collect();
     notes.extend(apart_notes(sim.model()));
     notes
@@ -85,9 +85,20 @@ pub(crate) fn step_note(names: &[String], s: &TooLong) -> String {
 }
 
 /// The note of [`loop_notes`] for one algebraic loop, by its outputs.
-pub(crate) fn algebraic_note(outputs: &[String], method: &str) -> String {
+pub(crate) fn algebraic_note(
+    outputs: &[String],
+    solver: Option<&dyn simsandbox_core::loops::LoopSolver>,
+) -> String {
+    let (name, labels) = match solver {
+        Some(s) => (s.name(), Some(s.method().labels)),
+        None => (simsandbox_core::loops::REFUSE, None),
+    };
+    // With its labels, as every method's (ADR 0127 point 6).
+    let labels = labels.map_or_else(String::new, |l| {
+        format!("; {:?} speed, {:?} accuracy", l.speed, l.accuracy)
+    });
     format!(
-        "algebraic loop {}: solved at every step by '{method}' (run.loops)",
+        "algebraic loop {}: solved at every step by '{name}' (run.loops{labels})",
         outputs.join(" -> ")
     )
 }

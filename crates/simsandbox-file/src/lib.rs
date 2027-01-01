@@ -2492,14 +2492,6 @@ fn check_run(run: &RunSettings) -> Result<(), FileError> {
             format!("must be positive, got {}", run.dt),
         ));
     }
-    if let Some(name) = run.loops.as_deref() {
-        if simsandbox_core::loops::LoopMethod::from_name(name).is_none() {
-            return Err(invalid(
-                "run.loops",
-                format!("unknown method '{name}' (expected newton, fixed_point or refuse)"),
-            ));
-        }
-    }
     if let Some(t) = run.t_end.filter(|&t| !positive(t)) {
         return Err(invalid("run.t_end", format!("must be positive, got {t}")));
     }
@@ -2807,10 +2799,22 @@ impl ModelFile {
                 .seed
                 .unwrap_or(simsandbox_core::graph::DEFAULT_SEED),
         );
-        let loops = self.run.loops.as_deref().unwrap_or("newton");
-        model.set_loop_method(
-            simsandbox_core::loops::LoopMethod::from_name(loops).unwrap_or_default(),
-        );
+        model.set_loop_solver(match self.run.loops.as_deref() {
+            None => registry.loop_solvers().first().cloned(),
+            Some(simsandbox_core::loops::REFUSE) => None,
+            Some(name) => Some(registry.loop_solver(name).ok_or_else(|| {
+                let all = registry.loop_solvers().iter();
+                let names: Vec<&str> = all.map(|s| s.name()).collect();
+                invalid(
+                    "run.loops",
+                    format!(
+                        "unknown method '{name}' (expected {} or {})",
+                        names.join(", "),
+                        simsandbox_core::loops::REFUSE
+                    ),
+                )
+            })?),
+        });
         let mut ids = BTreeMap::new();
         for (bi, entry) in self.blocks.iter().enumerate() {
             self.add_block(bi, entry, registry, folder, &mut model, &mut ids)?;

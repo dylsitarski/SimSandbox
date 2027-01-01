@@ -382,12 +382,12 @@ fn notes(sim: &Simulator, c: &Composition) -> Vec<(usize, String)> {
         }
         found.map(|d| (d, local))
     };
-    let method = sim.model().loop_method().name();
+    let solver = sim.model().loop_solver();
     let mut notes: Vec<(usize, String)> = sim
         .loops()
         .iter()
         .filter_map(|l| inside(l))
-        .map(|(d, l)| (d, crate::session::algebraic_note(&l, method)))
+        .map(|(d, l)| (d, crate::session::algebraic_note(&l, solver)))
         .collect();
     notes.extend(
         crate::session::apart_loops(sim.model())

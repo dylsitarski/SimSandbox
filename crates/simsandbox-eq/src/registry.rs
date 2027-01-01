@@ -58,6 +58,9 @@ pub fn register(registry: &mut Registry) -> Result<()> {
             m,
         )?)))
     })?;
+    for solver in crate::loops::solvers() {
+        registry.register_loop_solver(solver)?;
+    }
     registry.register(EQUATIONS, |name, c| {
         no_update(c)?;
         // Files the equations start tables from (a mesh, a CSV: ADR 0085,

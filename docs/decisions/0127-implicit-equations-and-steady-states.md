@@ -1,6 +1,6 @@
 # 0127 — Implicit equations and steady states
 
-- **Status:** Accepted (owner, 2027-01-01: all five recommendations, the stiff methods first). Built: steps 1 to 3 ([as built](#as-built)); step 4, loops, is not
+- **Status:** Accepted (owner, 2027-01-01: all five recommendations, the stiff methods first). Built, all four steps ([as built](#as-built))
 - **Date:** 2027-01-01
 - **Builds on:** [ADR 0019](0019-equations-without-time.md) (implicit equations and steady states come, by Newton's method), [ADR 0020](0020-methods-for-approximations.md) (derivatives for Jacobians are a method choice), [ADR 0040](0040-feedthrough-and-algebraic-loops.md) (loops), [ADR 0097](0097-implicit-steps-relative-tolerances-and-fallback.md) (relative tolerances)
 - **Amends:** ADR 0019 (how a steady state is searched for), [ADR 0097](0097-implicit-steps-relative-tolerances-and-fallback.md) points 1 and 6 (each state its own tolerance), [ADR 0070](0070-studies-are-blocks.md) point 6 (loop solving leaves the kernel, here)
@@ -139,7 +139,7 @@ Tests against known solutions ([verification policy](../guides/verification-poli
 
 ## Consequences
 
-- A plot of steady states against a parameter takes some tens of evaluations a point, not a run.
+- A plot of steady states against a parameter takes about a hundred evaluations a point ([as built](#as-built)), not a run.
 - Two searches can land on different solutions, and the one that is found depends on the start. The start is therefore a visible parameter, and the guide says so.
 - A block with unknowns costs several evaluations for one. In RK4 that is four solves a step.
 - Documents to update when built: the [typed equations reference](../reference/typed-equations.md), [method classification](../architecture/method-classification.md), [block contract](../architecture/block-contract.md), the [headless guide](../guides/headless.md), [adding an integrator](../guides/adding-an-integrator.md).
@@ -172,7 +172,8 @@ Tests against known solutions ([verification policy](../guides/verification-poli
 - **How the search stays true to the run.** Each backward Euler step's error is estimated from the change of the rates; a step more than about a tenth of a state's size off is taken again, shorter. So is one after which the rates point back. Once a step moves no state by more than a thousandth, Newton's method finishes, if it ends that near.
 - **What the run keeps.** Where the rates do not determine the state (a closed chain's total), the steps themselves end the search. Their length is then limited, so that rounding does not move the total.
 - **Where it ends is looked at.** Backward Euler damps what swings, so a system that swings for ever would seem to rest. Up to 48 states, the eigenvalues at the end tell; a start that ended where the run would not stay is followed again more closely, up to twice. Above 48 states this is not done.
-- **Agreement with long runs:** 345 of 356 starts on seven systems (97%); the rest are all of the Lorenz system at ρ = 10, from starts near the border of its two states. A search took 130 to 760 evaluations on average by system, with derivatives by differences. That is more than the tens expected above, and far fewer than a run.
+- **Agreement with long runs:** 345 of 356 starts on seven systems (97%); the rest are all of the Lorenz system at ρ = 10, from starts near the border of its two states. A search took, on average by system, 39 to 128 evaluations of the rates and 32 to 92 of their exact derivatives; with derivatives by differences 129 to 765 of the rates. More than the 35 to 90 expected above, and far fewer than a run.
+- **Each step's equations are solved to 1e-6** with exact derivatives, though only the end decides the answer. Just past a fold a run lingers where the state was, then goes on to the other; steps solved less closely get stuck there, nearer to the fold than about the square of the tolerance (as a part of the parameter's value). At 1e-3, as first built, that was within 1e-6 of the fold; 0.03, tried to save evaluations, already broke the example at r = -0.385. It costs 4 to 32% more evaluations than 1e-3 on six of the seven systems, and 21% fewer on Lorenz. At 1e-6 all of 1375 starts down to about 1e-12 past a fold are right (`just_past_a_fold_the_search_goes_on_to_the_other_state`).
 - **A solution given as the start is returned as it is,** bit for bit, so held inputs cost one evaluation and its derivatives.
 - **Wired together.** The kernel makes one system of the `steady` blocks of one method (options included) that are wired to each other, with the formulas between, through the capability `Steady` ([block contract](../architecture/block-contract.md)). It is not an algebraic loop, so `run.loops` does not apply. With different options each is at rest by itself, and a cycle between them is a loop. Large joined systems find their structure by probing, as fused groups do.
 - **Beside blocks that move** it joins their fused group as a formula does, and is solved at every evaluation of the group's method. That suits a fast part beside a slow one.
@@ -180,10 +181,19 @@ Tests against known solutions ([verification policy](../guides/verification-poli
 - **Start from now** sets `x0` from the state found, for scalar states; a grid's search starts from its initial values again.
 - **Only typed equations** have it. Blocks with tables are refused, and the built-in types (`eq.lorenz`, mechanisms) do not list it.
 
+**Loops** (step 4, 2027-01-01). The kernel finds loops and the order of outputs (`crates/simsandbox-core/src/loops.rs`) and has no solver; the methods are in `crates/simsandbox-eq/src/loops.rs`.
+
+- **The kernel is given a `LoopSolver`** (`Model::set_loop_solver`), registered by name as blocks are (`Registry::register_loop_solver`); the first registered is the default, and `run.loops` takes the registered names and `refuse`. A model built in code has none until it is given one, and is then refused if it has a loop. So is one with a loop inside a system of `steady` blocks.
+- **Plain Newton first, as before; the damped solver after.** The one Newton of unknowns and steady states takes other steps, so its last digits differ. To keep results bit for bit, `newton` is still the plain iteration, and the damped one searches again from the same start where it fails. So there are two iterations, not the one point 6 foresaw.
+- **Running off is not converging.** The plain iteration could call values that grow without end a solution, since what is left of a loop is small beside them (`v = v + 1` ended near 1e10). Values over 1000 times the start's are now a solution only if the next correction is small beside them.
+- **Labels** of the solver are in the note on each loop (`check`, `run`, the app's warnings). Both methods are real-time and quantitative, so a model's own labels do not change.
+- **Exact derivatives go through a loop** in a fused group: a pass is taken with each of the loop's values moved, and the changes solve the loop's linear equations.
+- **Checked** by running every example for 1 s, and seven models with loops (top level and fused, both methods) for 5 s, before and after: the same output to the byte, but for the steady example, whose values moved by at most 4e-16 with the tolerance above.
+
 **Exact derivatives and a tolerance for each state in `backward_euler` and `trbdf2`** (step 3, built first, 2027-01-01).
 
 - **Derivatives.** The compiled equations carry changes along with values, four directions at once (`Program::along` in `simsandbox-expr`), and the block gives them through the capability trait `Derivatives` ([block contract](../architecture/block-contract.md)). At a kink (`abs(0)`, `max` of equals) one side's derivative is taken. Where a derivative does not exist (`sqrt` at 0), that column of the Jacobian is taken by differences.
-- **Fused groups** carry changes through their wires and formulas. A member that cannot give its derivatives takes differences for itself only. **A group with an algebraic loop inside takes differences as a whole**; that is left for step 4, which moves the loops.
+- **Fused groups** carry changes through their wires and formulas. A member that cannot give its derivatives takes differences for itself only. A group with an algebraic loop inside has them too since step 4; one with several `steady` blocks solved as one system takes differences as a whole.
 - **Options:** `"jacobian": "exact"` (the default) or `"differences"`; `"atol"`, one number for all states of the block or group (default 0).
 - **Converged** means every state's last correction is below 1e-10 of that state's largest size in the step, or below `atol`, or within what rounding leaves. Where corrections stop shrinking above that, the step is accepted only if the rates are seen to move in steps of their rounding there; otherwise it is an error. Fresh Jacobians are taken up to 50 times (20 before).
 - **Everything at rest at 0.** Where all states go to 0 and the rates hold large numbers that cancel (`(x + 7.3) - 7.3`), nothing in the model says how small is near enough. Such a run can stop with "did not converge", as it did before; the message names `atol`.

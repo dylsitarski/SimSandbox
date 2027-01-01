@@ -36,7 +36,7 @@ pub struct Model {
     pub(crate) drives: Vec<Connection>,
     pub(crate) groups: Vec<Group>,
     pub(crate) seed: u64,
-    pub(crate) loops: crate::loops::LoopMethod,
+    pub(crate) loops: Option<std::sync::Arc<dyn crate::loops::LoopSolver>>,
     /// Per Block, a state to start from instead of the one its parameters
     /// give (ADR 0042).
     pub(crate) starts: Vec<Option<Start>>,
@@ -144,7 +144,7 @@ impl Default for Model {
             drives: Vec::new(),
             groups: Vec::new(),
             seed: DEFAULT_SEED,
-            loops: crate::loops::LoopMethod::default(),
+            loops: None,
             starts: Vec::new(),
             clocks: Vec::new(),
             clock_of: Vec::new(),
@@ -266,13 +266,17 @@ impl Model {
         Ok(())
     }
 
-    /// How algebraic loops are solved (ADR 0040).
-    pub fn set_loop_method(&mut self, method: crate::loops::LoopMethod) {
-        self.loops = method;
+    /// What solves algebraic loops (ADR 0040). Without it, as a model
+    /// starts out, one with a loop does not run.
+    pub fn set_loop_solver(
+        &mut self,
+        solver: Option<std::sync::Arc<dyn crate::loops::LoopSolver>>,
+    ) {
+        self.loops = solver;
     }
 
-    pub fn loop_method(&self) -> crate::loops::LoopMethod {
-        self.loops
+    pub fn loop_solver(&self) -> Option<&dyn crate::loops::LoopSolver> {
+        self.loops.as_deref()
     }
 
     /// Add a Block with its default parameter values.

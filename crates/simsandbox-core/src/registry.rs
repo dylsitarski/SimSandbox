@@ -6,6 +6,7 @@
 
 use crate::block::{Block, Domain};
 use crate::fusion::GroupSolver;
+use crate::loops::LoopSolver;
 use crate::{Result, SimError};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -213,6 +214,7 @@ pub struct Registry {
     factories: BTreeMap<String, BlockFactory>,
     info: BTreeMap<String, Arc<TypeInfo>>,
     group_solvers: Vec<(Domain, GroupSolverFactory)>,
+    loop_solvers: Vec<Arc<dyn LoopSolver>>,
     plugins: Option<PluginLoader>,
 }
 
@@ -347,6 +349,27 @@ impl Registry {
             .iter()
             .find(|(d, _)| *d == domain)
             .map(|(_, f)| f(method))
+    }
+
+    /// Register a method for algebraic loops, by its name (`run.loops`).
+    pub fn register_loop_solver(&mut self, solver: Arc<dyn LoopSolver>) -> Result<()> {
+        let name = solver.name();
+        if name == crate::loops::REFUSE || self.loop_solver(name).is_some() {
+            return Err(SimError::DuplicateBlockType(format!(
+                "loop solver '{name}'"
+            )));
+        }
+        self.loop_solvers.push(solver);
+        Ok(())
+    }
+
+    pub fn loop_solver(&self, name: &str) -> Option<Arc<dyn LoopSolver>> {
+        self.loop_solvers.iter().find(|s| s.name() == name).cloned()
+    }
+
+    /// The methods for algebraic loops; the first is the default.
+    pub fn loop_solvers(&self) -> &[Arc<dyn LoopSolver>] {
+        &self.loop_solvers
     }
 
     pub fn contains(&self, type_name: &str) -> bool {

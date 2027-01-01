@@ -203,6 +203,50 @@ fn loops_inside_fused_groups_are_solved_at_every_evaluation() {
     assert!((out(&sim, &ids, "A.z") - (-1.0f64).exp()).abs() < 1e-6);
 }
 
+/// A stiff method's exact derivatives go round a loop inside its group
+/// (ADR 0127 point 6): as by differences, and right.
+#[test]
+fn a_stiff_group_goes_round_its_loop() {
+    // b = 1 - a and a = b/2 + z^2: a = (1/2 + z^2)/1.5, and z falls fast
+    // to where 1000 (1 - z) = a.
+    let run = |jacobian: &str| {
+        let method = format!(r#"{{"name": "trbdf2", "jacobian": "{jacobian}"}}"#);
+        let text = model(
+            &[
+                (
+                    "A",
+                    "trbdf2",
+                    "input fb\ndz/dt = 1000*(1 - z) - a\na = 0.5*fb + z^2",
+                ),
+                ("B", "evaluate", "input x\nb = 1 - x"),
+            ],
+            &[("A.a", "B.x"), ("B.b", "A.fb")],
+            "",
+        )
+        .replace(r#"{"name": "trbdf2"}"#, &method);
+        let loaded = load(&text, &registry()).unwrap();
+        assert_eq!(loaded.groups.len(), 1);
+        let ids = loaded.ids.clone();
+        let mut sim = Simulator::new(loaded.model, 0.0).unwrap();
+        assert_eq!(sim.loops().len(), 1);
+        (0..50).for_each(|_| sim.step(0.1).unwrap());
+        (out(&sim, &ids, "A.z"), out(&sim, &ids, "A.a"))
+    };
+    let ((z, a), (y, _)) = (run("exact"), run("differences"));
+    assert!((a - (0.5 + z * z) / 1.5).abs() < 1e-10);
+    assert!((1000.0 * (1.0 - z) - a).abs() < 1e-7, "{z} {a}");
+    assert!((z - y).abs() < 1e-10, "{z} {y}");
+}
+
+/// Where plain Newton's method overshoots ever further, the damped one
+/// finds the solution: a = a - atan(a - 3), from 0.
+#[test]
+fn a_loop_plain_newton_loses_is_solved() {
+    let text = loop_model("1 - fb - atan(1 - fb - 3)", "");
+    let (sim, ids) = start(&text).unwrap();
+    assert!((out(&sim, &ids, "A.a") - 3.0).abs() < 1e-9);
+}
+
 #[test]
 fn typed_inputs_are_ports_and_only_quantities_using_them_feed_through() {
     let set = simsandbox_eq::EquationSet::parse(

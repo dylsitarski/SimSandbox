@@ -1,10 +1,13 @@
 use super::*;
-use crate::Integrator;
+use crate::{EquationSet, Integrator, OdeSystem};
+use simsandbox_core::block::{At, Changes, Equations};
 
 /// A system, a long enough run of it, and where to start from.
 struct Case {
     name: &'static str,
     f: fn(&[f64], &mut [f64]),
+    /// The same as typed.
+    lines: &'static [&'static str],
     run: f64,
     starts: Vec<Vec<f64>>,
 }
@@ -21,9 +24,10 @@ fn spread(n: usize, ranges: &[(f64, f64)]) -> Vec<Vec<f64>> {
 }
 
 fn cases() -> Vec<Case> {
-    let case = |name, f, run, starts| Case {
+    let case = |name, f, lines, run, starts| Case {
         name,
         f,
+        lines,
         run,
         starts,
     };
@@ -31,6 +35,7 @@ fn cases() -> Vec<Case> {
         case(
             "bistable",
             |x, f| f[0] = 0.1 + x[0] - x[0].powi(3),
+            &["dx/dt = 0.1 + x - x^3"],
             200.0,
             spread(40, &[(-3.0, 3.0)]),
         ),
@@ -41,6 +46,11 @@ fn cases() -> Vec<Case> {
                 f[1] = x[0] * (10.0 - x[2]) - x[1];
                 f[2] = x[0] * x[1] - 8.0 / 3.0 * x[2];
             },
+            &[
+                "dx/dt = 10*(y - x)",
+                "dy/dt = x*(10 - z) - y",
+                "dz/dt = x*y - 8/3*z",
+            ],
             200.0,
             spread(60, &[(-15.0, 15.0), (-15.0, 15.0), (0.0, 25.0)]),
         ),
@@ -50,6 +60,7 @@ fn cases() -> Vec<Case> {
                 f[0] = 4.0 / (1.0 + x[1].powi(2)) - x[0];
                 f[1] = 4.0 / (1.0 + x[0].powi(2)) - x[1];
             },
+            &["dx/dt = 4/(1 + y^2) - x", "dy/dt = 4/(1 + x^2) - y"],
             400.0,
             spread(56, &[(0.0, 5.0), (0.0, 5.0)]),
         ),
@@ -61,6 +72,11 @@ fn cases() -> Vec<Case> {
                 f[0] = -x[0] + r;
                 f[1] = -x[1] + 8.0 * r - 0.3 * x[1];
             },
+            &[
+                "r = 0.072*(1 - x)*exp(T/(1 + T/20))",
+                "dx/dt = -x + r",
+                "dT/dt = -T + 8*r - 0.3*T",
+            ],
             400.0,
             spread(50, &[(0.0, 1.0), (0.0, 8.0)]),
         ),
@@ -72,6 +88,11 @@ fn cases() -> Vec<Case> {
                 f[1] = a - b;
                 f[2] = b - c;
             },
+            &[
+                "da/dt = c - 2*a",
+                "db/dt = 2*a - 0.5*b",
+                "dc/dt = 0.5*b - c",
+            ],
             200.0,
             spread(40, &[(0.0, 3.0), (0.0, 3.0), (0.0, 3.0)]),
         ),
@@ -82,6 +103,11 @@ fn cases() -> Vec<Case> {
                 f[0] = x[0] * (1.0 - x[0] / 2.0) - eaten;
                 f[1] = 0.8 * eaten - 0.5 * x[1];
             },
+            &[
+                "eaten = x*y/(1 + 0.5*x)",
+                "dx/dt = x*(1 - x/2) - eaten",
+                "dy/dt = 0.8*eaten - 0.5*y",
+            ],
             1000.0,
             spread(50, &[(0.05, 3.0), (0.05, 3.0)]),
         ),
@@ -91,6 +117,7 @@ fn cases() -> Vec<Case> {
                 f[0] = x[1];
                 f[1] = -9.81 * x[0].sin() - 0.5 * x[1];
             },
+            &["da/dt = w", "dw/dt = -9.81*sin(a) - 0.5*w"],
             200.0,
             spread(60, &[(-3.0, 3.0), (-6.0, 6.0)]),
         ),
@@ -110,60 +137,86 @@ fn dense(n: usize) -> Pattern {
     pattern(vec![(0..n).collect(); n])
 }
 
-/// As in the ADR's table: where the search ends beside where a run does.
+/// As in the ADR's table: where the search ends beside where a run does,
+/// with exact derivatives, as typed equations have, and by differences;
+/// and what that costs.
 #[test]
 fn the_search_ends_where_a_run_settles() {
     let run = Integrator::Dopri5 {
         rtol: 1e-9,
         atol: 1e-12,
     };
-    let (mut all, mut same, mut worst) = (0, 0, 0);
+    let (mut all, mut same) = (0, [0; 2]);
     for c in cases() {
-        let n = c.starts[0].len();
-        let p = dense(n);
-        let (mut agree, mut none, mut count) = (0, 0, 0);
-        for start in &c.starts {
-            let calls = std::cell::Cell::new(0);
-            let rates = |x: &[f64], f: &mut [f64]| {
-                calls.set(calls.get() + 1);
-                (c.f)(x, f)
+        let lines: Vec<String> = c.lines.iter().map(|l| l.to_string()).collect();
+        let set = EquationSet::parse("b", &lines).unwrap();
+        let p = vec![1.0; OdeSystem::spec(&set).params.len()];
+        let structure = pattern(set.sparsity().unwrap());
+        let calls = [(); 2].map(|()| std::cell::Cell::new(0));
+        let rates = |x: &[f64], f: &mut [f64]| {
+            calls[0].set(calls[0].get() + 1);
+            set.rhs(0.0, x, &[], &p, f);
+        };
+        let along = |x: &[f64], by: &[Lanes], f: &mut [Lanes]| {
+            calls[1].set(calls[1].get() + 1);
+            let at = At {
+                t: 0.0,
+                x,
+                u: &[],
+                p: &p,
             };
-            let m = Moving {
-                rates: &rates,
-                along: None,
+            let by = Changes {
+                x: by,
+                ..Default::default()
             };
-            let mut x = start.clone();
-            let found = find(&m, &p, search(false), &mut x);
-            let mut end = start.clone();
-            run.advance(&|_, x, f| (c.f)(x, f), 0.0, c.run, &mut end)
-                .unwrap();
-            count += calls.get();
-            worst = worst.max(calls.get());
-            match found {
-                Ok(()) => {
-                    let near = x.iter().zip(&end).all(|(a, b)| (a - b).abs() < 1e-4);
-                    agree += usize::from(near);
-                    if !near {
-                        println!("{} {start:?}: {x:?}, the run {end:?}", c.name);
-                    }
-                }
-                Err(e) => {
-                    none += 1;
-                    println!("{} {start:?}: {e:?}", c.name);
-                }
-            }
+            set.as_derivatives().unwrap().rhs_along(at, by, f);
+            true
+        };
+        let m = Moving {
+            rates: &rates,
+            along: Some(&along),
+        };
+        let ends: Vec<Vec<f64>> = c
+            .starts
+            .iter()
+            .map(|start| {
+                let mut end = start.clone();
+                run.advance(&|_, x, f| (c.f)(x, f), 0.0, c.run, &mut end)
+                    .unwrap();
+                end
+            })
+            .collect();
+        for (k, jacobian) in [Jacobian::Exact, Jacobian::Differences]
+            .into_iter()
+            .enumerate()
+        {
+            calls.iter().for_each(|c| c.set(0));
+            let how = Search {
+                jacobian,
+                ..search(false)
+            };
+            let agrees = |(start, end): &(&Vec<f64>, &Vec<f64>)| {
+                let mut x = start.to_vec();
+                find(&m, &structure, how, &mut x).is_ok()
+                    && x.iter().zip(*end).all(|(a, b)| (a - b).abs() < 1e-4)
+            };
+            let n = c.starts.len();
+            let agree = c.starts.iter().zip(&ends).filter(agrees).count();
+            let [f, d] = calls.each_ref().map(|c| c.get() / n);
+            println!(
+                "{}, {jacobian:?}: {agree} of {n}, {f} rates and {d} derivatives each",
+                c.name
+            );
+            assert!(k == 1 || f + d < 250, "{}: {f} and {d}", c.name);
+            same[k] += agree;
         }
-        println!(
-            "{}: {agree} of {} ({none} none), {} evaluations each",
-            c.name,
-            c.starts.len(),
-            count / c.starts.len()
-        );
         all += c.starts.len();
-        same += agree;
     }
-    println!("{same} of {all}, at most {worst} evaluations");
-    assert!(same * 100 >= all * 96, "{same} of {all}");
+    println!("{same:?} of {all}");
+    assert!(
+        same.iter().all(|s| s * 100 >= all * 96),
+        "{same:?} of {all}"
+    );
 }
 
 /// A system's rates.
@@ -326,4 +379,42 @@ fn nearest_takes_what_is_near_stable_or_not() {
     let mut x = vec![0.2];
     find(&m, &dense(1), search(false), &mut x).unwrap();
     near(&x, &[1.0], 1e-10);
+}
+
+/// Just past a fold the run lingers where the state was, then goes on to
+/// the other: dx/dt = r + a x - x^3, beyond r = -2 (a/3)^(3/2).
+#[test]
+fn just_past_a_fold_the_search_goes_on_to_the_other_state() {
+    let pattern = pattern(vec![vec![0]]);
+    let (mut n, mut lost) = (0, Vec::new());
+    for a in [0.3f64, 0.7, 1.0, 1.5, 4.0] {
+        for k in 0..55 {
+            let past = 10f64.powf(-1.0 - 0.2 * f64::from(k));
+            let r = -2.0 * (a / 3.0).powf(1.5) * (1.0 + past);
+            for start in [0.8, 1.3, 2.0, 7.0, 50.0] {
+                let rates = |x: &[f64], f: &mut [f64]| f[0] = r + a * x[0] - x[0].powi(3);
+                let along = |x: &[f64], by: &[Lanes], f: &mut [Lanes]| {
+                    f[0] = by[0].map(|d| (a - 3.0 * x[0] * x[0]) * d);
+                    true
+                };
+                let m = Moving {
+                    rates: &rates,
+                    along: Some(&along),
+                };
+                let exact = Search {
+                    jacobian: Jacobian::Exact,
+                    ..search(false)
+                };
+                n += 1;
+                let mut x = vec![start];
+                let found = find(&m, &pattern, exact, &mut x);
+                let mut f = [0.0];
+                rates(&x, &mut f);
+                if found.is_err() || x[0] > 0.0 || f[0].abs() > 1e-8 {
+                    lost.push((a, past, start, x[0]));
+                }
+            }
+        }
+    }
+    assert!(lost.is_empty(), "{} of {n}: {:?}", lost.len(), lost[0]);
 }

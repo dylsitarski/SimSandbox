@@ -71,7 +71,7 @@ The rules that follow:
 **6. Keeping SimSandbox general.**
 - **A concept list:** the user-visible concepts are listed in one place, the [architecture overview](../architecture/overview.md#concepts). Every ADR states the concepts it adds or removes ([template](0000-template.md)); a new one says why the existing ones cannot express it.
 - **Built-ins go through the public path:** the study block, input blocks and conversions are registered types like any domain's. A special case in the loader is a sign that something should be a block.
-- **The kernel holds no methods:** it connects, schedules and steps blocks, owns state, units and randomness. Algebraic-loop solving (`loops.rs`) and the sample designs (`sampling.rs`) move behind the registry, with labels, when they are next changed.
+- **The kernel holds no methods:** it connects, schedules and steps blocks, owns state, units and randomness. Algebraic-loop solving moved behind the registry, with labels, on 2027-01-01 ([ADR 0127](0127-implicit-equations-and-steady-states.md#as-built)); the sample designs (`sampling.rs`) follow when they are next changed.
 - **One expression language** for equations, formulas, filters, reductions and study outputs; `reduce` formulas become functions of it.
 - **Computing and observing stay apart:** observers (filters, probes, views) read results and stay out of the model hash (ADR 0012).
 

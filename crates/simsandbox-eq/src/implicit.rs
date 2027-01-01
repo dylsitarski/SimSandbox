@@ -143,7 +143,7 @@ fn perturbation_floor(x: &[f64]) -> f64 {
 
 /// The power of two at or just below `v`, so that a change of it is made
 /// and divided by exactly; `v` is positive.
-fn power_of_two(v: f64) -> f64 {
+pub(crate) fn power_of_two(v: f64) -> f64 {
     let p = f64::from_bits(v.to_bits() & 0x7ff0_0000_0000_0000);
     if p > 0.0 && p.is_finite() {
         p

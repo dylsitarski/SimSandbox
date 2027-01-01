@@ -26,6 +26,6 @@ Block outputs may depend on state and parameters only ([ADR 0002](0002-layered-b
 ## Consequences
 
 - `Equations::outputs` gains the inputs; every equation system is updated. Code-built `EquationGroup`s still require members without feedthrough.
-- The kernel gains loop analysis and the solver (`crates/simsandbox-core/src/loops.rs`); the master and fused groups use it.
+- The kernel gains loop analysis and the solver (`crates/simsandbox-core/src/loops.rs`); the master and fused groups use it. The solver moved to `simsandbox-eq` on 2027-01-01, with a damped search where the plain one fails ([ADR 0127](0127-implicit-equations-and-steady-states.md#as-built)).
 - Implicit equations and steady states ([ADR 0019](0019-equations-without-time.md)) can build on the same Newton solver later.
 - Resolves Q5.

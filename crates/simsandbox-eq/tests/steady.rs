@@ -22,6 +22,7 @@ fn built(
     let mut r = Registry::new();
     simsandbox_eq::register(&mut r).unwrap();
     let mut m = Model::new();
+    m.set_loop_solver(r.loop_solvers().first().cloned());
     for (name, method, lines) in blocks {
         let c = BlockConfig {
             method: method.clone(),

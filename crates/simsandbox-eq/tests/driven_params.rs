@@ -87,6 +87,7 @@ fn driven_parameters_feed_through_only_where_outputs_read_them() {
     let mut m = Model::new();
     let p = typed(&mut m, "p", &["param c = 1", "y = 0.5*c + 1"], false);
     m.drive((p, "y"), (p, "c")).unwrap();
+    m.set_loop_solver(Some(simsandbox_eq::loops::solvers()[0].clone()));
     let sim = Simulator::new(m, 0.0).unwrap();
     assert_eq!(sim.loops(), vec![vec!["p.y".to_string()]]);
     assert!((sim.output(p, "y").unwrap()[0] - 2.0).abs() < 1e-9);
@@ -112,7 +113,7 @@ fn driven_parameters_feed_through_only_where_outputs_read_them() {
     let mut m = Model::new();
     let p = typed(&mut m, "p", &["param c = 1", "y = 0.5*c + 1"], false);
     m.drive((p, "y"), (p, "c")).unwrap();
-    m.set_loop_method(simsandbox_core::loops::LoopMethod::Refuse);
+    m.set_loop_solver(None);
     assert!(Simulator::new(m, 0.0).is_err());
 }
 

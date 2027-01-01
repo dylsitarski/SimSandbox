@@ -208,8 +208,8 @@ fn an_undeclared_output_reads_every_driven_parameter() {
     let mut model = Model::new();
     let b = model.add(Box::new(Gain::new("b", None)));
     model.drive((b, "y"), (b, "h")).unwrap();
-    let sim = Simulator::new(model, 0.0).unwrap();
-    assert_eq!(sim.loops(), vec![vec!["b.y".to_string()]]);
+    let e = Simulator::new(model, 0.0).err().unwrap().to_string();
+    assert!(e.contains("b.y form a loop"), "{e}");
     // Declared as reading g only: no loop.
     let mut model = Model::new();
     let b = model.add(Box::new(Gain::new("b", Some(&["g"]))));
