@@ -22,7 +22,8 @@ use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 const USAGE: &str = "usage: simsandbox [--errors text|json] [--native] [--allow-read DIR]
-                  [--plugin-time SECONDS] [--plugin-memory MB] COMMAND [ARGS]
+                  [--allow-program DIR] [--plugin-time SECONDS] [--plugin-memory MB]
+                  COMMAND [ARGS]
 
 Commands:
   run FILE          run a model, or replay a run file, and print its outputs (CSV or JSON)
@@ -32,11 +33,13 @@ Commands:
   explain FILE      the model's card: its parts, equations, methods, parameters and views
   schema [run|plugin]
                     the JSON Schema of model files, run files or a plugin's manifest
-  plugin new DIR [c|rust]
+  plugin new DIR [c|rust|python]
                     write a new plugin that works, to start from
   plugin test DIR   check a plugin's blocks and models and run its tests
-  plugin header [c|rust]
+  plugin header [c|rust|python]
                     the file a plugin's code includes
+  plugin allow DIR  let a plugin run its program on this machine; also allowed (the list)
+                    and disallow
   render FILE       draw the model's views, or its block diagram, to a PNG
   start-from FILE   the model file that starts from the state reached at a time
   sources FILE TO   what can feed an input or drive a parameter, or go from a block to one
@@ -52,6 +55,8 @@ Options (anywhere on the line):
   --allow-read DIR    let the model read files in DIR, outside its project folder (the
                       nearest above it holding simsandbox.project.json, else its own);
                       repeatable, and SIMSANDBOX_READ lists more. check shows its reads
+  --allow-program DIR let the plugin in DIR run its program for this command, as `plugin allow`
+                      does from then on; repeatable
   --plugin-time SECONDS
                       how long one call of a plugin's code may take (default 10, 0 for as
                       long as it needs); also SIMSANDBOX_PLUGIN_TIME
@@ -149,13 +154,17 @@ of a plugin's manifest, plugin.json (ADR 0123).",
     ),
     (
         "plugin",
-        "usage: simsandbox plugin new FOLDER [c | rust]
+        "usage: simsandbox plugin new FOLDER [c | rust | python]
        simsandbox plugin test FOLDER
-       simsandbox plugin header [c | rust]
+       simsandbox plugin header [c | rust | python]
+       simsandbox plugin allow FOLDER [--program PATH] [--while-changing]
+       simsandbox plugin allowed
+       simsandbox plugin disallow FOLDER | NAME
 
 new: write a new plugin into FOLDER, which is made, its code in C (default) or Rust: an
-example block, a view and a test, which works as it is. Prints, as JSON, its files and the
-command that builds it, to run in FOLDER. docs/guides/writing-plugins.md goes on from there.
+example block, a view and a test, which works as it is. In Python, the code is a program of
+your machine (ADR 0126) and has no view. Prints, as JSON, its files and the command that
+builds it, or allows its program, to run in FOLDER. docs/guides/writing-plugins.md goes on from there.
 
 test: test the plugin in FOLDER (ADR 0123) and print a JSON report: steps of every block
 are repeated in a fresh copy, to find one that remembers more than it says, and its inputs
@@ -164,7 +173,19 @@ every test its manifest lists is run and compared with the values it expects. Ex
 if any fails.
 
 header: print the file a plugin's code includes, simsandbox_plugin.h for C and C++
-(default) or simsandbox_plugin.rs for Rust.",
+(default), simsandbox_plugin.rs for Rust or simsandbox_plugin.py for Python.
+
+allow: let the plugin in FOLDER, whose code is a program (ADR 0126), run it on this machine,
+in any model that uses the plugin. Allowing is trusting, as installing a program is: it runs
+as you, with your files and network. What is allowed is what the folder holds now: once a file
+in it changes it is asked for again. --while-changing allows the folder whatever it will hold,
+for a plugin you are writing. --program chooses the program, such as an environment's python,
+in place of the one found. Prints what was allowed.
+
+allowed: print, as JSON, what is allowed and the file it is kept in (SIMSANDBOX_SETTINGS
+names another folder for it).
+
+disallow: take it back, by the plugin's folder or its name as `allowed` lists it.",
     ),
     (
         "render",
@@ -379,13 +400,10 @@ fn note(model: Option<&str>, message: &str) {
 fn labels(l: &ModelLabels) {
     say(
         || {
-            let [speed, accuracy, held] = simsandbox_session::labels::parts(l);
-            let held = if held.is_empty() {
-                held
-            } else {
-                format!(" | {held}")
-            };
-            format!("speed: {speed} | accuracy: {accuracy}{held}")
+            let [speed, accuracy, rest @ ..] = simsandbox_session::labels::parts(l);
+            let rest = rest.iter().filter(|p| !p.is_empty());
+            let rest: String = rest.map(|p| format!(" | {p}")).collect();
+            format!("speed: {speed} | accuracy: {accuracy}{rest}")
         },
         || json!({ "labels": simsandbox_session::labels::json(l) }),
     );
@@ -915,6 +933,16 @@ fn describe_types(args: &[String]) -> Result<()> {
     }
 }
 
+fn package_at(folder: &str) -> Result<std::path::PathBuf> {
+    simsandbox_session::plugins::package_at(folder).ok_or_else(|| {
+        Failure::new(
+            Kind::Io,
+            format!("{folder} is not a plugin: it holds no plugin.json"),
+        )
+        .with("file", folder)
+    })
+}
+
 /// Test a plugin (ADR 0123): its models checked, its tests run.
 fn plugin(args: &[String]) -> Result<()> {
     if let [action, rest @ ..] = args {
@@ -926,29 +954,33 @@ fn plugin(args: &[String]) -> Result<()> {
                 [] => simsandbox_plugins::C_HEADER,
                 [l] if l == "c" => simsandbox_plugins::C_HEADER,
                 [l] if l == "rust" => simsandbox_plugins::RUST_MODULE,
-                _ => return Err(Failure::usage("plugin header takes `c` or `rust`")),
+                [l] if l == "python" => simsandbox_plugins::PYTHON_MODULE,
+                _ => {
+                    return Err(Failure::usage(
+                        "plugin header takes `c`, `rust` or `python`",
+                    ))
+                }
             };
             print!("{text}");
             return Ok(());
         }
+        if let "allow" | "allowed" | "disallow" = action.as_str() {
+            return programs(action, rest);
+        }
     }
     let [action, folder] = args else {
         return Err(Failure::usage(
-            "plugin takes `new` or `test` and a plugin's FOLDER, or `header`",
+            "plugin takes `new`, `test`, `allow` or `disallow` and a plugin's FOLDER, `allowed` \
+             or `header`",
         ));
     };
     if action != "test" {
         return Err(Failure::usage(format!(
-            "plugin takes `new` or `test` and a plugin's FOLDER, or `header`, not '{action}'"
+            "plugin takes `new`, `test`, `allow` or `disallow` and a plugin's FOLDER, `allowed` \
+             or `header`, not '{action}'"
         )));
     }
-    let package = simsandbox_session::plugins::package_at(folder).ok_or_else(|| {
-        Failure::new(
-            Kind::Io,
-            format!("{folder} is not a plugin: it holds no plugin.json"),
-        )
-        .with("file", folder.as_str())
-    })?;
+    let package = package_at(folder)?;
     let report = simsandbox_session::plugins::test(&package, &registry());
     print_json(&report)?;
     if report["ok"] == true {
@@ -956,6 +988,49 @@ fn plugin(args: &[String]) -> Result<()> {
     } else {
         Err(Failure::model(format!("{folder} fails its tests"), folder))
     }
+}
+
+/// Which plugins may run their programs here (ADR 0126 point 2).
+fn programs(action: &str, args: &[String]) -> Result<()> {
+    use simsandbox_plugins::programs;
+    let failed = |e: String| Failure::new(Kind::Io, e);
+    let mut args = args.to_vec();
+    if action == "allowed" {
+        if !args.is_empty() {
+            return Err(Failure::usage("plugin allowed takes nothing"));
+        }
+        let file = programs::settings_file().map_err(failed)?;
+        return print_json(&json!({"allowed": programs::allowed().map_err(failed)?, "file": file}));
+    }
+    if action == "disallow" {
+        let [what] = &args[..] else {
+            return Err(Failure::usage(
+                "plugin disallow takes a plugin's FOLDER or its name",
+            ));
+        };
+        let gone = programs::disallow(what).map_err(failed)?;
+        return print_json(&json!({"no_longer_allowed": gone}));
+    }
+    let before = args.len();
+    args.retain(|a| a != "--while-changing");
+    let while_changing = args.len() < before;
+    let program = match args.iter().position(|a| a == "--program") {
+        Some(k) if k + 1 < args.len() => {
+            args.remove(k);
+            Some(std::path::PathBuf::from(args.remove(k)))
+        }
+        Some(_) => return Err(Failure::usage("--program takes the PATH of a program")),
+        None => None,
+    };
+    let [folder] = &args[..] else {
+        return Err(Failure::usage(
+            "plugin allow takes a plugin's FOLDER, --program PATH and --while-changing",
+        ));
+    };
+    let package = package_at(folder)?;
+    let new = programs::allow(&package, program.as_deref(), while_changing)
+        .map_err(|e| failed(e).with("file", folder.as_str()))?;
+    print_json(&json!({"allowed": new}))
 }
 
 /// Write a new plugin to start from, and say how to build and test it.
@@ -968,7 +1043,7 @@ fn new_plugin(args: &[String]) -> Result<()> {
     };
     let Some(language) = language else {
         return Err(Failure::usage(
-            "plugin new takes a FOLDER, then `c` (default) or `rust`",
+            "plugin new takes a FOLDER, then `c` (default), `rust` or `python`",
         ));
     };
     let files = create(std::path::Path::new(folder), language)
@@ -1299,11 +1374,17 @@ fn native_option(args: &mut Vec<String>) -> bool {
 /// project folder, with those of `SIMSANDBOX_READ` (ADR 0092).
 fn allow_read_option(args: &mut Vec<String>) -> Result<Vec<std::path::PathBuf>> {
     let mut granted = simsandbox_core::reading::granted_by_environment();
-    while let Some(k) = args
-        .iter()
-        .position(|a| a == "--allow-read" || a.starts_with("--allow-read="))
-    {
-        let folder = match args[k].strip_prefix("--allow-read=") {
+    granted.extend(folders_option(args, "--allow-read")?);
+    Ok(granted)
+}
+
+/// Take every `NAME DIR` (or `NAME=DIR`) out of the arguments, wherever it
+/// is.
+fn folders_option(args: &mut Vec<String>, name: &str) -> Result<Vec<std::path::PathBuf>> {
+    let given = format!("{name}=");
+    let mut folders = Vec::new();
+    while let Some(k) = args.iter().position(|a| a == name || a.starts_with(&given)) {
+        let folder = match args[k].strip_prefix(&given) {
             Some(f) => f.to_string(),
             None if k + 1 < args.len() => args.remove(k + 1),
             None => String::new(),
@@ -1311,12 +1392,12 @@ fn allow_read_option(args: &mut Vec<String>) -> Result<Vec<std::path::PathBuf>> 
         args.remove(k);
         if !std::path::Path::new(&folder).is_dir() {
             return Err(Failure::usage(format!(
-                "--allow-read takes a folder, not '{folder}'"
+                "{name} takes a folder, not '{folder}'"
             )));
         }
-        granted.push(folder.into());
+        folders.push(folder.into());
     }
-    Ok(granted)
+    Ok(folders)
 }
 
 /// Take `NAME VALUE` (or `NAME=VALUE`) out of the arguments, wherever it
@@ -1362,16 +1443,26 @@ fn main() -> ExitCode {
     let options = errors_option(&mut args).and_then(|json| {
         JSON_ERRORS.store(json, Ordering::Relaxed);
         plugin_options(&mut args)?;
-        allow_read_option(&mut args)
+        Ok((
+            allow_read_option(&mut args)?,
+            folders_option(&mut args, "--allow-program")?,
+        ))
     });
-    let result = options.and_then(|granted| {
+    let result = options.and_then(|(granted, programs)| {
         use simsandbox_core::reading::{with, Context};
         let rest = args.get(1..).unwrap_or(&[]);
         let folder = rest.first().and_then(|p| model_folder(p));
-        with(Context::open(folder.as_deref(), &granted), || {
+        // Only these may start a plugin's program (ADR 0126 point 3).
+        let computing = matches!(
+            args.first().map(String::as_str),
+            Some("run" | "render" | "start-from")
+        );
+        let context = Context::open(folder.as_deref(), &granted);
+        with(context.with_programs(computing, &programs), || {
             command(&args, rest).map_err(|f| with_check_errors(f, &args))
         })
     });
+    simsandbox_plugins::process::end_idle();
     if native {
         for why in simsandbox_compiled::native::asked_done() {
             warning(None, &why);

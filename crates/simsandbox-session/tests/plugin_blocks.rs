@@ -851,7 +851,10 @@ fn a_manifest_s_mistakes_are_told_where_they_are() {
             &|m| m["blocks"]["b"]["reads_time"] = json!(false),
             "only a block without states",
         ),
-        (&|m| m["code"] = json!({"process": "b"}), "not built yet"),
+        (
+            &|m| m["code"] = json!({"contract": 1}),
+            "either `wasm` or `process`",
+        ),
         (
             &|m| m["views"] = json!({"v": {"summary": "s", "slots": []}}),
             "views.v.slots",

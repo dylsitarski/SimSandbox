@@ -121,6 +121,8 @@ impl Grazers {
         };
         Self {
             spec: BlockSpec {
+                exactness: Default::default(),
+                program: false,
                 name: name.into(),
                 domain: Domain::Agents,
                 ports: vec![

@@ -16,6 +16,7 @@ numbers in the app, the CLI and here.
 
 from __future__ import annotations
 
+import atexit
 import contextlib
 import copy
 import functools
@@ -46,6 +47,9 @@ __all__ = [
     "describe",
     "test_plugin",
     "new_plugin",
+    "allow_plugin",
+    "allowed_plugins",
+    "disallow_plugin",
     "schema",
     "check",
     "explain",
@@ -71,8 +75,9 @@ def describe(type_name: str | None = None) -> dict[str, Any]:
 def new_plugin(folder: "str | os.PathLike[str]", language: str = "c") -> str:
     """Write a new plugin into ``folder``, which is made, to start from
     (docs/guides/writing-plugins.md): an example block, a view and a test
-    that work as they are, the code in ``"c"`` or ``"rust"``. Returns the
-    command that builds it, to run in the folder."""
+    that work as they are, the code in ``"c"`` or ``"rust"``; or in
+    ``"python"``, as a program (ADR 0126), without a view. Returns the
+    command that builds it, or allows its program, to run in the folder."""
     return _native.new_plugin(os.fspath(folder), language)
 
 
@@ -82,6 +87,41 @@ def test_plugin(folder: "str | os.PathLike[str]") -> dict[str, Any]:
     the values it expects. Read ``ok``, ``models`` and ``tests``."""
     return cast("dict[str, Any]", json.loads(_native.test_plugin(os.fspath(folder))))
 
+
+def allow_plugin(
+    folder: "str | os.PathLike[str]",
+    program: "str | os.PathLike[str] | None" = None,
+    while_changing: bool = False,
+) -> dict[str, Any]:
+    """Let the plugin in ``folder``, whose code is a program (ADR 0126),
+    run it on this machine, in any model that uses the plugin. Allowing is
+    trusting, as installing a program is: it runs as you, with your files
+    and network.
+
+    What is allowed is what the folder holds now; once a file in it changes
+    it is asked for again. ``while_changing`` allows the folder whatever it
+    will hold, for a plugin you are writing. ``program`` chooses the
+    program, such as ``sys.executable``, in place of the one found.
+    Returns what was allowed. ``Model(allow_program=[folder])`` allows one
+    for that model only, and is not kept."""
+    chosen = None if program is None else os.fspath(program)
+    text = _native.allow_plugin(os.fspath(folder), chosen, while_changing)
+    return cast("dict[str, Any]", json.loads(text))
+
+
+def allowed_plugins() -> list[dict[str, Any]]:
+    """The plugins whose programs may run on this machine."""
+    return cast("list[dict[str, Any]]", json.loads(_native.allowed_plugins()))
+
+
+def disallow_plugin(what: "str | os.PathLike[str]") -> list[dict[str, Any]]:
+    """Take back :func:`allow_plugin`, by the plugin's folder or its name as
+    :func:`allowed_plugins` gives it. Returns what was taken back."""
+    return cast("list[dict[str, Any]]", json.loads(_native.disallow_plugin(os.fspath(what))))
+
+
+# A plugin's programs end with this one, and the folders they ran in go.
+atexit.register(_native.end_programs)
 
 # Not a test itself, though pytest would take it for one by its name.
 test_plugin.__test__ = False  # type: ignore[attr-defined]
@@ -108,6 +148,10 @@ def check(
     inside the model's project folder; ``"granted"``, in a folder of
     ``allow_read``; ``"refused"``, in neither, which is an error
     (ADR 0092; see :class:`Model`).
+
+    ``unavailable``, if there, lists the plugins whose programs cannot run
+    on this machine, the blocks that need them and what to do (ADR 0126):
+    the model is sound, but running it fails. Checking starts no program.
 
     With ``agent=True`` (ADR 0107), also not ``ok`` where a part an agent
     made (``"agent": true``) does not explain itself: a model's
@@ -214,22 +258,26 @@ def _block_types() -> list[str]:
 
 @contextlib.contextmanager
 def _reading(
-    model: "Model | dict[str, Any] | str | os.PathLike[str]", allow_read: "_Folders" = ()
+    model: "Model | dict[str, Any] | str | os.PathLike[str]",
+    allow_read: "_Folders" = (),
+    computing: bool = False,
 ) -> Iterator[None]:
     # The files a model names are found from its folder and read inside its
     # project folder and the folders allowed (ADR 0063, ADR 0092).
     allowed = [*(model.allow_read if isinstance(model, Model) else []), *_folders(allow_read)]
-    _native.enter_folder(_folder(model), allowed)
+    # Its plugins' programs start only to compute (ADR 0126).
+    programs = model.allow_program if isinstance(model, Model) else []
+    _native.enter_folder(_folder(model), allowed, programs, computing)
     try:
         yield
     finally:
         _native.leave_folder()
 
 
-def _folders(allow_read: "_Folders") -> list[str]:
-    if isinstance(allow_read, (str, os.PathLike)):
-        raise TypeError("allow_read is a list of folders, not one path")
-    return [os.fspath(f) for f in allow_read]
+def _folders(folders: "_Folders", name: str = "allow_read") -> list[str]:
+    if isinstance(folders, (str, os.PathLike)):
+        raise TypeError(f"{name} is a list of folders, not one path")
+    return [os.fspath(f) for f in folders]
 
 
 @contextlib.contextmanager
@@ -289,13 +337,16 @@ class Model:
     (``{"format": 1}``), else ``folder`` itself. ``allow_read`` lists
     further folders it may read, given here and never in the model file;
     those in the environment variable ``SIMSANDBOX_READ`` (a list as in
-    ``PATH``) are allowed too."""
+    ``PATH``) are allowed too. ``allow_program`` lists the folders of
+    plugins that may run their programs for this model (ADR 0126), besides
+    those :func:`allow_plugin` allowed."""
 
     def __init__(
         self,
         data: dict[str, Any] | None = None,
         folder: "str | os.PathLike[str] | None" = None,
         allow_read: "_Folders" = (),
+        allow_program: "_Folders" = (),
     ):
         self.data: dict[str, Any] = (
             copy.deepcopy(data)
@@ -305,6 +356,8 @@ class Model:
         self.folder: str | None = None if folder is None else os.fspath(folder)
         #: Folders this model may read besides its project folder.
         self.allow_read: list[str] = _folders(allow_read)
+        #: Plugins that may run their programs for this model.
+        self.allow_program: list[str] = _folders(allow_program, "allow_program")
         #: What :meth:`start_from` noted of each block, on the model it
         #: returns; empty otherwise.
         self.start_notes: list[str] = []
@@ -312,10 +365,16 @@ class Model:
     # Opening and saving
 
     @classmethod
-    def load(cls, path: str | os.PathLike[str], allow_read: "_Folders" = ()) -> "Model":
-        """A model file; ``allow_read`` as for :class:`Model`."""
+    def load(
+        cls,
+        path: str | os.PathLike[str],
+        allow_read: "_Folders" = (),
+        allow_program: "_Folders" = (),
+    ) -> "Model":
+        """A model file; ``allow_read`` and ``allow_program`` as for
+        :class:`Model`."""
         with open(path, encoding="utf-8") as f:
-            m = cls(json.loads(f.read()), allow_read=allow_read)
+            m = cls(json.loads(f.read()), allow_read=allow_read, allow_program=allow_program)
         m.folder = os.path.dirname(os.path.abspath(path))
         return m
 
@@ -349,7 +408,7 @@ class Model:
         self.folder = os.path.dirname(os.path.abspath(path))
 
     def copy(self) -> "Model":
-        return Model(self.data, self.folder, self.allow_read)
+        return Model(self.data, self.folder, self.allow_read, self.allow_program)
 
     # Building
 
@@ -791,7 +850,7 @@ class Model:
             if dt is not None:
                 raise ValueError("a model using models keeps each model's own clock: dt does not apply")
             try:
-                with _reading(self), _native_code(native):
+                with _reading(self, computing=True), _native_code(native):
                     return Composed(_native.run_composition(self.to_json(), t_end, sig, every))
             except ModelError as e:
                 with _reading(self):
@@ -800,7 +859,7 @@ class Model:
         model, track, start = self._with_inputs(inputs)
         text = model.to_json()
         try:
-            with _reading(self), _native_code(native):
+            with _reading(self, computing=True), _native_code(native):
                 raw = _native.run(text, t_end, dt, track, sig, every, start)
         except ModelError as e:
             with _reading(self):
@@ -963,7 +1022,7 @@ class Model:
         text = model.to_json()
         names = None if probes is None else list(probes)
         try:
-            with _reading(self), _native_code(native):
+            with _reading(self, computing=True), _native_code(native):
                 raw = _native.run_probes(
                     text, t_end, dt, track, names, None if save is None else os.fspath(save),
                     memory, start,
@@ -1317,11 +1376,12 @@ class Model:
         other blocks get a ``start`` entry with their state and tables.
         The notes say which (``.start_notes``). ``native`` is as for
         :meth:`run`."""
-        with _reading(self), _native_code(native):
+        with _reading(self, computing=True), _native_code(native):
             text, notes = _native.start_from(self.to_json(), float(t))
         m = Model.from_json(text)
         m.folder = self.folder
         m.allow_read = list(self.allow_read)
+        m.allow_program = list(self.allow_program)
         m.start_notes = notes
         return m
 
@@ -1403,7 +1463,8 @@ class Model:
                 model = Model.from_json(shown)
                 model.folder = self.folder
                 model.allow_read = list(self.allow_read)
-            with _reading(self), _native_code(native):
+                model.allow_program = list(self.allow_program)
+            with _reading(self, computing=True), _native_code(native):
                 image, warnings = _native.render(
                     model.to_json(), t_end, view, float(width), float(height), float(scale), light, track, start
                 )
@@ -1470,7 +1531,12 @@ class Run:
         self.went_on: dict[str, Any] | None = None
 
     @classmethod
-    def load(cls, path: str | os.PathLike[str], allow_read: "_Folders" = ()) -> "Run":
+    def load(
+        cls,
+        path: str | os.PathLike[str],
+        allow_read: "_Folders" = (),
+        allow_program: "_Folders" = (),
+    ) -> "Run":
         """Read a run file and the model it names (relative to it). Warns
         if the model changed since the run was made. ``allow_read`` as for
         :class:`Model`."""
@@ -1483,7 +1549,7 @@ class Run:
         except ModelError as e:
             raise ModelError(f"{os.fspath(path)}: {e}") from None
         model_path = os.path.join(os.path.dirname(os.fspath(path)), data["model"])
-        model = Model.load(model_path, allow_read)
+        model = Model.load(model_path, allow_read, allow_program)
         settings = data.get("run", {})
         run = cls(
             model,
@@ -1719,7 +1785,7 @@ class Results:
       ``(n, dim)`` arrays (n varies).
     - ``over_rows``: every quantity over a table's rows, as :class:`Rows`
       (ids, values and versions at each row; ADR 0079).
-    - ``labels`` (``speed``, ``accuracy``, ``set_by``: the blocks that set
+    - ``labels`` (``speed``, ``accuracy``, ``exactness``, ``set_by``: the blocks that set
       each limit, ``held_wires``: wires read from the start of the step),
       ``notes`` (algebraic loops) and ``warnings``.
 

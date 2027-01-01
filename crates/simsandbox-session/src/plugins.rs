@@ -167,7 +167,9 @@ pub(crate) fn misbehaving(text: &str, registry: &Registry) -> Vec<Value> {
     let mut seen = std::collections::BTreeSet::new();
     let mut out = Vec::new();
     for b in &s.flat.blocks {
-        let of_plugin = r.info(&b.type_name).is_some_and(|i| i.plugin.is_some());
+        // A program does not start to be looked at: `test` runs these.
+        let plugin = r.info(&b.type_name).and_then(|i| i.plugin.as_ref());
+        let of_plugin = plugin.is_some_and(|p| p.program.is_none());
         if !of_plugin || !seen.insert(&b.type_name) {
             continue;
         }
@@ -236,6 +238,11 @@ pub fn describe_folder(folder: &Path) -> Result<Value, String> {
 /// ([`tried`](simsandbox_plugins::view::tried)), `check` on every model it offers, its inputs given
 /// zeros as a study gives them, and each of its tests run. `ok` when all pass.
 pub fn test(folder: &Path, registry: &Registry) -> Value {
+    // Its programs start (ADR 0126 point 3), if allowed.
+    reading::computing(true, || tested(folder, registry))
+}
+
+fn tested(folder: &Path, registry: &Registry) -> Value {
     opened(folder, |folder| {
         let m = match Manifest::of(".", Some(folder)) {
             Ok(m) => m,
@@ -260,7 +267,8 @@ pub fn test(folder: &Path, registry: &Registry) -> Value {
         let mut views = serde_json::Map::new();
         let mut notices = Vec::new();
         for (name, def) in &m.views {
-            let module = folder.join(m.code.as_ref().map_or("", |c| c.wasm.as_str()));
+            let module = m.code.as_ref().and_then(|c| c.wasm.as_deref());
+            let module = folder.join(module.unwrap_or_default());
             let t = simsandbox_plugins::view::tried(&module, name, def);
             ok &= t.errors.is_empty();
             let errors: Vec<Value> = t.errors.iter().map(|e| json!({"message": e})).collect();

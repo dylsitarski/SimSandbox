@@ -2390,7 +2390,10 @@ fn data_digests(
         if let Some(p) = &info.plugin {
             let module = modules
                 .entry(p.module.clone())
-                .or_insert_with(|| digest_of(Ok(p.module.clone())));
+                .or_insert_with(|| match &p.program {
+                    Some(files) => packages::files::digest(&p.module, files),
+                    None => digest_of(Ok(p.module.clone())),
+                });
             data.insert(format!("{}.code", b.name), module.clone());
             data.insert(
                 format!("{}.plugin", b.name),

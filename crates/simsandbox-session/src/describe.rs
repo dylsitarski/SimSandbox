@@ -120,6 +120,7 @@ fn interface(s: &simsandbox_core::block::BlockSpec) -> Value {
             "description": p.description,
         })).collect::<Vec<_>>(),
         "states": s.states.len(),
+        "exactness": format!("{:?}", s.exactness),
         "tables": s.tables.iter().map(|t| json!({"name": t.name, "columns": t.columns})).collect::<Vec<_>>(),
     })
 }
@@ -201,6 +202,9 @@ pub fn block_type(r: &Registry, name: &str) -> Value {
     if let Some(p) = plugin {
         v["plugin"] = json!(p.package);
         v["interface"] = p.spec.as_ref().map_or(Value::Null, interface);
+        if p.program.is_some() {
+            v["runs_a_program"] = json!(true);
+        }
         if !p.notices.is_empty() {
             v["notices"] = json!(p.notices);
         }
@@ -433,9 +437,22 @@ fn reaching_files(text: &str, report: &mut Value) -> Vec<Value> {
 /// evaluating its sweep) and report every problem found. `ok` is false
 /// when it cannot run. `reads` lists the files it and the models it uses
 /// name, links followed, and whether each lies in the project folder, one
-/// granted, or neither (ADR 0092).
+/// granted, or neither (ADR 0092). `unavailable`, if there is any, lists the
+/// plugins whose programs cannot run on this machine, the blocks that need
+/// them and what to do (ADR 0126): the model is sound, but running it fails.
 pub fn check(text: &str, r: &Registry) -> Value {
-    let (mut report, mut reads) = reading::recording(|| check_loading(text, r));
+    // To look at it: no program starts (ADR 0126 point 3).
+    let ((mut report, mut reads), missing) = reading::computing(false, || {
+        reading::noting_unavailable(|| reading::recording(|| check_loading(text, r)))
+    });
+    if !missing.is_empty() {
+        report["unavailable"] = missing
+            .iter()
+            .map(|((package, why), blocks)| {
+                json!({"plugin": package, "blocks": blocks, "message": why})
+            })
+            .collect();
+    }
     if report["ok"] != true {
         // Loading stops at the first file refused; all of them are listed.
         reads.extend(files_read(text, r));

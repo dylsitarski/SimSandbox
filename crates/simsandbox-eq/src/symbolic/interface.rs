@@ -378,6 +378,8 @@ pub(super) fn interface(
     let row_states = d.states.iter().filter_map(column_of).collect();
     Interface {
         spec: BlockSpec {
+            exactness: Default::default(),
+            program: false,
             name: name.into(),
             domain: Domain::Equations,
             ports,

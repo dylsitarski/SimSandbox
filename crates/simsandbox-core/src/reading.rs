@@ -1,4 +1,5 @@
-//! What a model may read (ADR 0092): the load context of a thread.
+//! What a model may read (ADR 0092), and whether its plugins' programs may
+//! start (ADR 0126): the load context of a thread.
 //!
 //! A model file names other files: models it uses, data, meshes. The
 //! context says from which folder relative names are found, and which
@@ -15,7 +16,7 @@
 //! nothing can be read.
 
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -72,7 +73,19 @@ pub struct Context {
     granted: Vec<PathBuf>,
     /// Shared with the context's copies on other threads.
     reads: Arc<Mutex<Reads>>,
+    /// Whether models are loaded to be run, not to be looked at: only then
+    /// may a program start.
+    computing: bool,
+    /// Packages whose programs the user allowed for this command, links
+    /// followed.
+    programs: Vec<PathBuf>,
+    /// The programs that cannot run here, as [`Context::reads`].
+    unavailable: Arc<Mutex<Unavailable>>,
 }
+
+/// What blocks of plugins that run a program would need to run here: by
+/// package and reason, the blocks' names.
+pub type Unavailable = BTreeMap<(String, String), BTreeSet<String>>;
 
 impl Context {
     /// The context of a model file opened from `folder` (`None`: not
@@ -84,7 +97,32 @@ impl Context {
             project: folder.map(project_of),
             granted: granted.iter().map(|g| resolve(g)).collect(),
             reads: Arc::default(),
+            computing: false,
+            programs: Vec::new(),
+            unavailable: Arc::default(),
         }
+    }
+
+    /// The same, in which models are loaded to be run if `computing`, the
+    /// programs of the packages in `folders` allowed.
+    pub fn with_programs(self, computing: bool, folders: &[PathBuf]) -> Self {
+        Self {
+            computing,
+            programs: folders.iter().map(|f| resolve(f)).collect(),
+            ..self
+        }
+    }
+
+    /// Whether programs may start.
+    pub fn computing(&self) -> bool {
+        self.computing
+    }
+
+    /// Whether the user allowed the program of the package in `folder` for
+    /// this command.
+    pub fn allows_program(&self, folder: &Path) -> bool {
+        let folder = resolve(folder);
+        self.programs.contains(&folder)
     }
 
     /// Folders granted before any model is opened.
@@ -185,8 +223,48 @@ pub fn in_folder<T>(folder: Option<&Path>, f: impl FnOnce() -> T) -> T {
 /// Run `f` for another model file, opened from `folder`: its own project
 /// folder, the same grants.
 pub fn opening<T>(folder: Option<&Path>, f: impl FnOnce() -> T) -> T {
-    let granted = current().granted;
-    with(Context::open(folder, &granted), f)
+    let was = current();
+    let context = Context {
+        computing: was.computing,
+        programs: was.programs,
+        unavailable: was.unavailable,
+        ..Context::open(folder, &was.granted)
+    };
+    with(context, f)
+}
+
+/// Run `f`, in which models are loaded to be run if `computing`, else to
+/// be looked at: no program starts (ADR 0126 point 3).
+pub fn computing<T>(computing: bool, f: impl FnOnce() -> T) -> T {
+    let context = Context {
+        computing,
+        ..current()
+    };
+    with(context, f)
+}
+
+/// Note that `block`, of the plugin `package`, cannot run here, and why.
+pub fn note_unavailable(package: &str, why: &str, block: &str) {
+    let context = current();
+    let mut all = context
+        .unavailable
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    all.entry((package.into(), why.into()))
+        .or_default()
+        .insert(block.into());
+}
+
+/// Run `f` and also give what was noted unavailable during it.
+pub fn noting_unavailable<T>(f: impl FnOnce() -> T) -> (T, Unavailable) {
+    let noted = Arc::<Mutex<Unavailable>>::default();
+    let context = Context {
+        unavailable: Arc::clone(&noted),
+        ..current()
+    };
+    let r = with(context, f);
+    let noted = std::mem::take(&mut *noted.lock().unwrap_or_else(PoisonError::into_inner));
+    (r, noted)
 }
 
 /// The folder set by [`in_folder`] on this thread, if any.

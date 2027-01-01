@@ -2,7 +2,10 @@
 //! with their neighbours, formulas, or a method of their own.
 
 use crate::host::{compile, Call, Function, Instance, Sizes, State};
+use crate::process::Program;
+use crate::programs::Package;
 use simsandbox_core::block::*;
+use simsandbox_core::reading;
 use simsandbox_core::registry::{BlockConfig, PluginType, Registry, TypeInfo};
 use simsandbox_core::{Result, SimError};
 use simsandbox_eq::{Integrator, OdeBlock, OdeSystem};
@@ -10,7 +13,7 @@ use simsandbox_file::packages::blocks::{BlockDef, Kind};
 use simsandbox_file::packages::Manifest;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 /// The method of a block of formulas, as typed equations name it.
 const EVALUATE: &str = simsandbox_eq::symbolic::EVALUATE;
@@ -28,7 +31,14 @@ struct Type {
     def: BlockDef,
     /// Its own method, with the labels it has earned.
     method: Option<MethodSpec>,
-    module: PathBuf,
+    code: Source,
+}
+
+/// Where a type's code is.
+#[derive(Clone)]
+enum Source {
+    Module(PathBuf),
+    Program(Arc<Package>),
 }
 
 /// Register the block types of the package in `folder` as `alias.NAME`: the
@@ -39,6 +49,16 @@ pub fn load(r: &mut Registry, alias: &str, folder: &Path) -> Result<()> {
     let m = Manifest::of(&folder.to_string_lossy(), None).map_err(bad)?;
     let Some(code) = &m.code else {
         return Ok(());
+    };
+    let program = Package::of(&m, folder).map(Arc::new);
+    let files = match &program {
+        Some(_) => Some(m.program_files(folder).map_err(bad)?),
+        None => None,
+    };
+    let source = match (program, &code.wasm) {
+        (Some(p), _) => Source::Program(p),
+        (None, Some(w)) => Source::Module(folder.join(w)),
+        (None, None) => return Ok(()),
     };
     for (name, def) in &m.blocks {
         let shown = format!("{alias}.{name}");
@@ -55,9 +75,12 @@ pub fn load(r: &mut Registry, alias: &str, folder: &Path) -> Result<()> {
             name: name.clone(),
             def: def.clone(),
             method: def.method_spec(tested),
-            module: folder.join(&code.wasm),
+            code: source.clone(),
         };
-        let info = info(&ty, &m, notices)?;
+        let mut info = info(&ty, &m, notices)?;
+        if let Some(p) = &mut info.plugin {
+            p.program.clone_from(&files);
+        }
         r.register(&shown, move |name, c| build(&ty, name, c))?;
         r.describe(&shown, info)?;
     }
@@ -76,8 +99,15 @@ fn info(ty: &Type, m: &Manifest, notices: Vec<String>) -> Result<TypeInfo> {
     info.reference.clone_from(&ty.def.reference);
     info.plugin = Some(PluginType {
         package: format!("{} {}", m.name, m.version),
-        module: ty.module.clone(),
-        entry: ty.def.without_words(),
+        module: match &ty.code {
+            Source::Module(m) => m.clone(),
+            Source::Program(p) => p.folder.clone(),
+        },
+        entry: match &ty.code {
+            Source::Module(_) => ty.def.without_words(),
+            Source::Program(p) => ty.def.without_words() + &p.process.without_words(),
+        },
+        program: None,
         spec: Some(ty.def.spec("example").map_err(bad)?),
         method: match ty.def.kind() {
             Kind::Equations => None,
@@ -149,11 +179,46 @@ fn build(ty: &Type, name: &str, c: &BlockConfig) -> Result<Box<dyn Block>> {
     }))
 }
 
-/// A block's code: its own copy of the module.
+/// What a block's calls go to.
+enum Runner {
+    /// Its own copy of the module.
+    Module(Instance),
+    Program(Program),
+    /// A program in a model loaded to be looked at, or that cannot run
+    /// here: why there are no values.
+    Absent(String),
+}
+
+/// The program of `package` for the block `name` of type `ty`: started, in
+/// a model loaded to be run (ADR 0126 point 3); else why it is not there.
+fn program(
+    package: &Arc<Package>,
+    ty: &Type,
+    name: &str,
+    sizes: Sizes,
+) -> std::result::Result<Runner, String> {
+    let permitted = package.permitted();
+    if let Err(why) = &permitted {
+        reading::note_unavailable(&package.label, why, name);
+    }
+    if !reading::current().computing() {
+        return Ok(Runner::Absent(permitted.err().unwrap_or_else(|| {
+            format!(
+                "{} was not started: the model was opened to be looked at. Programs run by \
+                 `simsandbox run`, `render` and Python so far, not in the app's window",
+                package.label
+            )
+        })));
+    }
+    let p = Program::new(Arc::clone(package), &permitted?, &ty.name, sizes)?;
+    Ok(Runner::Program(p))
+}
+
+/// A block's code.
 struct Code {
     spec: BlockSpec,
     pictures: Vec<Picture>,
-    instance: Instance,
+    runner: Runner,
     /// Whether it keeps its memory between calls.
     remembers: bool,
     /// Why a call failed that could not say so ([`Equations::failure`]);
@@ -165,16 +230,24 @@ struct Code {
 impl Code {
     fn new(ty: &Type, name: &str) -> Result<Self> {
         let spec = ty.def.spec(name).map_err(bad)?;
-        let bytes = simsandbox_core::reading::read(&ty.module, None).map_err(bad)?;
-        let shown = |e: String| bad(format!("{}: {e}", ty.module.display()));
-        let module = compile(&bytes).map_err(shown)?;
         let sizes = Sizes {
             p: spec.params.len(),
             u: spec.input_len(),
             x: spec.states.len(),
             y: spec.output_len(),
         };
-        let instance = Instance::new(&module, &ty.name, sizes).map_err(shown)?;
+        let shown = |e: String| match &ty.code {
+            Source::Module(m) => bad(format!("{}: {e}", m.display())),
+            Source::Program(_) => bad(e),
+        };
+        let runner = match &ty.code {
+            Source::Module(at) => {
+                let bytes = reading::read(at, None).map_err(bad)?;
+                let module = compile(&bytes).map_err(shown)?;
+                Runner::Module(Instance::new(&module, &ty.name, sizes).map_err(shown)?)
+            }
+            Source::Program(p) => program(p, ty, name, sizes).map_err(shown)?,
+        };
         let kind = ty.def.kind();
         let states = !spec.states.is_empty();
         for (needed, f) in [
@@ -183,9 +256,14 @@ impl Code {
             (kind == Kind::Own && states, Function::Step),
             (true, Function::Outputs),
         ] {
-            if needed && !instance.has(f) {
+            let (has, what) = match &runner {
+                Runner::Module(i) => (i.has(f), "the module"),
+                Runner::Program(p) => (p.has(f), "the program"),
+                Runner::Absent(_) => (true, ""),
+            };
+            if needed && !has {
                 return Err(shown(format!(
-                    "the module has no function '{}_{}'",
+                    "{what} has no function '{}_{}'",
                     ty.name,
                     f.name()
                 )));
@@ -201,7 +279,7 @@ impl Code {
         Ok(Self {
             spec,
             pictures,
-            instance,
+            runner,
             remembers: ty.def.memory.is_some(),
             failed: AtomicBool::new(false),
             why: Mutex::new(None),
@@ -209,20 +287,31 @@ impl Code {
     }
 
     fn call(&self, f: Function, c: &mut Call) -> std::result::Result<(), String> {
-        if self.remembers && self.instance.lost() {
-            return Err(format!(
-                "{}: its memory was lost as its last call did not end; restart, or rewind",
-                self.spec.name
-            ));
+        match &self.runner {
+            Runner::Module(i) if self.remembers && i.lost() => {
+                Err("its memory was lost as its last call did not end; restart, or rewind".into())
+            }
+            Runner::Module(i) => i.call(f, c),
+            Runner::Program(p) => p.call(f, c),
+            // How it starts and what it gives then are not known; only a
+            // step is asked for what cannot be had.
+            Runner::Absent(_) if matches!(f, Function::Init | Function::Outputs) => {
+                if let State::Changed(x) = &mut c.x {
+                    x.fill(f64::NAN);
+                }
+                c.y.fill(f64::NAN);
+                Ok(())
+            }
+            Runner::Absent(why) => Err(why.clone()),
         }
-        self.instance
-            .call(f, c)
-            .map_err(|e| format!("{}: {e}", self.spec.name))
+        .map_err(|e| format!("{}: {e}", self.spec.name))
     }
 
     fn init(&self, p: &[f64], x: &mut [f64]) -> std::result::Result<(), String> {
-        if self.remembers {
-            self.instance.renew()?;
+        if let Runner::Module(i) = &self.runner {
+            if self.remembers {
+                i.renew()?;
+            }
         }
         if x.is_empty() {
             return Ok(());
@@ -337,11 +426,18 @@ impl Pictures for Code {
 
 impl Memory for Code {
     fn save(&self) -> Result<Vec<u8>> {
-        self.instance.save().map_err(SimError::Block)
+        match &self.runner {
+            Runner::Module(i) => i.save().map_err(SimError::Block),
+            // None of these keeps a memory.
+            _ => Ok(Vec::new()),
+        }
     }
 
     fn restore(&self, memory: &[u8]) -> Result<()> {
-        self.instance.restore(memory).map_err(SimError::Block)
+        match &self.runner {
+            Runner::Module(i) => i.restore(memory).map_err(SimError::Block),
+            _ => Ok(()),
+        }
     }
 }
 

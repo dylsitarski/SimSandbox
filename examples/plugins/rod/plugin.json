@@ -1,0 +1,76 @@
+{
+  "format": 1,
+  "name": "rod",
+  "version": "1.0.0",
+  "summary": "Heat along a rod, stepped by a solver of its own: a plugin in Python, run as a program.",
+  "license": "MIT",
+  "code": {
+    "process": {"program": "python3", "args": ["rod.py"], "needs": "Python 3.8 or later"},
+    "contract": 1
+  },
+  "blocks": {
+    "rod": {
+      "summary": "Conduction along a rod whose ends are held at given temperatures, by Crank-Nicolson steps over 21 points: stable at any time step.",
+      "params": [
+        {
+          "name": "alpha",
+          "unit": "m^2/s",
+          "default": 0.0001,
+          "range": [0, 0.001],
+          "description": "Thermal diffusivity"
+        },
+        {
+          "name": "length",
+          "unit": "m",
+          "default": 0.2,
+          "range": [0.05, 1],
+          "role": "geometry",
+          "description": "Length of the rod"
+        },
+        {
+          "name": "left",
+          "unit": "K",
+          "default": 300,
+          "range": [250, 500],
+          "input": true,
+          "description": "Temperature its left end is held at"
+        },
+        {
+          "name": "right",
+          "unit": "K",
+          "default": 300,
+          "range": [250, 500],
+          "input": true,
+          "description": "Temperature its right end is held at"
+        },
+        {
+          "name": "peak",
+          "unit": "K",
+          "default": 100,
+          "range": [0, 200],
+          "role": "start",
+          "description": "How much hotter its middle starts, half a sine wave along it"
+        }
+      ],
+      "states": [
+        {"name": "T", "size": 21}
+      ],
+      "exactness": "here",
+      "outputs": [
+        {"name": "T", "unit": "K", "size": [21], "description": "Temperature at each point"},
+        {"name": "middle", "unit": "K", "description": "Temperature in the middle"}
+      ],
+      "method": {"name": "crank_nicolson", "speed": "realtime", "accuracy": "quantitative"}
+    }
+  },
+  "tests": [
+    {
+      "model": "tests/rod.ssbx.json",
+      "source": "The exact solution: half a sine wave keeps its shape and falls as exp(-alpha (pi / L)^2 t)",
+      "expect": [
+        {"signal": "rod.middle", "t": 20, "value": 361.0498025, "tolerance": 0.1},
+        {"signal": "rod.middle", "t": 60, "value": 322.7537400, "tolerance": 0.1}
+      ]
+    }
+  ]
+}

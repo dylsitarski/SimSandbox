@@ -70,6 +70,8 @@ impl Input {
         let reads_time = (params.len() == 1).then_some(false);
         Self {
             spec: BlockSpec {
+                exactness: Default::default(),
+                program: false,
                 name: name.into(),
                 domain: Domain::Equations,
                 ports,

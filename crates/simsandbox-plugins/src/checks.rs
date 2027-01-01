@@ -37,7 +37,9 @@ fn bits(v: &[f64]) -> Vec<u64> {
 
 impl<'a> Held<'a> {
     fn new(r: &Registry, name: &str, c: &BlockConfig, trial: &'a Trial) -> Result<Self, String> {
-        let block = r.build(name, name, c).map_err(|e| e.to_string())?;
+        // Of its own: a program that another block used before it could
+        // remember that one.
+        let block = crate::process::fresh(|| r.build(name, name, c)).map_err(|e| e.to_string())?;
         let spec = block.spec();
         let (x, y) = (vec![0.0; spec.states.len()], vec![0.0; spec.output_len()]);
         let mut h = Self { block, trial, x, y };
@@ -146,7 +148,10 @@ fn tried(r: &Registry, name: &str, c: &BlockConfig, trial: &Trial) -> Result<Vec
     }
     // Each step again, by a copy that has seen none before it: it knows
     // only what the kernel saves.
-    let first = (0..STEPS as usize).find_map(|k| {
+    // Some of them, for a program: each copy is one started.
+    let program = a.block.spec().program;
+    let some = |k: &usize| !program || [0, 1, STEPS as usize - 1].contains(k);
+    let first = (0..STEPS as usize).filter(some).find_map(|k| {
         let again = || -> Result<_, String> {
             let mut b = Held::new(r, name, c, trial)?;
             b.x.clone_from(&before[k].0);
@@ -169,6 +174,8 @@ fn tried(r: &Registry, name: &str, c: &BlockConfig, trial: &Trial) -> Result<Vec
             k + 1,
             if saved {
                 "keep it in the module's memory, not in its globals"
+            } else if program {
+                "make it a state"
             } else {
                 "make it a state, or say \"memory\": \"saved\""
             }

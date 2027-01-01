@@ -1,9 +1,9 @@
 # 0126 — Plugins that run a program: allowed by their contents, spoken to over pipes
 
-- **Status:** Proposed (2026-12-31); waits for the owner's review and the [choices](#choices-for-the-owner) at the end
+- **Status:** Accepted (owner, 2027-01-01, with every recommendation under [the choices](#choices-for-the-owner)); step 1 built 2027-01-01 ([as built](#as-built))
 - **Date:** 2026-12-31
 - **Builds on:** [ADR 0122](0122-plugins-packages-webassembly-processes.md) point 3, [ADR 0123](0123-plugin-manifest-and-contract.md) point 12
-- **When accepted:** amends [ADR 0082](0082-exactness-is-labelled.md) point 3 (what a run file keeps of a run that is not exact) and ADR 0123 points 5 and 9 (memory and limits, for programs only)
+- **Amends:** [ADR 0082](0082-exactness-is-labelled.md) point 3 (what a run file keeps of a run that is not exact) and ADR 0123 points 5 and 9 (memory and limits, for programs only)
 
 ## Context
 
@@ -172,6 +172,20 @@ run()
 4. **A template and a guide,** tried on an existing Python code by someone with the guide alone, and the `main` for C and C++.
 
 Tests run on the three systems: a program that hangs, crashes, prints, answers too little or hides state; a package changed after it was allowed; a check that starts nothing; a rewind of each kind.
+
+## As built
+
+**Step 1** (2027-01-01), in `crates/simsandbox-plugins` (`programs.rs` the permission, `process.rs` a program running, `sdk/simsandbox_plugin.py` the helper). Where it differs from the text above, or settles what that left open:
+
+- **Only `step` brings the outputs along,** not `init`: what `init` is given holds no inputs, which the outputs may read.
+- **The answers are in `programs.json`** of the user's settings folder (`%APPDATA%\simsandbox`, `~/Library/Application Support/simsandbox`, or `$XDG_CONFIG_HOME/simsandbox`, else `~/.config/simsandbox`); `SIMSANDBOX_SETTINGS` names another.
+- **`python3` and `python` stand for each other** where only one is found, since Windows and its environments have the second only.
+- **`unavailable` is in the report only if something is,** one entry for each plugin and reason, with its blocks.
+- **A program that hangs while SimSandbox is ended from outside** stays behind, as one that ignores its closed input does: nothing is left to stop it. It is in a process group (Windows: a job) of its own.
+- **`plugin test` starts four processes for a block,** not one for each step repeated: steps 1, 2 and the last are repeated. Each is used for no other block.
+- **`memory` is refused** for programs until step 3, with that reason.
+- **In the app** a model that uses a program opens, is edited and checked, and says that it does not run there until step 2.
+- **The Python template** of step 4 came with step 1, since the helper needed a package to be tried in.
 
 ## Consequences
 

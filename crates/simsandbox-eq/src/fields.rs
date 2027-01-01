@@ -30,6 +30,8 @@ impl HeatRod {
         let k = Unit::KELVIN;
         Self {
             spec: BlockSpec {
+                exactness: Default::default(),
+                program: false,
                 name: name.into(),
                 domain: Domain::Equations,
                 ports: vec![
@@ -169,6 +171,8 @@ impl Grass {
         let per_second = Unit::new([0, 0, -1, 0, 0, 0, 0], 1.0);
         Self {
             spec: BlockSpec {
+                exactness: Default::default(),
+                program: false,
                 name: name.into(),
                 domain: Domain::Equations,
                 ports: vec![
@@ -281,6 +285,8 @@ impl Orbits {
         let one = Unit::DIMENSIONLESS;
         Self {
             spec: BlockSpec {
+                exactness: Default::default(),
+                program: false,
                 name: name.into(),
                 domain: Domain::Equations,
                 ports: vec![PortSpec::output(

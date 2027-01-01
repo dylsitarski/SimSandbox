@@ -554,14 +554,11 @@ impl StudyBlock {
             }
         }
         // As slow as running many runs, and as accurate as its model.
-        let inner = loaded
-            .model
-            .labels()
-            .map(|l| l.labels)
-            .unwrap_or(MethodLabels {
-                speed: SpeedClass::RealTime,
-                accuracy: AccuracyClass::Quantitative,
-            });
+        let labels = loaded.model.labels();
+        let inner = labels.as_ref().map(|l| l.labels).unwrap_or(MethodLabels {
+            speed: SpeedClass::RealTime,
+            accuracy: AccuracyClass::Quantitative,
+        });
         // Activated, it keeps the level last read, whether it holds
         // results, and the inputs and parameters it last ran with.
         let states: Vec<String> = match activate {
@@ -575,6 +572,11 @@ impl StudyBlock {
         };
         Ok(Self {
             spec: BlockSpec {
+                exactness: labels
+                    .as_ref()
+                    .map_or_else(Default::default, |l| l.exactness),
+                program: (loaded.model.block_ids())
+                    .any(|id| loaded.model.block(id).is_ok_and(|b| b.spec().program)),
                 name: name.into(),
                 // Neither fused nor solved with others: a machine of its own.
                 domain: Domain::External,
@@ -661,7 +663,7 @@ impl StudyBlock {
         let width: usize = self.widths.iter().sum();
         let mut results: Vec<Vec<f64>> = vec![vec![f64::NAN; width]; ids.len()];
         // Built only to be checked or opened: nothing run.
-        if studies_run() {
+        if self.runs() {
             let shared_bits: Vec<u64> = shared.iter().chain(params).map(|v| v.to_bits()).collect();
             let mut memory = self.by_row.lock().unwrap_or_else(|e| e.into_inner());
             if memory.shared.as_ref() != Some(&shared_bits) {
@@ -718,10 +720,16 @@ impl StudyBlock {
         Ok(out)
     }
 
+    /// Whether it runs its model now, which may need a program that
+    /// starts only to compute (ADR 0126 point 3).
+    fn runs(&self) -> bool {
+        studies_run() && (!self.spec.program || simsandbox_core::reading::current().computing())
+    }
+
     /// Every output's values for these inputs and parameters, run or kept.
     fn evaluate(&self, inputs: &[f64], params: &[f64]) -> Result<Vec<f64>> {
         // Built only to be checked or opened: nothing run, nothing kept.
-        if !studies_run() {
+        if !self.runs() {
             return Ok(vec![
                 f64::NAN;
                 self.widths.iter().sum::<usize>() * self.runs

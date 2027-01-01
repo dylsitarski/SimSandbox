@@ -3,7 +3,7 @@
 //! no limit changes what a model computes.
 
 use std::cell::Cell;
-use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering::Relaxed};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
@@ -27,11 +27,14 @@ fn ticks() -> &'static AtomicU32 {
     static TICKS: OnceLock<AtomicU32> = OnceLock::new();
     TICKS.get_or_init(|| {
         let given = std::env::var(TIME_VARIABLE).ok();
-        AtomicU32::new(to_ticks(
-            given.and_then(|v| v.parse().ok()).unwrap_or(SECONDS),
-        ))
+        let given = given.and_then(|v| v.parse().ok());
+        GIVEN.store(given.is_some(), Relaxed);
+        AtomicU32::new(to_ticks(given.unwrap_or(SECONDS)))
     })
 }
+
+/// Whether the user said how long a call may take.
+static GIVEN: AtomicBool = AtomicBool::new(false);
 
 fn bytes() -> &'static AtomicUsize {
     static BYTES: OnceLock<AtomicUsize> = OnceLock::new();
@@ -54,6 +57,21 @@ fn to_ticks(seconds: f64) -> u32 {
 /// needs ([`stop`] still ends it).
 pub fn set_time(seconds: f64) {
     ticks().store(to_ticks(seconds), Relaxed);
+    GIVEN.store(true, Relaxed);
+}
+
+/// The seconds a call of a program may take that asks for `asked`, unless
+/// the user said; 0 for no limit (ADR 0126 point 7).
+pub(crate) fn allowed_program(asked: Option<f64>) -> f64 {
+    let all = allowed();
+    let cap = CAP.with(Cell::get);
+    match asked {
+        Some(s) if !GIVEN.load(Relaxed) => match cap {
+            0 => s,
+            c => s.min(f64::from(c) * TICK.as_secs_f64()),
+        },
+        _ => f64::from(all) * TICK.as_secs_f64(),
+    }
 }
 
 /// Let each block's code have up to `megabytes` of memory, from the next

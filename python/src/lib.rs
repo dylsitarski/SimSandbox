@@ -78,10 +78,50 @@ fn test_plugin(py: Python<'_>, folder: &str) -> PyResult<String> {
 fn new_plugin(folder: &str, language: &str) -> PyResult<&'static str> {
     use simsandbox_plugins::template::{create, Language};
     let l = Language::named(language).ok_or_else(|| {
-        ModelError::new_err(format!("language is 'c' or 'rust', not '{language}'"))
+        ModelError::new_err(format!(
+            "language is 'c', 'rust' or 'python', not '{language}'"
+        ))
     })?;
     create(std::path::Path::new(folder), l).map_err(ModelError::new_err)?;
     Ok(l.build())
+}
+
+/// Let the plugin in `folder` run its program on this machine (ADR 0126).
+/// What was allowed, as JSON.
+#[pyfunction]
+fn allow_plugin(
+    folder: &str,
+    program: Option<std::path::PathBuf>,
+    while_changing: bool,
+) -> PyResult<String> {
+    let package = simsandbox_session::plugins::package_at(folder).ok_or_else(|| {
+        ModelError::new_err(format!("{folder} is not a plugin: it holds no plugin.json"))
+    })?;
+    simsandbox_plugins::programs::allow(&package, program.as_deref(), while_changing)
+        .map(|a| json(&serde_json::json!(a)))
+        .map_err(ModelError::new_err)
+}
+
+/// What is allowed on this machine, as JSON.
+#[pyfunction]
+fn allowed_plugins() -> PyResult<String> {
+    simsandbox_plugins::programs::allowed()
+        .map(|a| json(&serde_json::json!(a)))
+        .map_err(ModelError::new_err)
+}
+
+/// Take back what was allowed of `what`. What that was, as JSON.
+#[pyfunction]
+fn disallow_plugin(what: &str) -> PyResult<String> {
+    simsandbox_plugins::programs::disallow(what)
+        .map(|a| json(&serde_json::json!(a)))
+        .map_err(ModelError::new_err)
+}
+
+/// End the plugins' programs no model uses.
+#[pyfunction]
+fn end_programs(py: Python<'_>) {
+    py.detach(simsandbox_plugins::process::end_idle);
 }
 
 /// List the plugin in `folder` in a model (ADR 0123), as "Add plugin…" on
@@ -833,13 +873,20 @@ thread_local! {
 /// Read the files models on this thread name as a model saved in `folder`
 /// does, until the matching `leave_folder`: found from there, inside its
 /// project folder, `allow_read` and the folders of `SIMSANDBOX_READ`
-/// (ADR 0092).
+/// (ADR 0092). Its plugins' programs, those in `allow_program` allowed,
+/// start only if `computing` (ADR 0126).
 #[pyfunction]
-fn enter_folder(folder: Option<std::path::PathBuf>, allow_read: Vec<std::path::PathBuf>) {
+fn enter_folder(
+    folder: Option<std::path::PathBuf>,
+    allow_read: Vec<std::path::PathBuf>,
+    allow_program: Vec<std::path::PathBuf>,
+    computing: bool,
+) {
     use simsandbox_core::reading;
     let mut granted = reading::granted_by_environment();
     granted.extend(allow_read);
-    let before = reading::set(reading::Context::open(folder.as_deref(), &granted));
+    let context = reading::Context::open(folder.as_deref(), &granted);
+    let before = reading::set(context.with_programs(computing, &allow_program));
     ENTERED.with(|e| e.borrow_mut().push(before));
 }
 
@@ -1136,6 +1183,10 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(describe, m)?)?;
     m.add_function(wrap_pyfunction!(test_plugin, m)?)?;
     m.add_function(wrap_pyfunction!(new_plugin, m)?)?;
+    m.add_function(wrap_pyfunction!(allow_plugin, m)?)?;
+    m.add_function(wrap_pyfunction!(allowed_plugins, m)?)?;
+    m.add_function(wrap_pyfunction!(disallow_plugin, m)?)?;
+    m.add_function(wrap_pyfunction!(end_programs, m)?)?;
     m.add_function(wrap_pyfunction!(add_plugin, m)?)?;
     m.add_function(wrap_pyfunction!(plugin_types, m)?)?;
     m.add_function(wrap_pyfunction!(promote, m)?)?;

@@ -1,0 +1,11 @@
+{
+  "format": 1,
+  "description": "A hot rod cools toward its ends, one of them kept warm: a plugin whose solver is a program of your machine, in Python. Allow it first: simsandbox plugin allow examples/plugins/rod",
+  "agent": true,
+  "plugins": {"rod": "rod"},
+  "run": {"dt": 0.5, "t_end": 120},
+  "blocks": [
+    {"name": "rod", "type": "rod.rod", "params": {"right": 340}, "agent": true,
+      "notes": {"reasons": {"right": "40 K above the other end, so that the rod settles on a slope, not one temperature"}}}
+  ]
+}

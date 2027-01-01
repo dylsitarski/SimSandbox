@@ -48,6 +48,30 @@ pub enum AccuracyClass {
     Verified,
 }
 
+/// Where a block's results are the same bits (ADR 0082), the least
+/// last. Every block SimSandbox computes is exact.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Exactness {
+    /// On any machine and number of cores.
+    #[default]
+    Exact,
+    /// On this machine, with what is installed on it.
+    ExactHere,
+    /// Nowhere: two runs may differ.
+    Approximate,
+}
+
+impl Exactness {
+    /// As a line of labels says it.
+    pub fn text(self) -> &'static str {
+        match self {
+            Self::Exact => "Exact",
+            Self::ExactHere => "Exact on one machine",
+            Self::Approximate => "Not repeatable to the bit",
+        }
+    }
+}
+
 /// The speed and accuracy labels a method carries.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MethodLabels {
@@ -617,6 +641,11 @@ pub struct BlockSpec {
     /// sample times of recorded data (ADR 0067 step 4): a model with no
     /// states is evaluated there. `None` for most blocks.
     pub instants: Option<Vec<f64>>,
+    /// Where its results are the same bits (ADR 0082).
+    pub exactness: Exactness,
+    /// Its values come from a program of the user's machine, started only
+    /// to compute (ADR 0126): until then they are NaN.
+    pub program: bool,
 }
 
 /// Built step by step: `BlockSpec::new(name, domain)` then `.input(..)`,
@@ -637,6 +666,8 @@ impl BlockSpec {
             reads_time: None,
             instants: None,
             summary: String::new(),
+            exactness: Exactness::Exact,
+            program: false,
         }
     }
 

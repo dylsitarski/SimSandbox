@@ -1,6 +1,6 @@
 # 0123 — The plugin package: its manifest, its contract and how a model names it
 
-- **Status:** Accepted (owner, 2026-12-30, with the four recommendations at the end). Its four steps are [built](#built)
+- **Status:** Accepted (owner, 2026-12-30, with the four recommendations at the end). Its four steps are [built](#built). For plugins that run a program, [ADR 0126](0126-plugin-processes.md) amends points 5 and 9
 - **Date:** 2026-12-29
 - **When accepted:** views may be made from data ([ADR 0015](0015-pluggable-views.md)); point 6 replaces a suggestion of [ADR 0122](0122-plugins-packages-webassembly-processes.md)
 

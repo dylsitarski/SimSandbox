@@ -1,5 +1,5 @@
 //! A new plugin (ADR 0123, step 4 of its order): a package that works as
-//! it is, its code in C or Rust, for its author to change.
+//! it is, its code in C, Rust or Python, for its author to change.
 
 use std::path::Path;
 
@@ -8,21 +8,26 @@ use std::path::Path;
 pub enum Language {
     C,
     Rust,
+    /// As a program (ADR 0126).
+    Python,
 }
 
 impl Language {
-    /// `c` or `rust`.
+    /// `c`, `rust` or `python`.
     pub fn named(name: &str) -> Option<Self> {
         match name {
             "c" => Some(Self::C),
             "rust" => Some(Self::Rust),
+            "python" => Some(Self::Python),
             _ => None,
         }
     }
 
-    /// The command that builds the template, run in its folder.
+    /// The command that builds the template, or allows its program, run in
+    /// its folder.
     pub fn build(self) -> &'static str {
         match self {
+            Self::Python => "simsandbox plugin allow . --while-changing",
             Self::C => {
                 "clang --target=wasm32-wasi -O2 -s -mexec-model=reactor -Wl,--stack-first \
                  cooling.c -o cooling.wasm"
@@ -45,8 +50,27 @@ impl Language {
     }
 
     /// Its files, by their paths in the package.
-    fn files(self) -> [(&'static str, &'static [u8]); 7] {
+    fn files(self) -> Vec<(&'static str, &'static [u8])> {
         let [readme, code, wasm, sdk] = match self {
+            Self::Python => {
+                return vec![
+                    (
+                        "plugin.json",
+                        include_bytes!("../template/python/plugin.json"),
+                    ),
+                    ("README.md", include_bytes!("../template/python/README.md")),
+                    (
+                        "cooling.py",
+                        include_bytes!("../template/python/cooling.py"),
+                    ),
+                    ("simsandbox_plugin.py", crate::PYTHON_MODULE.as_bytes()),
+                    (
+                        "tests/cooling.ssbx.json",
+                        include_bytes!("../template/python/tests/cooling.ssbx.json"),
+                    ),
+                    ("simsandbox.project.json", b"{\"format\": 1}\n"),
+                ]
+            }
             Self::C => [
                 ("README.md", &include_bytes!("../template/c/README.md")[..]),
                 ("cooling.c", include_bytes!("../template/c/cooling.c")),
@@ -66,7 +90,7 @@ impl Language {
                 ("simsandbox_plugin.rs", crate::RUST_MODULE.as_bytes()),
             ],
         };
-        [
+        vec![
             ("plugin.json", include_bytes!("../template/plugin.json")),
             readme,
             code,

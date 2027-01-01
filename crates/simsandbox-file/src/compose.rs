@@ -1166,10 +1166,11 @@ pub fn name_files(text: &str, registry: &Registry) {
             let _ = simsandbox_core::reading::find(name, folder);
         };
         for package in file.plugins.values() {
-            if let Ok(crate::packages::Manifest { code: Some(c), .. }) =
-                crate::packages::Manifest::of(package, folder)
-            {
-                find(&Path::new(package).join(&c.wasm).to_string_lossy());
+            let Ok(m) = crate::packages::Manifest::of(package, folder) else {
+                continue;
+            };
+            if let Some(w) = m.code.as_ref().and_then(|c| c.wasm.as_ref()) {
+                find(&Path::new(package).join(w).to_string_lossy());
             }
         }
         let inner_blocks = file.subsystems.values().flat_map(|s| &s.blocks);

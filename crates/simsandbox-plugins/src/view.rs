@@ -39,12 +39,12 @@ pub fn register(r: &mut ViewRegistry, plugins: &BTreeMap<String, String>, folder
         let Ok(m) = Manifest::of(&at.to_string_lossy(), Some(&at)) else {
             continue;
         };
-        let Some(code) = &m.code else {
+        let Some(module) = m.code.as_ref().and_then(|c| c.wasm.as_ref()) else {
             continue;
         };
         for (name, def) in &m.views {
             let shown = format!("{alias}.{name}");
-            r.replace(view_type(&shown, name, def, at.join(&code.wasm)));
+            r.replace(view_type(&shown, name, def, at.join(module)));
         }
     }
 }

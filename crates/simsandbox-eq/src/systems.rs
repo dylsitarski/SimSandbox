@@ -55,6 +55,8 @@ impl Lorenz {
         let one = Unit::DIMENSIONLESS;
         Self {
             spec: BlockSpec {
+                exactness: Default::default(),
+                program: false,
                 name: name.into(),
                 domain: Domain::Equations,
                 ports: vec![PortSpec::output("xyz", one, Shape::Vector(3)).from_state(0)],
@@ -115,6 +117,8 @@ impl CoupledOscillator {
         let per_s2 = Unit::parse("1/s^2").expect("valid unit");
         Self {
             spec: BlockSpec {
+                exactness: Default::default(),
+                program: false,
                 name: name.into(),
                 domain: Domain::Equations,
                 ports: vec![
@@ -201,6 +205,8 @@ impl Pendulum {
         let per_s = Unit::parse("1/s").expect("valid unit");
         Self {
             spec: BlockSpec {
+                exactness: Default::default(),
+                program: false,
                 name: name.into(),
                 domain: Domain::Equations,
                 ports: vec![

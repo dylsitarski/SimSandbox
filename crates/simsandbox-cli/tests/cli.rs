@@ -1282,6 +1282,75 @@ fn a_plugin_is_described_tested_and_used() {
     );
 }
 
+/// A plugin whose code is a program (ADR 0126): allowed once, by what it
+/// holds, in the user's settings.
+#[test]
+fn a_plugins_program_runs_once_allowed() {
+    let root = std::env::temp_dir().join(format!("program-plugin-{}", std::process::id()));
+    std::fs::create_dir_all(&root).unwrap();
+    let (new, settings) = (root.join("heater"), root.join("settings"));
+    let folder = new.to_str().unwrap();
+    let command = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_simsandbox"))
+            .env("SIMSANDBOX_SETTINGS", &settings)
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let made = json(&command(&["plugin", "new", folder, "python"]));
+    assert_eq!(made["build"], "simsandbox plugin allow . --while-changing");
+    let model = new.join("tests/cooling.ssbx.json");
+    let model = model.to_str().unwrap();
+    let runs = |more: &[&str]| {
+        let o = command(&[&["run", model], more].concat());
+        let said = String::from_utf8_lossy(&o.stderr).into_owned();
+        assert!(o.status.success() || said.contains("to run here"), "{said}");
+        o.status.success()
+    };
+    assert!(!runs(&[]));
+    let checked = json(&command(&["check", model]));
+    assert_eq!(checked["ok"], true, "{checked}");
+    assert_eq!(checked["unavailable"][0]["blocks"][0], "body");
+    // For one command, and then it is not.
+    assert!(runs(&["--allow-program", folder]));
+    assert!(!runs(&[]));
+    // By what it holds.
+    assert!(command(&["plugin", "allow", folder]).status.success());
+    assert!(runs(&[]));
+    let list = json(&command(&["plugin", "allowed"]));
+    assert_eq!(list["allowed"][0]["package"], "heater 0.1.0");
+    let code = std::fs::read_to_string(new.join("cooling.py")).unwrap();
+    std::fs::write(new.join("cooling.py"), format!("{code}\n# Changed.\n")).unwrap();
+    assert!(!runs(&[]));
+    let said = command(&["run", model]).stderr;
+    assert!(String::from_utf8_lossy(&said).contains("is not what was allowed"));
+    // Whatever it holds.
+    assert!(command(&["plugin", "allow", folder, "--while-changing"])
+        .status
+        .success());
+    assert!(runs(&[]));
+    std::fs::write(new.join("cooling.py"), &code).unwrap();
+    assert!(runs(&[]));
+    assert_eq!(json(&command(&["plugin", "test", folder]))["ok"], true);
+    // Taken back, all there is of it.
+    let gone = json(&command(&["plugin", "disallow", "heater"]));
+    assert_eq!(gone["no_longer_allowed"].as_array().unwrap().len(), 2);
+    assert!(!runs(&[]));
+    assert!(!command(&["plugin", "disallow", "heater"]).status.success());
+    // One chosen for it, and one that is none.
+    let none = command(&["plugin", "allow", folder, "--program", model]);
+    assert_eq!(none.status.code(), Some(3));
+    let springs = format!(
+        "{}/../../examples/plugins/spring",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let o = command(&["plugin", "allow", &springs]);
+    assert!(String::from_utf8_lossy(&o.stderr).contains("runs no program"));
+    let python = simsandbox(&["plugin", "header", "python"]);
+    assert!(String::from_utf8_lossy(&python.stdout).contains("def run("));
+    std::fs::remove_dir_all(root).unwrap();
+}
+
 /// A plugin's block (ADR 0123 step 2) from the command line, its limits
 /// given as options.
 #[test]

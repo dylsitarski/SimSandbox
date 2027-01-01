@@ -4,12 +4,12 @@
 //! as the diagram's held wires.
 
 use serde_json::{json, Value};
-use simsandbox_core::block::AccuracyClass;
+use simsandbox_core::block::{AccuracyClass, Exactness};
 use simsandbox_core::labels::{HeldWire, Limit, ModelLabels};
 use simsandbox_file::ModelFile;
 use std::path::{Path, PathBuf};
 
-/// The labels as JSON: `speed`, `accuracy`, `set_by` (the blocks that set
+/// The labels as JSON: `speed`, `accuracy`, `exactness`, `set_by` (the blocks that set
 /// each limit, with their methods) and `held_wires`.
 pub fn json(l: &ModelLabels) -> Value {
     let limits = |v: &[Limit]| -> Vec<Value> {
@@ -19,6 +19,10 @@ pub fn json(l: &ModelLabels) -> Value {
     };
     let mut v = crate::describe::labels(l.labels);
     v["set_by"] = json!({"speed": limits(&l.speed), "accuracy": limits(&l.accuracy)});
+    v["exactness"] = json!(format!("{:?}", l.exactness));
+    if !l.inexact.is_empty() {
+        v["set_by"]["exactness"] = json!(limits(&l.inexact));
+    }
     v["held_wires"] = l
         .held
         .iter()
@@ -43,18 +47,17 @@ fn few(names: &[&str], most: usize) -> String {
 /// `Responsive: lorenz · Qualitative: a, b and 3 more · 2 held wires`:
 /// each label with the blocks that set it, where any limits it.
 pub fn line(l: &ModelLabels) -> String {
-    let [speed, accuracy, held] = parts(l);
-    let held = if held.is_empty() {
-        held
-    } else {
-        format!(" · {held}")
-    };
-    format!("{speed} · {accuracy}{held}")
+    let shown = parts(l);
+    let shown: Vec<&str> = (shown.iter().map(String::as_str))
+        .filter(|p| !p.is_empty())
+        .collect();
+    shown.join(" · ")
 }
 
 /// The line's parts: the speed and the accuracy, each with what sets it,
-/// and the count of held wires (empty for none).
-pub fn parts(l: &ModelLabels) -> [String; 3] {
+/// where its results are the same bits (empty for anywhere) and the count
+/// of held wires (empty for none).
+pub fn parts(l: &ModelLabels) -> [String; 4] {
     let part = |class: String, by: &[Limit]| {
         let names: Vec<&str> = by.iter().map(|b| b.block.as_str()).collect();
         match names.is_empty() {
@@ -65,6 +68,10 @@ pub fn parts(l: &ModelLabels) -> [String; 3] {
     [
         part(format!("{:?}", l.labels.speed), &l.speed),
         part(format!("{:?}", l.labels.accuracy), &l.accuracy),
+        match l.exactness {
+            Exactness::Exact => String::new(),
+            e => part(e.text().into(), &l.inexact),
+        },
         match l.held.len() {
             0 => String::new(),
             1 => "1 held wire".into(),
@@ -97,6 +104,17 @@ pub fn help(l: &ModelLabels) -> String {
         l.labels.accuracy,
         set_by(&l.accuracy),
     );
+    let inexact = match l.exactness {
+        Exactness::Exact => "",
+        Exactness::ExactHere => {
+            "\n\nRun again on this machine it gives the same bits; on another, or after what its \
+             programs use is updated, it may not."
+        }
+        Exactness::Approximate => "\n\nRun again it may give other bits, also on this machine.",
+    };
+    if !inexact.is_empty() {
+        s.push_str(&format!("{inexact}{}", set_by(&l.inexact)));
+    }
     if !l.stated.is_empty() {
         let names: Vec<&str> = l.stated.iter().map(String::as_str).collect();
         s.push_str(&format!(

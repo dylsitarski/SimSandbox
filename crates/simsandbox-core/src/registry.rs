@@ -117,6 +117,10 @@ pub struct PluginType {
     pub method: Option<crate::block::MethodSpec>,
     /// Said by `check` of a model that uses it.
     pub notices: Vec<String>,
+    /// For a code that runs as a program of the machine (ADR 0126): the
+    /// files of its package that may bear on what it computes, by their
+    /// paths in it. `module` is then the package's folder.
+    pub program: Option<Vec<String>>,
 }
 
 impl TypeInfo {

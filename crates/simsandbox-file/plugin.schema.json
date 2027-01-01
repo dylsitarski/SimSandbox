@@ -13,11 +13,24 @@
     "license": { "type": "string", "minLength": 1, "description": "An SPDX expression, e.g. MIT." },
     "code": {
       "type": "object",
-      "required": [ "wasm", "contract" ],
+      "required": [ "contract" ],
       "additionalProperties": false,
-      "description": "The code of its blocks and views.",
+      "description": "The code of its blocks and views: a WebAssembly module, or a program of the user's machine, which draws no views.",
+      "oneOf": [ { "required": [ "wasm" ] }, { "required": [ "process" ] } ],
       "properties": {
         "wasm": { "type": "string", "description": "A WebAssembly module, a file in the package." },
+        "process": {
+          "type": "object",
+          "required": [ "program", "needs" ],
+          "additionalProperties": false,
+          "description": "A program each user installs, and allows once (ADR 0126).",
+          "properties": {
+            "program": { "type": "string", "minLength": 1, "description": "A name looked up on the machine, python3, or a file in the package, with a /: bin/solver." },
+            "args": { "type": "array", "items": { "type": "string" }, "description": "Its arguments; those that are files of the package are given in full." },
+            "needs": { "type": "string", "minLength": 1, "description": "What to install, said where the program is missing." },
+            "seconds_per_call": { "type": "number", "exclusiveMinimum": 0, "description": "How long one call may take where the user does not say; 10 if absent." }
+          }
+        },
         "contract": { "const": 1 }
       }
     },
@@ -153,6 +166,7 @@
             }
           },
           "memory": { "const": "saved", "description": "It remembers more than its states: its whole memory is saved with each snapshot. Needs a method." },
+          "exactness": { "enum": [ "here", "approximate" ], "description": "Said by every block that runs in a program: here, the same bits again on the same machine; or approximate." },
           "reads_time": { "type": "boolean", "description": "For a block without states: false if its outputs do not depend on the time, so that a model of such blocks is evaluated, not run. If absent, true." },
           "pictures": {
             "type": "object",

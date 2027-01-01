@@ -6,7 +6,7 @@ use crate::subsystems::valid_name;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use simsandbox_core::block::{
-    AccuracyClass, BlockSpec, Domain, MethodSpec, ParamRole, ParamSpec, PortSpec, Shape,
+    AccuracyClass, BlockSpec, Domain, Exactness, MethodSpec, ParamRole, ParamSpec, PortSpec, Shape,
     SpeedClass, TimeSemantics,
 };
 use simsandbox_core::units::Unit;
@@ -16,13 +16,119 @@ use std::collections::{BTreeMap, BTreeSet};
 /// 0123 point 4).
 pub const CONTRACT: u32 = 1;
 
-/// Where a package's code is.
+/// Where a package's code is: in a module or a program.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Code {
     /// A WebAssembly module, a file in the package.
-    pub wasm: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wasm: Option<String>,
+    /// A program of the user's machine (ADR 0126).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub process: Option<Process>,
     pub contract: u32,
+}
+
+/// A program a package's blocks run in (ADR 0126 point 1).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Process {
+    /// A name looked up on the machine, `python3`, or a file in the
+    /// package, which has a `/`: `bin/solver`.
+    pub program: String,
+    /// Given as they are, those that are files of the package in full.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub args: Vec<String>,
+    /// What to install, said where the program is missing.
+    pub needs: String,
+    /// How long one call may take, where the user does not say (ADR 0126
+    /// point 7).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seconds_per_call: Option<f64>,
+}
+
+impl Process {
+    /// Its program as a file of the package, if it is one.
+    pub fn own_file(&self) -> Option<&str> {
+        self.program.contains('/').then_some(self.program.as_str())
+    }
+
+    /// What of it bears on what is computed, for a model's hash.
+    pub fn without_words(&self) -> String {
+        serde_json::json!([self.program, self.args]).to_string()
+    }
+
+    fn check(&self) -> Result<(), String> {
+        let named = match self.own_file() {
+            Some(f) => super::inside(f),
+            None => !self.program.trim().is_empty() && !self.program.contains(['\\', ':']),
+        };
+        if !named {
+            return Err(format!(
+                "program: '{}' is neither a name to look up, such as python3, nor a file in \
+                 the package, such as bin/solver",
+                self.program
+            ));
+        }
+        if self.needs.trim().is_empty() {
+            return Err("needs: say what a user installs to run it".into());
+        }
+        if self
+            .seconds_per_call
+            .is_some_and(|s| !s.is_finite() || s <= 0.0)
+        {
+            return Err("seconds_per_call: must be more than 0".into());
+        }
+        Ok(())
+    }
+}
+
+impl Code {
+    /// Whether it is as it can be, with `blocks`; an error says where.
+    pub(super) fn check(&self, blocks: &BTreeMap<String, BlockDef>) -> Result<(), String> {
+        match (&self.wasm, &self.process) {
+            (Some(_), Some(_)) | (None, None) => {
+                return Err("code: needs either `wasm` or `process`".into())
+            }
+            (Some(w), None) if !super::inside(w) => {
+                return Err(format!("code.wasm: '{w}' is not a file in the package"))
+            }
+            (None, Some(p)) => p.check().map_err(|e| format!("code.process.{e}"))?,
+            _ => {}
+        }
+        if self.contract != CONTRACT {
+            return Err(format!(
+                "code.contract: {} is not known to this version ({CONTRACT})",
+                self.contract
+            ));
+        }
+        for (name, b) in blocks {
+            let wrong = match (&self.process, b.exactness) {
+                (Some(_), None) => {
+                    "exactness: a block that runs in a program says `here`, if it gives the same \
+                     bits again on the same machine, or `approximate`"
+                }
+                (None, Some(_)) => {
+                    "exactness: only a block that runs in a program says it; a module's is exact"
+                }
+                (Some(_), _) if b.memory.is_some() => {
+                    "memory: a program that keeps more than its states is not built yet (ADR \
+                     0126 step 3): keep them all in `states`"
+                }
+                _ => continue,
+            };
+            return Err(format!("blocks.{name}.{wrong}"));
+        }
+        Ok(())
+    }
+}
+
+/// Where a program's results are the same bits (ADR 0126 point 6).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Repeats {
+    Here,
+    Approximate,
 }
 
 /// One block type.
@@ -48,6 +154,9 @@ pub struct BlockDef {
     /// with each snapshot (ADR 0123 point 5).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub memory: Option<MemoryUse>,
+    /// Said by every block that runs in a program, and by no other.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exactness: Option<Repeats>,
     /// `false`: a formula whose outputs do not depend on the time. Absent,
     /// it is taken to, since its code does not show it (ADR 0124).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -227,6 +336,13 @@ impl BlockDef {
         };
         let mut s = BlockSpec::new(name, domain);
         s.summary = self.summary.clone();
+        // Only a program's block says it ([`Code::check`]).
+        s.program = self.exactness.is_some();
+        s.exactness = match self.exactness {
+            None => Exactness::Exact,
+            Some(Repeats::Here) => Exactness::ExactHere,
+            Some(Repeats::Approximate) => Exactness::Approximate,
+        };
         if self.outputs.is_empty() {
             return Err("outputs: a block gives at least one".into());
         }

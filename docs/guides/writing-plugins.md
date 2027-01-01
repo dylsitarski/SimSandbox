@@ -1,6 +1,6 @@
 # Writing a plugin
 
-A plugin adds blocks, views and models to SimSandbox without rebuilding it. It is a folder with a manifest, `plugin.json`, which says what the plugin offers, and a WebAssembly module, which computes it. This guide is for its author; [using one](plugins.md) is a guide of its own.
+A plugin adds blocks, views and models to SimSandbox without rebuilding it. It is a folder with a manifest, `plugin.json`, which says what the plugin offers, and a WebAssembly module, which computes it, or [a program](#a-plugin-in-python), such as one in Python. This guide is for its author; [using one](plugins.md) is a guide of its own.
 
 **First ask whether you need code.** Typed equations and model files do most things and are easier to read. A plugin is for code that exists already, for methods equations cannot state (an iteration, a table lookup, a search) and for pictures. A plugin may also hold [models only](#models-in-a-plugin), with no code.
 
@@ -23,6 +23,10 @@ simsandbox plugin test heater
 It holds a body that cools: a block, a view and a test. `README.md` in it lists its files. Look at it with `simsandbox render heater/tests/cooling.ssbx.json --out look.png`, or open that model in the app.
 
 Python: `simsandbox.new_plugin("heater")`, `simsandbox.test_plugin("heater")`.
+
+**In Python** it is `simsandbox plugin new heater python`, with no compiler, and the rest is in [A plugin in Python](#a-plugin-in-python).
+
+**Which?** Take WebAssembly if the code can be compiled to it: it runs for everyone as it is, gives the same bits everywhere and needs no permission. Take a program for code that needs Python, its libraries, threads, a graphics card or a licence; each user must install that and allow the plugin.
 
 ## 2. Change it
 
@@ -168,8 +172,75 @@ void heat_outputs(const call *c) { c->y[0] = c->x[19]; }
 - **It reads a file:** build the numbers in, as an array or as parameters.
 - **It prints:** nothing to do. **It calls `exit`:** the run stops with an error.
 - **It throws exceptions:** it does not build with `-fno-exceptions`; replace them with `simsandbox_fail`.
-- **It needs threads, a graphics card or a licence server**, or is written in Python or Julia: it cannot be a WebAssembly plugin. Those are to run beside SimSandbox as processes, which is not built yet ([STATUS](../STATUS.md#next-up)).
+- **It needs threads, a graphics card or a licence server**, or is written in Python or Julia: it cannot be a WebAssembly plugin. It runs beside SimSandbox as [a program](#a-plugin-in-python).
 - Put its licence in the folder and name it in `license`.
+
+## A plugin in Python
+
+```sh
+simsandbox plugin new heater python
+cd heater
+simsandbox plugin allow . --while-changing   # --program PATH for the Python of an environment
+simsandbox plugin test .
+```
+
+Any program can be a plugin's code; Python has a helper, `simsandbox_plugin.py`, which `plugin new` puts in the folder (`simsandbox plugin header python` prints it). The manifest names the program in place of a module:
+
+```json
+"code": {
+  "process": {
+    "program": "python3",
+    "args": ["heat.py"],
+    "needs": "Python 3.10 or later with numpy",
+    "seconds_per_call": 60
+  },
+  "contract": 1
+}
+```
+
+- `program` is a name that is looked up on each user's machine, or a file in the package with a `/`, `bin/solver`. `args` that are files of the package are given in full. `needs` is what a user is told to install. `seconds_per_call`, 10 if absent, is for code that is slow.
+- **Each block says `"exactness"`:** `"here"` if the same call gives the same bits again on the same machine, as most code does; `"approximate"` if not, as with threads that add in any order or a graphics card.
+- Everything else of a block is [as above](#blocks): its kind, ports, states, parameters and `method`. Views stay WebAssembly, and cannot be in the same package.
+
+```python
+from simsandbox_plugin import run      # first
+import numpy as np
+
+def heat_init(c):
+    c.x[:] = c.p[0]
+
+def heat_step(c):
+    c.x[1:-1] += c.dt * c.p[1] * np.diff(c.x, 2)
+
+def heat_outputs(c):
+    c.y[:] = c.x
+
+run()                                  # last
+```
+
+- `c.t`, `c.p`, `c.u`, `c.x`, `c.dx`, `c.y`, `c.dt` and `c.step` are what the [table](#blocks) says: numpy arrays if numpy is installed, else Python's own. **Write into them**, `c.x[:] = …`; `c.fail("why")` stops the run with that reason, and so does an exception, with its line.
+- `c.unit(id, purpose)`, `c.below(id, purpose, n)` and `c.normal(id, purpose)` are random numbers, in `step` only. Python's own and numpy's are not put back by a rewind.
+- **Keep nothing between calls** but what never changes, made once before `run()`: a mesh, a factorised matrix, a library loaded. SimSandbox keeps the program running, and lends it to one block after another. Code that cannot give its state as numbers cannot be a plugin yet ([ADR 0126](../decisions/0126-plugin-processes.md) step 3).
+- **Print what you like.** It is shown where a call fails.
+- **Files:** it starts in an empty folder that is removed afterwards. Its own files are in `os.environ["SIMSANDBOX_PACKAGE"]`. Do not write there: the plugin is allowed by what that folder holds. A model passes numbers only, no names of files.
+- **Speed:** a call costs about 20 µs beside the work itself, and equations solved by SimSandbox take several calls a step.
+
+[`rod`](../../examples/plugins/rod/rod.py) is a whole one, with a solver of its own.
+
+### Another language
+
+The program reads its standard input and writes its standard output; what it prints goes to its standard error.
+
+1. It reads one line of JSON: `{"simsandbox": 1, "block": "heat", "sizes": {"p": 2, "u": 0, "x": 50, "y": 50}}`.
+2. It writes one: `{"simsandbox": 1, "functions": ["init", "step", "outputs"], "runs": {"numpy": "2.5.3"}}`. `runs` names what its numbers may depend on.
+3. Then, until its input ends, when it exits, it reads a call and writes an answer. All is little-endian, without gaps:
+
+| | Call | Answer |
+| --- | --- | --- |
+| 4 bytes, whole number | 1 `init`, 2 `rhs`, 3 `step`, 4 `outputs` | 0 done, 1 failed |
+| 4 bytes | 0 | 0 |
+| 8 bytes, whole number | how many bytes follow | how many bytes follow |
+| then | `t`, `dt` (8-byte numbers), the step and the random stream (8-byte whole numbers), then the lists `p`, `u`, `x` (8-byte numbers) | `init`: `x`. `rhs`: `dx`. `step`: `x`, then `y` at the end of the step. `outputs`: `y`. Failed: the reason, in UTF-8 |
 
 ## Views
 
@@ -275,13 +346,16 @@ It sees only what happens in those few steps, with the default parameters.
 | wasm trap: … unreachable | The code gave up: a failed check, `abort`, a Rust panic such as an index past the end |
 | stopped: one call took more than 10 s | A loop without end, or a step that needs `--plugin-time SECONDS` |
 | the module has less room than its … bytes | `#define SIMSANDBOX_ROOM` as it says |
+| … is not allowed to run here | Its code is a program: `simsandbox plugin allow FOLDER`, with `--while-changing` for your own |
+| … needs …: 'python3' is not found here | Install it, or name it with `plugin allow FOLDER --program PATH` |
+| answered what is no answer | The program writes to its standard output beside the helper: import `simsandbox_plugin` before anything that prints |
 | counts as qualitative | No test runs the block; see [tests](#tests) |
 
-To see a value while you work, make it an output for a while: printing goes nowhere.
+To see a value while you work, make it an output for a while: what a module prints goes nowhere, and what a program prints is shown only with a failure.
 
 ## Sharing it
 
-Give the folder away as it is. A user puts it beside their model and lists it ([using one](plugins.md#using-one)); there is nothing to build or install, and it runs the same on every system. Raise `version` when results change.
+Give the folder away as it is. A user puts it beside their model and lists it ([using one](plugins.md#using-one)); there is nothing to build or install, and it runs the same on every system. One whose code is a program runs where its user has installed what it `needs` and [allowed it](plugins.md#plugins-that-run-a-program). Raise `version` when results change.
 
 ## What plugins cannot do yet
 

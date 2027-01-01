@@ -1,0 +1,10 @@
+{
+  "format": 1,
+  "description": "The rod with its ends at 300 K, for the plugin's test.",
+  "agent": true,
+  "plugins": {"own": ".."},
+  "run": {"dt": 0.5, "t_end": 60},
+  "blocks": [
+    {"name": "rod", "type": "own.rod", "agent": true}
+  ]
+}

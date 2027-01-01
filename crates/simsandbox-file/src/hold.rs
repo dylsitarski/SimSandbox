@@ -38,6 +38,8 @@ impl SampleHold {
         let n = shape.len();
         Self {
             spec: BlockSpec {
+                exactness: Default::default(),
+                program: false,
                 name: name.into(),
                 domain: Domain::Equations,
                 ports: vec![

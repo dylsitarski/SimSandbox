@@ -7,10 +7,11 @@
 //! `simsandbox-plugins`.
 
 pub mod blocks;
+pub mod files;
 pub mod views;
 
 use crate::{invalid, BlockEntry, FileError, ModelFile};
-use blocks::{BlockDef, Code, CONTRACT};
+use blocks::{BlockDef, Code};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use simsandbox_core::registry::Registry;
@@ -99,11 +100,6 @@ impl Manifest {
                 ));
             }
         }
-        if v.get("code").and_then(|c| c.get("process")).is_some() {
-            return Err(
-                "`code.process`: plugins that run a program are not built yet (ADR 0123)".into(),
-            );
-        }
         let m: Manifest = serde_json::from_str(text).map_err(|e| e.to_string())?;
         for (key, text) in [
             ("name", &m.name),
@@ -119,17 +115,15 @@ impl Manifest {
             (None, false) => {
                 return Err("`blocks` and `views` need `code`: the module they are in".into())
             }
-            (Some(c), _) if !inside(&c.wasm) => {
-                return Err(format!(
-                    "code.wasm: '{}' is not a file in the package",
-                    c.wasm
-                ))
-            }
-            (Some(c), _) if c.contract != CONTRACT => {
-                return Err(format!(
-                    "code.contract: {} is not known to this version ({CONTRACT})",
-                    c.contract
-                ))
+            (Some(c), _) => {
+                c.check(&m.blocks)?;
+                if c.process.is_some() && !m.views.is_empty() {
+                    return Err(
+                        "views: a program draws none: a view's code is a WebAssembly \
+                                module, in a package of its own"
+                            .into(),
+                    );
+                }
             }
             _ => {}
         }
@@ -201,6 +195,20 @@ impl Manifest {
 }
 
 impl Manifest {
+    /// The files of its package, in `folder`, that may bear on what its
+    /// program computes: all but the manifest and its models (ADR 0126
+    /// point 6).
+    pub fn program_files(&self, folder: &Path) -> Result<Vec<String>, String> {
+        let models = self
+            .models
+            .values()
+            .chain(self.tests.iter().map(|t| &t.model));
+        let models: std::collections::BTreeSet<&String> = models.collect();
+        let mut files = files::all(folder)?;
+        files.retain(|f| f != MANIFEST && !models.contains(f));
+        Ok(files)
+    }
+
     /// Whether a test of the package, whose folder is `package`, runs a
     /// model that uses its block `name` (ADR 0123 point 11).
     pub fn tests_block(&self, name: &str, package: &Path) -> bool {

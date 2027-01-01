@@ -3,7 +3,7 @@
 //! held over the step, an error the accuracy label does not show
 //! (ADR 0002).
 
-use crate::block::{AccuracyClass, MethodLabels, SpeedClass, TimeSemantics};
+use crate::block::{AccuracyClass, Exactness, MethodLabels, SpeedClass, TimeSemantics};
 use crate::graph::{BlockId, Connection, Model};
 
 /// A block that sets a limit, and the method it runs.
@@ -33,6 +33,10 @@ pub struct ModelLabels {
     /// The blocks as inaccurate as the model. Empty at the most a method
     /// may declare ([`AccuracyClass::Quantitative`], ADR 0061).
     pub accuracy: Vec<Limit>,
+    /// Its least exact block's (ADR 0082), and the blocks that are. None
+    /// when all are exact.
+    pub exactness: Exactness,
+    pub inexact: Vec<Limit>,
     pub held: Vec<HeldWire>,
     /// The blocks whose labels are what their plugins' authors say (ADR
     /// 0123 point 11).
@@ -44,7 +48,8 @@ impl ModelLabels {
     /// its own blocks, for a model used by another. Wires with an end `f`
     /// does not know are left out.
     pub fn named(mut self, f: impl Fn(&str) -> Option<String>) -> Self {
-        for l in self.speed.iter_mut().chain(&mut self.accuracy) {
+        let limits = self.speed.iter_mut().chain(&mut self.accuracy);
+        for l in limits.chain(&mut self.inexact) {
             if let Some(n) = f(&l.block) {
                 l.block = n;
             }
@@ -102,7 +107,18 @@ impl Model {
                 })
                 .collect()
         };
+        let exact = |id: BlockId| self.blocks[id.0].spec().exactness;
+        let exactness = blocks.iter().map(|b| exact(b.0)).max().unwrap_or_default();
         Some(ModelLabels {
+            exactness,
+            inexact: blocks
+                .iter()
+                .filter(|(id, _, _)| exactness > Exactness::Exact && exact(*id) == exactness)
+                .map(|(id, _, method)| Limit {
+                    block: self.name_of(*id),
+                    method: (*method).to_string(),
+                })
+                .collect(),
             labels,
             speed: match labels.speed {
                 SpeedClass::RealTime => Vec::new(),

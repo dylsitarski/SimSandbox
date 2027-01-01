@@ -288,6 +288,18 @@ pub fn render_diagram(
     Ok(paint(o, |ui| crate::diagram_paint::show_at(ui, &d, detail)))
 }
 
+/// The model as its diagram needs it: no study and no program runs.
+fn loaded_to_draw(
+    file: &simsandbox_file::ModelFile,
+    registry: &Registry,
+) -> Result<Session, String> {
+    simsandbox_core::reading::computing(false, || {
+        crate::study::without_running_studies(|| {
+            Session::load_in("diagram", &file.to_json(), registry, file.folder.as_deref())
+        })
+    })
+}
+
 /// The model's scenes that do not check, by place in `controls.views`,
 /// and why (ADR 0093): what the window marks their nodes with. Checked
 /// against the model loaded, its studies not run; none if it does not
@@ -296,9 +308,7 @@ fn held_wires(
     file: &simsandbox_file::ModelFile,
     registry: &Registry,
 ) -> Vec<simsandbox_core::labels::HeldWire> {
-    let loaded = crate::study::without_running_studies(|| {
-        Session::load_in("diagram", &file.to_json(), registry, file.folder.as_deref())
-    });
+    let loaded = loaded_to_draw(file, registry);
     let labels = loaded.ok().and_then(|s| s.labels());
     labels.map(|l| l.held).unwrap_or_default()
 }
@@ -308,9 +318,7 @@ fn scene_problems(file: &simsandbox_file::ModelFile, registry: &Registry) -> Vec
     if !file.controls.views.iter().any(|v| v.type_name == scene) {
         return Vec::new();
     }
-    let loaded = crate::study::without_running_studies(|| {
-        Session::load_in("diagram", &file.to_json(), registry, file.folder.as_deref())
-    });
+    let loaded = loaded_to_draw(file, registry);
     let Ok(s) = loaded else {
         return Vec::new();
     };

@@ -1238,8 +1238,44 @@ def test_a_new_plugin_works(tmp_path):
     assert ss.test_plugin(tmp_path / "heater")["ok"]
     with pytest.raises(ss.ModelError, match="not an empty folder"):
         ss.new_plugin(tmp_path / "heater")
-    with pytest.raises(ss.ModelError, match="'c' or 'rust'"):
+    with pytest.raises(ss.ModelError, match="'c', 'rust' or 'python'"):
         ss.new_plugin(tmp_path / "other", "basic")
+
+
+def test_a_plugins_program_runs_once_allowed(tmp_path, monkeypatch):
+    """A plugin in Python, a program of its own (ADR 0126)."""
+    import sys
+
+    monkeypatch.setenv("SIMSANDBOX_SETTINGS", str(tmp_path / "settings"))
+    plugin = tmp_path / "heater"
+    ss.new_plugin(plugin, "python")
+    ss.Model().save(tmp_path / "m.ssbx.json")
+    m = ss.Model.load(tmp_path / "m.ssbx.json")
+    m.add_plugin(plugin, name="heater")
+    m.add_block("body", "heater.cooling")
+    m.add_block("room", "eq.equations", equations=["param at [K] = 290", "T = at"])
+    m.connect("room.T", "body.room")
+    report = m.check()
+    assert report["ok"], report
+    assert report["unavailable"][0]["blocks"] == ["body"]
+    assert report["labels"]["exactness"] == "ExactHere"
+    with pytest.raises(ss.ModelError, match="not allowed to run here"):
+        m.run(t_end=1.0)
+    # For this model only.
+    here = ss.Model.load(tmp_path / "m.ssbx.json", allow_program=[plugin])
+    here.data = m.data
+    want = here.run(t_end=10.0)["body.T"][-1]
+    assert here.copy().allow_program == [str(plugin)]
+    # For every one, by the Python that runs this.
+    assert ss.allow_plugin(plugin, program=sys.executable)["package"] == "heater 0.1.0"
+    assert [a["package"] for a in ss.allowed_plugins()] == ["heater 0.1.0"]
+    assert "unavailable" not in m.check()
+    assert m.run(t_end=10.0)["body.T"][-1] == want
+    assert ss.test_plugin(plugin)["ok"]
+    assert len(ss.disallow_plugin(plugin)) == 1
+    assert ss.allowed_plugins() == []
+    with pytest.raises(TypeError, match="allow_program is a list"):
+        ss.Model(allow_program=str(plugin))
 
 
 def test_a_plugins_block_is_added_and_run(tmp_path):

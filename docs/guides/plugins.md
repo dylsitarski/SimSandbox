@@ -1,6 +1,6 @@
 # Plugins
 
-A plugin is a folder that a model lists and uses by a short name ([ADR 0123](../decisions/0123-plugin-manifest-and-contract.md)). It can hold models, and **blocks and views whose code is WebAssembly**, written in C, C++, Rust or another language that compiles to it.
+A plugin is a folder that a model lists and uses by a short name ([ADR 0123](../decisions/0123-plugin-manifest-and-contract.md)). It can hold models, and **blocks and views whose code is WebAssembly**, written in C, C++, Rust or another language that compiles to it. A plugin's blocks may instead run in [a program of your machine](#plugins-that-run-a-program), such as Python.
 
 ## Using one
 
@@ -35,7 +35,7 @@ Changing a plugin's model or a block's code changes the hash of the models that 
 
 ### What its code can do
 
-It is given numbers and gives numbers: no files, network, clock or randomness of the system, so opening a stranger's model is safe and a run gives the same bits on every machine. It can still take long or ask for much memory, so both are limited:
+**WebAssembly code** is given numbers and gives numbers: no files, network, clock or randomness of the system, so opening a stranger's model is safe and a run gives the same bits on every machine. It can still take long or ask for much memory, so both are limited:
 
 | Limit | Default | Change it |
 | --- | --- | --- |
@@ -47,8 +47,27 @@ It is given numbers and gives numbers: no files, network, clock or randomness of
 - The app's window stops a call that keeps it waiting for more than 5 s, for example while an edit is applied.
 - A block's speed and accuracy labels are its author's words, and the labels' hover text says so. `quantitative` counts only if the plugin has a test that uses the block and says where the expected values come from; else `check` warns and the block counts as qualitative.
 
+### Plugins that run a program
+
+Code that needs Python, a library on your machine, threads or a graphics card runs as a program of its own beside SimSandbox ([ADR 0126](../decisions/0126-plugin-processes.md)). Such a plugin **runs as you, with your files and network**, so it runs only after you allow it:
+
+```sh
+simsandbox plugin allow plugins/heat                          # once; prints what was allowed
+simsandbox plugin allow plugins/heat --program env/bin/python # with the Python of an environment
+simsandbox plugin allowed                                     # the list, and the file it is in
+simsandbox plugin disallow heat                               # take it back
+```
+
+- **Allow only what you would install.** What is allowed is exactly the files the folder holds: the same plugin in another project runs too, and a changed file is asked for again. `--while-changing` allows the folder whatever it will hold, for a plugin you are writing.
+- **For one command:** `simsandbox run m.ssbx.json --allow-program plugins/heat`.
+- **In Python:** `simsandbox.allow_plugin("plugins/heat")`, `allowed_plugins()`, `disallow_plugin("heat")`; for one model, `Model.load("m.ssbx.json", allow_program=["plugins/heat"])`.
+- **Until it is allowed,** or where the program is not installed, the model still opens, is edited and checks as ok; `check` lists the plugin under `unavailable` with what to do, and running the model stops at once with the same words. Checking, describing and editing never start a program.
+- **In the app** such a model opens and is edited, and does not run yet; run it with the command line or Python.
+- **Its results:** the model's [labels](headless.md#check-report) say **Exact on one machine** or **Approximate**. Another machine, or an update of what the program uses, may give slightly other numbers.
+- **Limits:** 10 s for a call unless the plugin asks for another time; `--plugin-time` overrides both. Starting may take 60 s. `--plugin-memory` does not bound it. A program that is stopped ends with everything it started.
+
 ## Making one
 
 [Writing a plugin](writing-plugins.md): `simsandbox plugin new FOLDER` makes one that works, to start from.
 
-Examples: a spring in C, a random walk in Rust and SGP4, existing C++ code, each with a view, in [`examples/plugins`](../../examples/plugins); one with models only in [`crates/simsandbox-session/tests/plugins`](../../crates/simsandbox-session/tests/plugins).
+Examples: a spring in C, a random walk in Rust and SGP4, existing C++ code, each with a view, and heat along a rod in Python, as a program, in [`examples/plugins`](../../examples/plugins); one with models only in [`crates/simsandbox-session/tests/plugins`](../../crates/simsandbox-session/tests/plugins).
