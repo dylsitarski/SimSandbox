@@ -185,6 +185,7 @@ This page is the map of every document in the repository and the rules for keepi
 | [decisions/0124-formulas-of-time-run-in-time.md](decisions/0124-formulas-of-time-run-in-time.md) | Decision record | Formulas of the time run in time, in the app, studies and used models |
 | [decisions/0125-edits-are-kept-the-run-follows.md](decisions/0125-edits-are-kept-the-run-follows.md) | Decision record | Edits that break the model for a while are kept; the run follows the document when it works |
 | [decisions/0126-plugin-processes.md](decisions/0126-plugin-processes.md) | Decision record | Plugins that run a program: permission, the exchange, rewinding and exactness |
+| [decisions/0128-agents-in-typed-equations.md](decisions/0128-agents-in-typed-equations.md) | Decision record | Agents written as typed equations over rows: draws, grids, neighbours; proposed |
 | [decisions/0127-implicit-equations-and-steady-states.md](decisions/0127-implicit-equations-and-steady-states.md) | Decision record | Implicit equations and steady states: how they are written, which solution is taken; built |
 | [decisions/0088-activation.md](decisions/0088-activation.md) | Decision record | Activation of used models and studies: `activate` modes and `restart` |
 | [decisions/0089-native-code-for-typed-equations.md](decisions/0089-native-code-for-typed-equations.md) | Decision record | Native code for typed equations: generated Rust compiled where a toolchain exists |
@@ -235,6 +236,7 @@ This page is the map of every document in the repository and the rules for keepi
 | [sessions/_template.md](sessions/_template.md) | Session note | Template |
 | [sessions/2026-12-30-plugin-packages.md](sessions/2026-12-30-plugin-packages.md) | Session note | ADR 0123 accepted; plugin packages of models, blocks and views in WebAssembly built, and a guide for authors (steps 1 to 4) |
 | [sessions/2026-12-31-plugin-processes-design.md](sessions/2026-12-31-plugin-processes-design.md) | Session note | ADR 0126 proposed: plugins that run a program |
+| [sessions/2027-01-02-agents-design.md](sessions/2027-01-02-agents-design.md) | Session note | ADR 0128 proposed: agents in typed equations |
 | [sessions/2027-01-01-loops-out-of-the-kernel.md](sessions/2027-01-01-loops-out-of-the-kernel.md) | Session note | ADR 0127 step 4: the solvers of algebraic loops |
 | [sessions/2027-01-01-steady-states.md](sessions/2027-01-01-steady-states.md) | Session note | ADR 0127 step 2: the method `steady` |
 | [sessions/2027-01-01-unknowns.md](sessions/2027-01-01-unknowns.md) | Session note | ADR 0127 step 1: unknowns for implicit equations |
