@@ -5,7 +5,7 @@ use crate::implicit::System;
 use crate::ode::OdeSystem;
 use simsandbox_core::block::{
     AccuracyClass, At, Block, BlockSpec, Changes, Derivatives, Equations, GeneratedCode, Lanes,
-    MethodLabels, MethodSpec, SpeedClass, StepContext, StepIo, Unknowns,
+    MethodLabels, MethodSpec, SpeedClass, StepContext, StepIo, Stepped, Unknowns,
 };
 use simsandbox_core::registry::MethodSettings;
 use simsandbox_core::table::RowsFrame;
@@ -294,9 +294,9 @@ impl ExplicitBlock {
             }
             kept.insert(rows.clone(), set);
         }
-        Ok(std::cell::Ref::map(self.by_rows.borrow(), |kept| {
-            &kept[&rows]
-        }))
+        let set = std::cell::Ref::map(self.by_rows.borrow(), |kept| &kept[&rows]);
+        set.at_step(self.set.step());
+        Ok(set)
     }
 
     /// Make each table that follows an input's rows hold those rows, by id
@@ -382,6 +382,7 @@ impl ExplicitBlock {
     /// their written order; then the outputs.
     fn step_with_tables(&mut self, ctx: StepContext, io: StepIo<'_>) -> Result<()> {
         let (t, p) = (ctx.t, io.params);
+        let after = self.set.take_step(ctx);
         self.follow(p, io.population_inputs, io.tables)?;
         // A new structure: an integrator learns it afresh.
         let versions: Vec<u64> = io.tables.iter().map(|t| t.version()).collect();
@@ -517,6 +518,7 @@ impl ExplicitBlock {
         }
         // Sides follow their cells (ADR 0085).
         self.set.refresh_sides(io.tables);
+        self.set.at_step(after);
         self.write_outputs(t + ctx.dt, io)
     }
 
@@ -759,6 +761,7 @@ impl Block for ExplicitBlock {
         if !self.set.tables.is_empty() {
             return self.step_with_tables(ctx, io);
         }
+        let after = self.set.take_step(ctx);
         if self.set.kind == Kind::Map {
             // All states update together from the current values.
             self.set
@@ -766,6 +769,7 @@ impl Block for ExplicitBlock {
             self.solved()?;
             io.state.copy_from_slice(&self.next);
         }
+        self.set.at_step(after);
         self.set
             .outputs(ctx.t + ctx.dt, io.state, io.inputs, io.params, io.outputs);
         self.solved()
@@ -782,6 +786,10 @@ impl Block for ExplicitBlock {
 
     fn as_unknowns(&self) -> Option<&dyn Unknowns> {
         self.set.as_unknowns()
+    }
+
+    fn as_stepped(&self) -> Option<&dyn Stepped> {
+        self.set.stepped()
     }
 
     /// Formulas can join a fused group (ADR 0051); maps step on their own.

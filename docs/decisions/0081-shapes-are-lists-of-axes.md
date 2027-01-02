@@ -1,6 +1,6 @@
 # 0081 — Shapes are lists of named axes
 
-- **Status:** Accepted (owner, 2026-11-07; stages 1 and 2 built 2026-11-08; stage 4's ports built with ADR 0079 stage 1b, 2026-11-08; stage 3 with [0086](0086-views-by-axis-roles-and-mesh-views.md), 2026-11-12; left: populations as tables, point 5's feature-space views)
+- **Status:** Accepted (owner, 2026-11-07; stages 1 and 2 built 2026-11-08; stage 4's ports built with ADR 0079 stage 1b, 2026-11-08; stage 3 with [0086](0086-views-by-axis-roles-and-mesh-views.md), 2026-11-12; left: populations as tables, by [0128](0128-agents-in-typed-equations.md), point 5's feature-space views)
 - **Date:** 2026-11-07
 - **Amends:** [ADR 0080](0080-named-axes.md) point 5 (ports of one or two axes), [ADR 0015](0015-pluggable-views.md) and [ADR 0024](0024-heat-map-axes-and-coordinates.md) (views of fields and their coordinates)
 - **Builds on:** [ADR 0080](0080-named-axes.md) (named axes in typed equations), [ADR 0079](0079-tables-of-members.md) (tables: axes whose length changes)

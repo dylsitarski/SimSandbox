@@ -79,11 +79,12 @@ fn the_function_table_is_the_parser_s_and_the_reference_s() {
     use simsandbox_eq::symbolic::{DD_AXIS, FUNCTIONS};
     use simsandbox_expr::{is_array_op, ARRAY_OPS};
     let mut table: Vec<&str> = FUNCTIONS.iter().map(|f| f.name).collect();
-    // Each name once, and `dd` followed by an axis's name as one entry.
+    // Each name once, but `normal`, a side's normal or a random number by
+    // its arguments; and `dd` followed by an axis's name as one entry.
     let n = table.len();
     table.sort_unstable();
     table.dedup();
-    assert_eq!(table.len(), n, "a function is listed twice");
+    assert_eq!(table.len() + 1, n, "a function is listed twice");
     let axis = table.iter().position(|n| *n == DD_AXIS).expect("dd<axis>");
     table.remove(axis);
     let mut ops: Vec<&str> = ARRAY_OPS.to_vec();

@@ -107,6 +107,7 @@ pub enum Func {
     Min,
     Max,
     Pow,
+    Mod,
 }
 
 impl Func {
@@ -134,6 +135,7 @@ impl Func {
         ("min", Func::Min),
         ("max", Func::Max),
         ("pow", Func::Pow),
+        ("mod", Func::Mod),
     ];
 
     pub fn by_name(name: &str) -> Option<Func> {
@@ -142,7 +144,7 @@ impl Func {
 
     pub fn arity(self) -> usize {
         match self {
-            Func::Atan2 | Func::Min | Func::Max | Func::Pow => 2,
+            Func::Atan2 | Func::Min | Func::Max | Func::Pow | Func::Mod => 2,
             _ => 1,
         }
     }
@@ -179,7 +181,22 @@ impl Func {
             Func::Min => a.min(b),
             Func::Max => a.max(b),
             Func::Pow => a.powf(b),
+            Func::Mod => modulo(a, b),
         }
+    }
+}
+
+/// What is left of `a` after whole times `b`: from 0 up to, never at,
+/// `|b|`, for a negative `a` too.
+pub fn modulo(a: f64, b: f64) -> f64 {
+    let (r, b) = (a % b, b.abs());
+    let r = if r < 0.0 { r + b } else { r };
+    // Just below 0 rounds to the whole of b, which is where 0 is; and a
+    // plain 0, whatever sign the remainder had.
+    if r == b || r == 0.0 {
+        0.0
+    } else {
+        r
     }
 }
 
@@ -196,8 +213,12 @@ pub fn is_reserved(name: &str) -> bool {
 pub const ARRAY_OPS: &[&str] = &[
     "lap", "sum", "mean", "minof", "maxof", "argminof", "argmaxof", "at", "spacing", "prev",
     "next", "on", "solve", "rcond", "id", "rows", "of", "dd", "from_end", "to_end", "corner",
-    "centre", "measure", "normal", "inner", "outer", "across", "boundary", "outflow",
+    "centre", "measure", "normal", "inner", "outer", "across", "boundary", "outflow", "uniform",
 ];
+
+/// Those that draw random numbers (ADR 0128), `uniform(sheep)`,
+/// `uniform()`; `normal(f, k, x, y)` is a side's normal.
+pub const DRAWS: &[&str] = &["uniform", "normal"];
 
 /// The most axes an array or an intermediate value has (ADR 0080).
 pub const MAX_AXES: usize = 8;
@@ -774,6 +795,10 @@ impl Parser {
                 }
                 if *self.peek() == Tok::Sym('(') && Func::by_name(&n).is_none() && is_array_op(&n) {
                     self.next();
+                    if *self.peek() == Tok::Sym(')') && DRAWS.contains(&n.as_str()) {
+                        self.next();
+                        return Ok(Ast::Apply(n, Vec::new(), col));
+                    }
                     let mut args = vec![self.compare()?];
                     while *self.peek() == Tok::Sym(',') {
                         self.next();

@@ -570,6 +570,8 @@ pub fn session_report(s: &Session) -> Value {
         "shown": s.flat.blocks.iter().map(|b| (b.name.clone(), json!(s.shown_ports(&b.name)))).collect::<serde_json::Map<_, _>>(),
         // How each block made from equations runs (ADR 0084, 0089).
         "code": code(s.sim_model(), &s.ids, |n| n.to_string()),
+        // Blocks for which another seed gives another run (ADR 0128).
+        "draws": draws(s.sim_model(), &s.ids, |n| n.to_string()),
         "filters": s.filters().iter().map(|f| f.name.clone()).collect::<Vec<_>>(),
         "views": s.file.controls.views.iter().map(|v| v.template.as_ref().map_or_else(|| v.type_name.clone(), |t| format!("template {t}"))).collect::<Vec<_>>(),
         // Views with an interface (ADR 0113): what each takes.
@@ -627,6 +629,24 @@ pub(crate) fn code(
             Some((full(name), Value::String(code)))
         })
         .collect()
+}
+
+/// The blocks that draw random numbers, by name as `full` gives it: with
+/// another seed their run is another (ADR 0128).
+pub(crate) fn draws(
+    model: &simsandbox_core::graph::Model,
+    ids: &std::collections::BTreeMap<String, simsandbox_core::graph::BlockId>,
+    full: impl Fn(&str) -> String,
+) -> Vec<String> {
+    ids.iter()
+        .filter(|(_, &id)| model.block(id).is_ok_and(draws_random))
+        .map(|(name, _)| full(name))
+        .collect()
+}
+
+/// Whether a block draws random numbers.
+pub(crate) fn draws_random(b: &dyn simsandbox_core::block::Block) -> bool {
+    b.as_stepped().is_some_and(|s| s.draws())
 }
 
 /// The fields views and probes can take: grids, point sets and rows.
@@ -701,7 +721,8 @@ mod tests {
             assert!(arrays.iter().any(|n| n == name), "{name}");
         }
         assert!(arrays.iter().any(|n| n == simsandbox_eq::symbolic::DD_AXIS));
-        assert_eq!(arrays.len(), simsandbox_expr::ARRAY_OPS.len() + 1);
+        // And `dd<axis>`, and `normal` the draw beside a side's.
+        assert_eq!(arrays.len(), simsandbox_expr::ARRAY_OPS.len() + 2);
         for f in typed["functions"]["of_arrays"].as_array().unwrap() {
             for key in ["signature", "gives", "unit"] {
                 assert!(f[key].as_str().is_some_and(|s| !s.is_empty()), "{f}");
@@ -749,6 +770,19 @@ mod tests {
         let rod = check(text("Typed heat equation"), &r);
         assert_eq!(rod["code"]["rod"], "interpreted");
         assert_eq!(ok["code"], json!({}), "Lorenz is built in");
+        // What draws random numbers, here and on the card.
+        assert_eq!(ok["draws"], json!([]));
+        let grazing = check(text("Sheep grazing"), &r);
+        assert_eq!(grazing["draws"], json!(["sheep"]));
+        let walk = r#"{"format": 1, "blocks": [
+            {"name": "calm", "type": "eq.equations", "equations": ["x[n+1] = x + dt"]},
+            {"name": "walk", "type": "eq.equations", "equations": ["x[n+1] = x + normal()"]}]}"#;
+        let checked = check(walk, &r);
+        assert_eq!(checked["draws"], json!(["walk"]), "{checked}");
+        let s = crate::session::Session::load("walk", walk, &r).unwrap();
+        let card = crate::card::card(&s, &|_| None);
+        let says = "Draws random numbers: another seed gives another run.";
+        assert_eq!(crate::card::markdown(&card).matches(says).count(), 1);
     }
 
     #[test]

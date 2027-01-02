@@ -21,7 +21,7 @@
 
 use crate::update::Update;
 use simsandbox_core::block::{
-    Block, BlockSpec, Domain, MethodSpec, ParamSpec, PortSpec, Shape, StepContext, StepIo,
+    Block, BlockSpec, Domain, MethodSpec, ParamSpec, PortSpec, Shape, StepContext, StepIo, Stepped,
     TimeSemantics,
 };
 use simsandbox_core::random::Draws;
@@ -237,7 +237,24 @@ impl Grazers {
     }
 }
 
+/// Each step has its context; outputs draw nothing.
+impl Stepped for Grazers {
+    fn before(&self, _next: StepContext) {}
+
+    fn reads_dt(&self) -> bool {
+        false
+    }
+
+    fn draws(&self) -> bool {
+        true
+    }
+}
+
 impl Block for Grazers {
+    fn as_stepped(&self) -> Option<&dyn Stepped> {
+        Some(self)
+    }
+
     fn spec(&self) -> &BlockSpec {
         &self.spec
     }

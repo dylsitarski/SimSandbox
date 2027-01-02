@@ -266,5 +266,6 @@ are dimensionless. Connections need the same unit on both ends: put a
 units.convert block between different ones (e.g. mm to m).
 t is time. Operators: + - * / ^ and parentheses; write 2*x, not 2x.
 Functions: sin cos tan asin acos atan atan2 sinh cosh tanh exp ln log10
-sqrt abs sign floor ceil min max pow. pi is 3.14159…
+sqrt abs sign floor ceil min max pow mod. pi is 3.14159…
+In a map (x[n+1] = …): dt is the step; uniform() and normal() are random.
 Lines starting with # are comments.";

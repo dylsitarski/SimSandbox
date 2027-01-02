@@ -58,6 +58,8 @@ pub(super) enum Function {
     Outer,
     Across,
     Boundary,
+    // Random numbers (`draws.rs`); `Normal` too, by its arguments.
+    Uniform,
 }
 
 impl Function {
@@ -95,6 +97,7 @@ impl Function {
             "outer" => Outer,
             "across" => Across,
             "boundary" => Boundary,
+            "uniform" => Uniform,
             _ => {
                 let axis = name
                     .strip_prefix("dd")
@@ -290,6 +293,19 @@ pub const FUNCTIONS: &[FunctionInfo] = &[
         "Component k of each side's unit normal, outward from its inner cell",
         "None; the coordinates need one unit",
     ),
+    // Random numbers.
+    info(
+        "uniform",
+        "uniform(tbl)",
+        "In maps, rules and starting values: a random number from 0 to 1 for each row at each step; uniform(x, y) for each cell, uniform() one",
+        "None",
+    ),
+    info(
+        "normal",
+        "normal(tbl)",
+        "As uniform, normally distributed: mean 0, variance 1",
+        "None",
+    ),
     info(
         "inner",
         "inner(u, f)",
@@ -315,6 +331,11 @@ pub const FUNCTIONS: &[FunctionInfo] = &[
         "None",
     ),
 ];
+
+/// Why a draw was met after they were all named: it stands where none may
+/// ([`super::draws`]).
+pub(super) const NO_DRAW: &str =
+    "no random numbers are drawn here: draw one in a line of its own (r = uniform()) and use r";
 
 /// A mistake with its column.
 pub(super) type Fail = (usize, String);

@@ -45,6 +45,7 @@
 
 mod axes;
 mod declare;
+mod draws;
 mod evaluate;
 mod explicit;
 mod functions;
@@ -175,6 +176,8 @@ pub struct EquationSet {
     /// program computing their conditions and new rows' values.
     rules: Vec<RuleRun>,
     rules_program: Option<Program>,
+    /// Its random numbers and `dt` (ADR 0128).
+    per_step: draws::PerStep,
     /// What finds its unknowns (ADR 0127), if it has any.
     unknowns: Option<unknowns::Unknowns>,
     /// Each input in declaration order: its values' number as compiled,
@@ -368,6 +371,8 @@ struct Layout {
     /// The states the block keeps in its fixed state, first; those over a
     /// table's rows (ADR 0079) follow, kept in its tables.
     fixed: usize,
+    /// The block's inputs, the tables' ids and places, and what it takes
+    /// from the step (`EquationSet::per_step`).
     inputs: usize,
     params: usize,
     /// The outputs after the states: from here, this many registers.

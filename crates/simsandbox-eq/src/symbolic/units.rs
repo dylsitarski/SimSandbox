@@ -1,7 +1,7 @@
 //! Units (ADR 0045): every quantity's unit, and each equation balanced.
 
 use super::declare::Declared;
-use super::functions::{grids, linear, meshes, reduce, tables, Function};
+use super::functions::{grids, linear, meshes, reduce, tables, Function, NO_DRAW};
 use super::shaped::{Arrays, Shaped};
 use super::shapes::number;
 use super::statements::{definition_error, EdgeKind, Lhs};
@@ -24,6 +24,8 @@ pub(super) struct Units<'a> {
     found: std::collections::HashMap<String, Unit>,
     /// The unit of `t`.
     pub(super) time: Unit,
+    /// Whether `dt` is the block's step, in the unit of `t`.
+    step: bool,
     /// Each axis's dimension.
     pub(super) axis_dims: Vec<Dim>,
 }
@@ -39,7 +41,7 @@ impl Units<'_> {
 
     /// The unit of `name`: dimensionless if it has none.
     pub(super) fn of(&self, name: &str) -> Unit {
-        if name == "t" {
+        if name == "t" || self.step && name == "dt" {
             self.time
         } else {
             self.get(name).unwrap_or(Unit::DIMENSIONLESS)
@@ -91,6 +93,10 @@ impl ArrayDims<'_> {
     /// The dimension of `name` applied to `args` (each with its own).
     fn apply(&self, name: &str, args: &[(&Ast, Dim)], col: usize) -> DimResult {
         use Function::*;
+        let written: Vec<Ast> = args.iter().map(|a| a.0.clone()).collect();
+        if super::draws::is_draw(name, &written) {
+            return Err((col, NO_DRAW.into()));
+        }
         let d = Self::first(args);
         match Function::by_name(name).expect("the parser calls only array functions") {
             Lap => grids::lap_dim(self, args, col),
@@ -121,6 +127,7 @@ impl ArrayDims<'_> {
             Boundary => Ok(d),
             Measure => meshes::measure_dim(self, args, col),
             Normal => meshes::normal_dim(self, args, col),
+            Uniform => unreachable!("a draw"),
         }
     }
 }
@@ -286,6 +293,7 @@ pub(super) fn units<'a>(d: &'a Declared, s: &Shaped) -> Result<Units<'a>> {
         } else {
             Unit::DIMENSIONLESS
         },
+        step: s.reads_dt,
         axis_dims: Vec::new(),
     };
     // The parameter a state or a search starts from is in its unit.
@@ -334,7 +342,7 @@ pub(super) fn units<'a>(d: &'a Declared, s: &Shaped) -> Result<Units<'a>> {
             continue;
         }
         let of = |m: &str| {
-            if m == "t" {
+            if m == "t" || s.reads_dt && m == "dt" {
                 units.time.dim.0
             } else {
                 units.get(m).map_or(NO_DIM, |u| u.dim.0)

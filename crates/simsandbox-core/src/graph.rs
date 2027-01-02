@@ -50,6 +50,8 @@ pub struct Model {
     pub(crate) streams: Vec<Option<u64>>,
     /// Parts of the model activated by signals (ADR 0088).
     pub(crate) activations: Vec<Activation>,
+    /// The step the run will take, if known ([`Model::set_step`]).
+    pub(crate) step: f64,
 }
 
 /// When an activated part acts on its `activate` signal (ADR 0088): the
@@ -150,6 +152,7 @@ impl Default for Model {
             clock_of: Vec::new(),
             streams: Vec::new(),
             activations: Vec::new(),
+            step: f64::NAN,
         }
     }
 }
@@ -167,6 +170,14 @@ impl Model {
 
     pub fn seed(&self) -> u64 {
         self.seed
+    }
+
+    /// The `dt` that [`Simulator::step`](crate::sim::Simulator::step) will
+    /// be given, for blocks that read it before the first step
+    /// ([`Stepped`](crate::block::Stepped)): it is not a number there if
+    /// never set. With clocks, each has its own.
+    pub fn set_step(&mut self, dt: f64) {
+        self.step = dt;
     }
 
     /// Step blocks on several clocks (ADR 0066 step 4b): `clock_of` gives

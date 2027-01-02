@@ -5,7 +5,7 @@
 use simsandbox_expr::{Func, OpKind, PhaseView};
 
 /// Every function, by its code for [`host_call`].
-pub const FUNCS: [Func; 21] = [
+pub const FUNCS: [Func; 22] = [
     Func::Sin,
     Func::Cos,
     Func::Tan,
@@ -27,6 +27,7 @@ pub const FUNCS: [Func; 21] = [
     Func::Min,
     Func::Max,
     Func::Pow,
+    Func::Mod,
 ];
 
 /// The code [`host_call`] takes for `x^y`.

@@ -177,7 +177,7 @@ pub fn dimension_with(
                     d.map(|e| e / 2)
                 }
                 Func::Abs | Func::Floor | Func::Ceil => dimension_with(&args[0], of, apply)?,
-                Func::Min | Func::Max | Func::Atan2 => {
+                Func::Min | Func::Max | Func::Atan2 | Func::Mod => {
                     let (da, db) = (
                         dimension_with(&args[0], of, apply)?,
                         dimension_with(&args[1], of, apply)?,

@@ -2799,6 +2799,7 @@ impl ModelFile {
                 .seed
                 .unwrap_or(simsandbox_core::graph::DEFAULT_SEED),
         );
+        model.set_step(self.run.dt);
         model.set_loop_solver(match self.run.loops.as_deref() {
             None => registry.loop_solvers().first().cloned(),
             Some(simsandbox_core::loops::REFUSE) => None,

@@ -1,7 +1,7 @@
 //! Which axes an expression is over: the checks before lowering, and the
 //! helpers for grids, cells and meshes they use.
 
-use super::functions::{grids, linear, meshes, reduce, tables, Check, Function};
+use super::functions::{grids, linear, meshes, reduce, tables, Check, Function, NO_DRAW};
 use super::Axis;
 use simsandbox_expr::{ArrayOp, Ast, Edge, Expr, Line as GridLine, MAX_AXES};
 /// The variables `e` reads, edge values of its stencils included.
@@ -152,6 +152,9 @@ pub(super) fn axes_of(
         }
         Ast::Apply(name, args, col) => (name, args, *col),
     };
+    if super::draws::is_draw(name, args) {
+        return Err((col, NO_DRAW.into()));
+    }
     // The parser makes calls only of array functions, each with an
     // argument; a call without one is a split's or merge's transfer
     // (`share`), which is never a quantity's value. Refused here, the
@@ -192,6 +195,7 @@ pub(super) fn axes_of(
         Normal => meshes::expansion_axes(&c, meshes::normal_expansion),
         Inner | Outer | Across => meshes::sides_axes(&c, false),
         Boundary => meshes::sides_axes(&c, true),
+        Uniform => unreachable!("a draw"),
     }
 }
 

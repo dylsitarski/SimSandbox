@@ -1,10 +1,10 @@
 # 0128 — Agents in typed equations: draws, the grid under a row, neighbours
 
-- **Status:** Proposed (2027-01-02); nothing is built
+- **Status:** Accepted (owner, 2027-01-02: all five recommendations, with agents acting in turn as a planned step); step 1 built 2027-01-02
 - **Date:** 2027-01-02
-- **Resolves, when accepted:** [Q26](../open-questions.md) (typed agent rules)
+- **Resolves:** [Q26](../open-questions.md) (typed agent rules)
 - **Builds on:** [ADR 0079](0079-tables-of-members.md) (tables; this is its stage 5), [ADR 0070](0070-studies-are-blocks.md) point 5 (an agent type is a model whose states are a table's columns), [ADR 0034](0034-agent-domain.md) (draws by place, update orders), [ADR 0085](0085-meshes-are-tables-of-cells.md) (rows that join rows)
-- **Would amend:** ADR 0034 (the `update` setting, populations as a shape of their own), ADR 0079 (`split` on any table; `sumover`), [ADR 0081](0081-shapes-are-lists-of-axes.md) stage 4 (finished by this)
+- **Amends:** ADR 0034 (the `update` setting, populations as a shape of their own), ADR 0079 (`split` on any table; `sumover`), [ADR 0081](0081-shapes-are-lists-of-axes.md) stage 4 (finished by this)
 
 ## Context
 
@@ -159,17 +159,19 @@ Each step ends with tests, docs and a push.
 2. **Agents on grids:** points 3 and 4, and 9. The grazing model typed. Tests: each test `agents.grazers` has now; the herd's mean against the built-in type at a step of 0.0125 s, where the delay no longer shows, within the statistical error; grass lost equal to grass eaten.
 3. **Populations out** (point 8), which finishes ADR 0081.
 4. **Neighbours** (points 5 and 6), with an example. Tests: pairs against comparing all with all, wrapped and not; an infection in a well-mixed crowd against its equation; flocks turned and shifted give turned and shifted runs within rounding.
-5. **`activate` on a study over rows** ([ADR 0088](0088-activation.md)), refused today.
+5. **Agents acting in turn:** lines marked to run one agent at a time, in an order the model names (random, oldest first, by a value), each seeing what those before it did. For models where that is the point: moving into what is free, trading, copying neighbours. Everything else in a step happens at once. Its syntax is settled then, in an amendment here. Test: Schelling's model of segregation, which needs neighbours too.
+6. **`activate` on a study over rows** ([ADR 0088](0088-activation.md)), refused today.
 
 ## Left out
 
 - **Noise in rates** (point 1): an ADR of its own when a model needs it.
 - **Continuous states and maps in one block**, refused today. Agents that move smoothly and draw at random are maps with `dt`, or two blocks.
 - **Agents made of several blocks** (ADR 0070 point 5).
-- **Agents that act strictly one after another,** each seeing what the one before did (Schelling's model in its usual form). Everything in a step here happens at once.
 - **Walls and obstacles** beyond what conditions can write.
 
-## For the owner to decide
+## Decided by the owner
+
+All five as recommended, 2027-01-02, and agents acting in turn added to the order of work: the measurement above shows that order does not matter for grazing, not that it never does.
 
 1. **Agents as equations over rows** (point 7's form), not a rule language. *Recommended.*
 2. **Drop the `update` setting** and have competition written out (point 6). It was your choice in ADR 0034; it has changed nothing measurable since. *Recommended.*
@@ -185,3 +187,16 @@ Each step ends with tests, docs and a push.
 - Files with `agents.grazers` no longer open until rewritten.
 
 **Concepts added or removed** ([concept list](../architecture/overview.md#concepts)): none added: agents are **Members**. Removed: populations as a shape of their own, and the update order.
+
+## As built
+
+**Step 1, draws, `dt` and `mod` (2027-01-02),** as proposed. What was settled on the way:
+- **The kernel** has a new optional capability, `Stepped` ([block contract](../architecture/block-contract.md)): the kernel tells a block which step its evaluations outside `do_step` are for. No signature of `Block` changed.
+- **A draw is a quantity of its own** under a name no one can write (`symbolic/draws.rs`), filled in with the inputs, so derivatives, machine code and sparsity need nothing new.
+- **Its place:** a rule has no left side, so its draws count by what it does to which table, and which of those it is ("remove sheep 1"). A starting value's line is its own, apart from the state's equation.
+- **Starting values** that draw are those of arrays and rows; a single state starts from its parameter `x0`, as before.
+- **`dt` undeclared in rates and in blocks without states is refused,** with the line to write. Left as a parameter of value 1 it would be the step in one block and not in the next.
+- **A new length of step** acts at once: outputs that read `dt` are computed again before the step.
+- `mod(a, b)` is never `b` either: just below 0, where the sum would round to `b`, it is 0.
+- `check` lists the blocks that draw (`draws`), the card and the Overview say it.
+- **Tests** (`simsandbox-eq/tests/draws.rs`): moments and correlations of 12 sets of 100 000 draws; `<r^2> = 4*D*t` and the fourth moment for 20 000 walkers at two steps; rewinds, restarts and replicates to the same bits with births and deaths; other lines edited, moved and removed; listed instants; each refusal.

@@ -868,6 +868,9 @@ pub trait Block: Send {
     fn as_steady(&self) -> Option<&dyn Steady> {
         None
     }
+    fn as_stepped(&self) -> Option<&dyn Stepped> {
+        None
+    }
     fn as_derivatives(&self) -> Option<&dyn Derivatives> {
         None
     }
@@ -943,6 +946,23 @@ pub trait Unknowns {
     /// Parameters, by place, with the values with which the first search
     /// would start from `outputs`, where there are any.
     fn start_params(&self, outputs: &[f64]) -> Vec<(usize, f64)>;
+}
+
+/// Capability: what the Block gives depends on which step comes next, for
+/// it draws random numbers or reads the step's length (ADR 0128).
+/// `do_step` has its [`StepContext`]; `init`, `init_tables` and
+/// `compute_outputs` are for the step told here.
+pub trait Stepped {
+    /// Evaluations outside `do_step` are for the step `next` from now on.
+    /// The kernel tells before the Block starts, after a rewind, and before
+    /// each `do_step`, for the outputs that one writes: there `next` is the
+    /// step after it.
+    fn before(&self, next: StepContext);
+    /// Whether what it gives outside `do_step` reads the step's length: its
+    /// outputs are computed again where that changes.
+    fn reads_dt(&self) -> bool;
+    /// Whether it draws random numbers: another seed then gives another run.
+    fn draws(&self) -> bool;
 }
 
 /// Capability: the Block gives where a system comes to rest, with its

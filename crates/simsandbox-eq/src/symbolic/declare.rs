@@ -3,12 +3,14 @@
 //! their units and axes as written, its equations, edges and rules.
 
 use super::axes::{check_starts, read_axes};
+use super::draws::{self, DrawDecl};
 use super::rules::RuleLine;
 use super::shapes::{cells_of, Shapes};
 use super::starts::{quoted_file, read_starts, StartCsv, Starts};
 use super::statements::{
     as_read, column_of, definition_error, is_name, name_and_unit, read_edges, read_unit,
-    split_dims, split_top, EdgeLine, EquationLine, Implicit, Lhs, Line, Statement, Written,
+    split_dims, split_top, EdgeKind, EdgeLine, EquationLine, Implicit, Lhs, Line, Statement,
+    Written,
 };
 use super::{element_name, Axis, Kind};
 use simsandbox_core::units::Unit;
@@ -90,6 +92,12 @@ pub(super) struct Declared {
     pub(super) array_params: Vec<ArrayParam>,
     pub(super) edges: Vec<EdgeLine>,
     pub(super) rules: Vec<RuleLine>,
+    /// The random numbers its equations and rules draw (ADR 0128), named
+    /// there by their quantities.
+    pub(super) draws: Vec<DrawDecl>,
+    /// Whether `dt` is the block's step: in maps and rules, unless a line
+    /// declares a `dt` of its own.
+    pub(super) steps: bool,
 }
 
 impl Declared {
@@ -724,10 +732,10 @@ pub(super) fn declare(
         input_params,
         states: state_lines,
         unknowns: unknown_lines,
-        arrays,
+        mut arrays,
         array_params,
         edges,
-        rules,
+        mut rules,
         rates,
         equations: sides,
         ..
@@ -741,15 +749,16 @@ pub(super) fn declare(
             .any(|s| matches!(&s.1.lhs, Some(Lhs::State(m) | Lhs::Map(m)) if m == n))
             || state_lines.iter().any(|s| s.0 == n)
     };
-    let (equations, implicit) = parse_equations(kind, &sides, !unknown_lines.is_empty(), &|n| {
-        unknown_lines.iter().any(|u| u.0 == n)
-            || is_state(n)
-            || n == "t"
-            || inputs.iter().any(|i| i == n)
-            || params.iter().any(|p| p.0 == n)
-            || array_params.iter().any(|a| a.name == n)
-            || axes.contains(&n)
-    })?;
+    let (mut equations, implicit) =
+        parse_equations(kind, &sides, !unknown_lines.is_empty(), &|n| {
+            unknown_lines.iter().any(|u| u.0 == n)
+                || is_state(n)
+                || n == "t"
+                || inputs.iter().any(|i| i == n)
+                || params.iter().any(|p| p.0 == n)
+                || array_params.iter().any(|a| a.name == n)
+                || axes.contains(&n)
+        })?;
     let mut unknowns = Vec::new();
     for (name, line, from) in unknown_lines {
         let clash = equations
@@ -839,6 +848,26 @@ pub(super) fn declare(
         });
     }
     units_from_rates(&rates, &mut units)?;
+    let own_dt = [&states, &defined, &inputs]
+        .into_iter()
+        .any(|names| names.iter().any(|n| n == "dt"))
+        || params.iter().any(|p| p.0 == "dt")
+        || array_params.iter().any(|a| a.name == "dt")
+        || axes.contains(&"dt");
+    let steps = !own_dt && (kind == Kind::Map || !rules.is_empty());
+    if kind != Kind::Map && !own_dt {
+        no_dt(kind, &equations, &implicit, &unknowns)?;
+    }
+    let draws = name_draws(
+        kind,
+        &grid,
+        &mut equations,
+        &implicit,
+        &unknowns,
+        &edges,
+        &mut rules,
+        &mut arrays,
+    )?;
     Ok(Declared {
         grid,
         start_rows,
@@ -859,5 +888,114 @@ pub(super) fn declare(
         array_params,
         edges,
         rules,
+        draws,
+        steps,
     })
+}
+
+/// `dt`, where no line declares it, is the step of maps and rules: rates
+/// and formulas have none, and it is not a parameter like another
+/// undeclared name, which would be 1 (ADR 0128).
+fn no_dt(
+    kind: Kind,
+    equations: &[Line],
+    implicit: &[Implicit],
+    unknowns: &[UnknownDecl],
+) -> Result<()> {
+    let what = match kind {
+        Kind::Continuous => "a block with rates (dx/dt)",
+        _ => "a block without states",
+    };
+    let mut all: Vec<(usize, usize, &Ast)> = Vec::new();
+    all.extend(equations.iter().map(|l| (l.number, l.offset, &l.ast)));
+    for i in implicit {
+        all.extend(i.sides.iter().map(|(ast, at)| (i.number, *at, ast)));
+    }
+    for u in unknowns {
+        all.extend(u.from.iter().map(|(ast, col)| (u.line, col - 1, ast)));
+    }
+    for (line, offset, ast) in all {
+        if let Some((_, c)) = ast.names().iter().find(|n| n.0 == "dt") {
+            return Err(definition_error(
+                line,
+                offset + c,
+                format!(
+                    "'dt' is the step of maps (x[n+1] = …) and of rules, and the equations of \
+                     {what} do not see it; for a value of your own declare it: 'param dt = 1'"
+                ),
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// The random numbers the lines draw, each named where it stands (ADR
+/// 0128 point 1): in the equations of maps and in their rules.
+#[allow(clippy::too_many_arguments)]
+fn name_draws(
+    kind: Kind,
+    grid: &[Axis],
+    equations: &mut [Line],
+    implicit: &[Implicit],
+    unknowns: &[UnknownDecl],
+    edges: &[EdgeLine],
+    rules: &mut [RuleLine],
+    shapes: &mut Shapes,
+) -> Result<Vec<DrawDecl>> {
+    let why = match kind {
+        Kind::Map => "random numbers are not drawn here: draw them in a line above (r = uniform()) and use r",
+        Kind::Continuous => "a block with rates (dx/dt) draws random numbers only for starting values: noise in a rate needs a method of its own; draw in a block of maps (x[n+1] = …) and connect it",
+        Kind::Formulas => "a block without states does not draw random numbers: draw them in a block of maps (x[n+1] = …) and connect it",
+    };
+    let none = |ast: &Ast, line: usize, offset: usize| {
+        draws::refuse(ast, why).map_err(|(c, m)| definition_error(line, offset + c, m))
+    };
+    for a in grid {
+        none(&a.lo, a.line, 0)?;
+        none(&a.hi, a.line, 0)?;
+    }
+    for i in implicit {
+        for (ast, at) in &i.sides {
+            none(ast, i.number, *at)?;
+        }
+    }
+    for u in unknowns {
+        if let Some((ast, col)) = &u.from {
+            none(ast, u.line, col - 1)?;
+        }
+    }
+    for e in edges {
+        if let EdgeKind::Value(ast) | EdgeKind::Gradient(ast) = &e.kind {
+            none(ast, e.line, e.column - 1)?;
+        }
+    }
+    let mut out = Vec::new();
+    for l in equations {
+        if kind != Kind::Map {
+            none(&l.ast, l.number, l.offset)?;
+            continue;
+        }
+        let (Lhs::State(n) | Lhs::Map(n) | Lhs::Defined(n)) = &l.lhs;
+        draws::name(&mut l.ast, n, grid, &mut out, shapes)
+            .map_err(|(c, m)| definition_error(l.number, l.offset + c, m))?;
+    }
+    // A rule by what it does to which table, and which of those it is.
+    let mut seen: Vec<String> = Vec::new();
+    for r in rules {
+        let what = format!("{:?} {}", r.kind, r.table).to_lowercase();
+        let which = seen.iter().filter(|s| **s == what).count() + 1;
+        let line = format!("{what} {which}");
+        seen.push(what);
+        let given = r.add.iter_mut().flat_map(|a| &mut a.1);
+        let values = given.map(|(_, ast, col)| (ast, *col));
+        for (ast, col) in std::iter::once((&mut r.cond, r.cond_column)).chain(values) {
+            if kind != Kind::Map {
+                none(ast, r.line, col - 1)?;
+                continue;
+            }
+            draws::name(ast, &line, grid, &mut out, shapes)
+                .map_err(|(c, m)| definition_error(r.line, col + c - 1, m))?;
+        }
+    }
+    Ok(out)
 }

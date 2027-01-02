@@ -3,6 +3,7 @@
 //! and tables, and the parameters found.
 
 use super::declare::{axis_names, row_table, Declared, UnknownDecl};
+use super::draws::{self, DrawDecl};
 use super::rules::{check_rules, CheckedRule, RuleLine};
 use super::shapes::{axes_of, cells_of, union, Shapes};
 use super::statements::{definition_error, EdgeKind, Implicit, Lhs};
@@ -64,6 +65,12 @@ pub(super) struct Shaped<'a> {
     pub(super) followed: Vec<bool>,
     /// Array states' initial values, in the order of their `state` lines.
     pub(super) inits: Vec<Init>,
+    /// The draws the equations and rules make, then the initial values'
+    /// ([`Shaped::draws`] gives all).
+    line_draws: &'a [DrawDecl],
+    init_draws: Vec<DrawDecl>,
+    /// Whether some line reads `dt`, the block's step.
+    pub(super) reads_dt: bool,
     /// The parameters: the declared ones, every other name in order of
     /// first use, then the scalar states' initial values.
     pub(super) params: Vec<String>,
@@ -83,6 +90,13 @@ pub(super) struct Shaped<'a> {
     /// For each starting mesh, its points' table (by axis) and the
     /// column, among that table's states, of each coordinate it sets.
     pub(super) mesh_coords: Vec<(usize, Vec<usize>)>,
+}
+
+impl Shaped<'_> {
+    /// Every draw (ADR 0128).
+    pub(super) fn draws(&self) -> impl Iterator<Item = &DrawDecl> {
+        self.line_draws.iter().chain(&self.init_draws)
+    }
 }
 
 /// Each defined quantity's axes (ADR 0080): those its right side uses,
@@ -329,13 +343,17 @@ fn check_tables(d: &Declared, arrays: &Arrays) -> Result<Vec<bool>> {
     Ok(followed)
 }
 
-/// Array states' initial values, parsed.
-fn read_inits(d: &Declared) -> Result<Vec<Init>> {
+/// Array states' initial values, parsed, and their draws.
+fn read_inits(d: &Declared, shapes: &mut Shapes) -> Result<(Vec<Init>, Vec<DrawDecl>)> {
     let mut inits = Vec::new();
+    let mut drawn = Vec::new();
     for s in &d.state_decls {
         if let Some((src, number, col)) = &s.init {
-            let ast =
+            let mut ast =
                 parse(src).map_err(|e| definition_error(*number, col + e.column - 1, e.message))?;
+            let line = format!("start {}", s.name);
+            draws::name(&mut ast, &line, &d.grid, &mut drawn, shapes)
+                .map_err(|(c, m)| definition_error(*number, col + c - 1, m))?;
             inits.push(Init {
                 state: s.state,
                 name: s.name.clone(),
@@ -345,7 +363,7 @@ fn read_inits(d: &Declared) -> Result<Vec<Init>> {
             });
         }
     }
-    Ok(inits)
+    Ok((inits, drawn))
 }
 
 /// Each edge is an end of an array along one of its axes, given once.
@@ -410,8 +428,12 @@ fn is_transfer(r: &RuleLine, ast: &Ast) -> bool {
 }
 
 /// The parameters: the declared ones, then every other name in order of
-/// first use.
-fn parameters(d: &Declared, inits: &[Init]) -> Result<Vec<String>> {
+/// first use; and whether `dt` is used, being the block's step.
+fn parameters(
+    d: &Declared,
+    drawn: &dyn Fn(&str) -> bool,
+    inits: &[Init],
+) -> Result<(Vec<String>, bool)> {
     let known = |n: &str| {
         n == "t"
             || d.array_params.iter().any(|a| a.name == n)
@@ -419,7 +441,9 @@ fn parameters(d: &Declared, inits: &[Init]) -> Result<Vec<String>> {
             || d.defined.iter().any(|s| s == n)
             || d.inputs.iter().any(|s| s == n)
             || d.grid.iter().any(|a| a.name == n)
+            || drawn(n)
     };
+    let mut reads_dt = false;
     let mut params: Vec<String> = Vec::new();
     for (n, _, number) in &d.params {
         if known(n) {
@@ -449,12 +473,17 @@ fn parameters(d: &Declared, inits: &[Init]) -> Result<Vec<String>> {
     }
     for ast in used {
         for (n, _) in ast.names() {
-            if !known(&n) && !params.contains(&n) {
+            if known(&n) || params.contains(&n) {
+                continue;
+            }
+            if n == "dt" && d.steps {
+                reads_dt = true;
+            } else {
                 params.push(n);
             }
         }
     }
-    Ok(params)
+    Ok((params, reads_dt))
 }
 
 /// An expression is written with the names `allowed` only.
@@ -478,7 +507,13 @@ fn only(
 /// What each expression outside the equations may use: a grid's ends,
 /// the initial values (over their state's axes) and the edge values;
 /// and a map's equations and rules do not use `n`.
-fn check_uses(d: &Declared, arrays: &Arrays, inits: &[Init], params: &[String]) -> Result<()> {
+fn check_uses(
+    d: &Declared,
+    arrays: &Arrays,
+    inits: &[Init],
+    drawn: &[DrawDecl],
+    params: &[String],
+) -> Result<()> {
     let axes = axis_names(&d.grid);
     let is_param = |n: &str| params.iter().any(|p| p == n);
     for a in &d.grid {
@@ -517,6 +552,8 @@ fn check_uses(d: &Declared, arrays: &Arrays, inits: &[Init], params: &[String]) 
             // And a starting mesh's coordinates (ADR 0085 step 3).
             &|n| {
                 is_param(n)
+                    || d.steps && n == "dt"
+                    || drawn.iter().any(|x| x.name == n)
                     || axes.contains(&n)
                     || d.array_params.iter().any(|a| a.name == n)
                     || d.starts.specs.values().any(|(m, _)| m.names().iter().any(|c| c == n))
@@ -623,16 +660,17 @@ fn initial_params(d: &Declared, arrays: &Arrays, params: &mut Vec<String>) -> Ve
 
 /// Find every quantity's axes and check the definition against them.
 pub(super) fn shape(d: &Declared) -> Result<Shaped<'_>> {
-    let arrays = Arrays {
+    let mut arrays = Arrays {
         grid: &d.grid,
         shapes: all_shapes(d),
     };
     check_equations(d, &arrays)?;
     let followed = check_tables(d, &arrays)?;
-    let inits = read_inits(d)?;
+    let (inits, init_draws) = read_inits(d, &mut arrays.shapes)?;
+    let drawn = |n: &str| d.draws.iter().chain(&init_draws).any(|x| x.name == n);
     check_edges(d, &arrays)?;
-    let mut params = parameters(d, &inits)?;
-    check_uses(d, &arrays, &inits, &params)?;
+    let (mut params, reads_dt) = parameters(d, &drawn, &inits)?;
+    check_uses(d, &arrays, &inits, &init_draws, &params)?;
     let mesh_coords = mesh_coords(d, &arrays)?;
     let (rules, refined) = check_rules(d, &arrays, &inits)?;
     let over = check_unknowns(d, &arrays)?;
@@ -646,6 +684,9 @@ pub(super) fn shape(d: &Declared) -> Result<Shaped<'_>> {
         arrays,
         followed,
         inits,
+        line_draws: &d.draws,
+        init_draws,
+        reads_dt,
         params,
         initial,
         searches,

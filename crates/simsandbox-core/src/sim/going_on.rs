@@ -17,6 +17,8 @@ pub struct Point {
     pub t: f64,
     /// Steps taken.
     pub step: u64,
+    /// The step's length without clocks; not a number if not known.
+    pub dt: f64,
     /// With several clocks: each one's time and steps.
     pub clocks: Vec<(f64, u128)>,
     /// The clocks themselves, to compare; empty if not known.
@@ -154,6 +156,7 @@ impl Simulator {
         Ok(Point {
             t: self.t,
             step: self.step,
+            dt: self.dt,
             clocks: clocks.zip(self.clock_taken.iter().copied()).collect(),
             defined: self.model.clocks.clone(),
             blocks,
@@ -197,6 +200,11 @@ impl Simulator {
         let fail = |e: SimError| e.to_string();
         let mut out = WentOn::default();
         let n = self.model.blocks.len();
+        // A step of another length is another `dt` for what reads it.
+        if self.dt.is_nan() {
+            self.dt = at.dt;
+        }
+        let other_step = !at.dt.is_nan() && at.dt != self.dt;
         let mut snap = Snapshot {
             t: at.t,
             step: at.step,
@@ -258,7 +266,7 @@ impl Simulator {
                     && (0..values.len())
                         .filter(|i| !driven.contains(i))
                         .all(|i| was.params[i].to_bits() == values[i].to_bits()));
-            changed[b] = !(same && same_values);
+            changed[b] = !(same && same_values) || other_step && self.reads_dt(b);
             starts[b] = !keep.started.is_empty();
             if starts[b] {
                 self.start_here(b, at, Some(&keep), &mut snap)

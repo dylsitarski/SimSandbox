@@ -10,7 +10,8 @@ use simsandbox_expr::Edge;
 
 /// The registers of a block's programs: what [`registers`] establishes.
 /// Each quantity is a variable (a place in `spans`), laid out in this
-/// order: t, states, inputs, each table's row ids and corners, parameters,
+/// order: t, states, inputs, each table's row ids and corners, `dt` and the
+/// draws, parameters,
 /// unknowns and defined quantities, the axes (these two read as outputs), the grid's
 /// ends and spacing, edge values, the rules' conditions and values, the sides of the equations for
 /// the unknowns and where their searches start, rates.
@@ -30,6 +31,10 @@ pub(super) struct Registers {
     /// axis: one per corner, then for sides the inner and outer cells'
     /// places, the boundary flags and the cell across (ADR 0085).
     pub(super) ends: Vec<Option<Vec<usize>>>,
+    /// The step's length, if read, and each draw (ADR 0128), after the
+    /// places: in the order of the draws.
+    pub(super) dt: Option<usize>,
+    pub(super) draws: Vec<usize>,
     /// Each defined quantity's variable, and each axis's (the position
     /// of every cell).
     pub(super) defined: Vec<usize>,
@@ -73,6 +78,12 @@ impl Registers {
     ) -> Option<usize> {
         if n == "t" {
             return Some(0);
+        }
+        if n == "dt" && self.dt.is_some() {
+            return self.dt;
+        }
+        if let Some(i) = s.draws().position(|x| x.name == n) {
+            return Some(self.draws[i]);
         }
         if let Some(i) = d.states.iter().position(|x| x == n) {
             return Some(self.states[i]);
@@ -130,6 +141,8 @@ pub(super) fn registers(d: &Declared, s: &Shaped, units: &Units) -> Registers {
         params: Vec::new(),
         ids: Vec::new(),
         ends: Vec::new(),
+        dt: None,
+        draws: Vec::new(),
         defined: vec![0; d.defined.len()],
         axes: vec![0; grid.len()],
         grid: Vec::new(),
@@ -170,6 +183,11 @@ pub(super) fn registers(d: &Declared, s: &Shaped, units: &Units) -> Registers {
             let n = a.shape?.corners() + if a.sides_of.is_some() { 4 } else { 0 };
             Some((0..n).map(|_| r.add(a.cells, 1.0)).collect())
         })
+        .collect();
+    r.dt = s.reads_dt.then(|| r.add(1, units.time.scale));
+    r.draws = s
+        .draws()
+        .map(|x| r.add(super::shapes::cells_of(&x.axes, grid), 1.0))
         .collect();
     r.params = s.params.iter().map(|n| r.add(1, scale_of(n))).collect();
     let axis_scales: Vec<f64> = grid.iter().map(|a| scale_of(&a.name)).collect();
@@ -271,6 +289,8 @@ pub(super) fn registers(d: &Declared, s: &Shaped, units: &Units) -> Registers {
             .chain(r.ids.iter().flatten())
             .copied()
             .chain(r.ends.iter().flatten().flatten().copied())
+            .chain(r.dt)
+            .chain(r.draws.iter().copied())
             .map(|v| r.spans[v].len)
             .sum(),
         params: s.params.len(),

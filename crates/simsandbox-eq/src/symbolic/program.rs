@@ -3,11 +3,12 @@
 //! outputs, the rates, the initial values and the rules.
 
 use super::declare::Declared;
+use super::draws::{DrawRun, PerStep};
 use super::functions::Function;
 use super::layout::Registers;
 use super::lower::lower;
 use super::shaped::Shaped;
-use super::shapes::{ast_name, fit, line_of, needed, number};
+use super::shapes::{ast_name, fit, line_of, needed, number, reads};
 use super::statements::{definition_error, EdgeKind, Lhs};
 use super::{Copies, RuleKind, RuleRun};
 use simsandbox_core::Result;
@@ -345,11 +346,42 @@ pub(super) struct Programs {
     pub(super) rates_copy: Copies,
     /// Register buffers: outputs, rates, initial values, rules.
     pub(super) scratch: RefCell<[Vec<f64>; 4]>,
+    pub(super) per_step: PerStep,
+}
+
+/// What the equations take from the step, each draw with the programs
+/// whose steps, `of` each, read it.
+fn per_step(s: &Shaped, r: &Registers, of: [&[(usize, &Expr)]; 4]) -> PerStep {
+    let mut read = [const { Vec::new() }; 4];
+    for (steps, vars) in of.iter().zip(&mut read) {
+        steps.iter().for_each(|(_, e)| reads(e, vars));
+    }
+    let draws: Vec<DrawRun> = s
+        .draws()
+        .zip(&r.draws)
+        .map(|(d, &var)| DrawRun {
+            at: r.spans[var].at,
+            len: r.spans[var].len,
+            ids: match d.axes[..] {
+                [a] => r.ids[a].map(|v| r.spans[v].at),
+                _ => None,
+            },
+            normal: d.normal,
+            purpose: d.purpose,
+            used: std::array::from_fn(|k| read[k].contains(&var)),
+        })
+        .collect();
+    PerStep {
+        dt: r.dt.map(|v| r.spans[v].at),
+        len: draws.iter().map(|d| d.len).sum::<usize>() + usize::from(r.dt.is_some()),
+        draws,
+        now: std::cell::Cell::new(PerStep::UNTOLD),
+    }
 }
 
 /// Build the programs from the lowered expressions, their large arrays
 /// placed and their phases compiled (ADR 0084).
-pub(super) fn programs(d: &Declared, r: &Registers, steps: &Steps) -> Programs {
+pub(super) fn programs(d: &Declared, s: &Shaped, r: &Registers, steps: &Steps) -> Programs {
     let layout = &r.layout;
     let mut output_steps: Vec<(usize, &Expr)> = steps.grid.iter().map(|(v, e)| (*v, e)).collect();
     output_steps.extend(steps.edges.iter().map(|(v, e)| (*v, e)));
@@ -375,11 +407,18 @@ pub(super) fn programs(d: &Declared, r: &Registers, steps: &Steps) -> Programs {
     let rate_steps = needed(rate_steps, &r.rates);
     let mut outputs = Program::with_layout(&r.spans, r.size, &output_steps);
     let mut rates = Program::with_layout(&r.spans, r.size, &rate_steps);
-    let mut rules = (!steps.rules.is_empty()).then(|| {
-        let mut all = output_steps.clone();
-        all.extend(steps.rules.iter().map(|(v, e)| (*v, e)));
-        Program::with_layout(&r.spans, r.size, &all)
-    });
+    let mut rule_steps = output_steps.clone();
+    rule_steps.extend(steps.rules.iter().map(|(v, e)| (*v, e)));
+    let mut rules =
+        (!steps.rules.is_empty()).then(|| Program::with_layout(&r.spans, r.size, &rule_steps));
+    let init_steps: Vec<(usize, &Expr)> = steps.init.iter().map(|(v, e)| (*v, e)).collect();
+    // With unknowns, the rates need what the equations for them read too:
+    // any formula.
+    let mut for_rates = rate_steps.clone();
+    if !d.unknowns.is_empty() {
+        for_rates.extend_from_slice(&output_steps);
+    }
+    let per_step = per_step(s, r, [&output_steps, &for_rates, &init_steps, &rule_steps]);
     // Tables' states are gathered for each evaluation: no arrays in
     // place.
     let has_tables = d.grid.iter().any(|a| a.table.is_some());
@@ -396,10 +435,9 @@ pub(super) fn programs(d: &Declared, r: &Registers, steps: &Steps) -> Programs {
             Copies::place(&mut rates, layout.states, layout.rates_at, layout.states),
         )
     };
-    let mut init = d.state_decls.iter().any(|x| x.array).then(|| {
-        let all: Vec<(usize, &Expr)> = steps.init.iter().map(|(v, e)| (*v, e)).collect();
-        Program::with_layout(&r.spans, r.size, &all)
-    });
+    let mut init = (d.state_decls.iter())
+        .any(|x| x.array)
+        .then(|| Program::with_layout(&r.spans, r.size, &init_steps));
     // Large arrays' phases compiled, once their arrays are placed
     // (ADR 0084).
     for p in [
@@ -429,5 +467,6 @@ pub(super) fn programs(d: &Declared, r: &Registers, steps: &Steps) -> Programs {
         outputs_copy,
         rates_copy,
         scratch,
+        per_step,
     }
 }

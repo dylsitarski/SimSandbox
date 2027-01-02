@@ -293,6 +293,8 @@ pub fn card_at(
                 "accuracy": format!("{:?}", method.labels.accuracy),
             },
             "fused": fused,
+            // Random numbers (ADR 0128): another seed, another run.
+            "draws": crate::describe::draws_random(block),
             "params": Value::Object(by_role),
             // What it says about itself, and whether an agent made it
             // (ADR 0107).
@@ -879,6 +881,10 @@ pub fn markdown(card: &Value) -> String {
             m["accuracy"].as_str().unwrap_or(""),
         ));
         line("");
+        if part["draws"] == json!(true) {
+            line("Draws random numbers: another seed gives another run.");
+            line("");
+        }
         if let Some(eqs) = part["equations"].as_array() {
             line("```text");
             for e in eqs {

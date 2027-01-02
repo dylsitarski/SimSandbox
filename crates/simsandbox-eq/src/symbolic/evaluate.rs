@@ -143,7 +143,8 @@ impl EquationSet {
     /// the edges' ends).
     pub fn inputs_len(&self) -> usize {
         let ends: usize = self.tables.iter().map(|t| t.places() * t.rows).sum();
-        self.layout.inputs - self.tables.iter().map(|t| t.rows).sum::<usize>() - ends
+        let rows: usize = self.tables.iter().map(|t| t.rows).sum();
+        self.layout.inputs - rows - ends - self.per_step.len
     }
 
     /// Each edge table's ends as places among its table's rows (ADR 0079
@@ -347,7 +348,7 @@ impl EquationSet {
         let mut scratch = self.scratch.borrow_mut();
         if let Some(init) = &self.init {
             let v = &mut scratch[2];
-            self.fill(0.0, known, u, p, v);
+            self.fill(2, 0.0, known, u, p, v);
             init.run(v);
             x0.copy_from_slice(&v[1..=self.layout.states]);
         }
@@ -367,7 +368,7 @@ impl EquationSet {
         let ns = self.layout.states;
         let at = self.layout.rates_at;
         let mut v = self.scratch.borrow()[1].clone();
-        self.fill(t, x, u, p, &mut v);
+        self.fill(1, t, x, u, p, &mut v);
         self.find_unknowns(&mut v);
         self.rates.run(&mut v);
         self.rates.dependencies_at(Some(&v), 1..1 + ns, at..at + ns)
@@ -380,17 +381,18 @@ impl EquationSet {
             return Vec::new();
         };
         let v = &mut self.scratch.borrow_mut()[3];
-        self.fill(t, x, u, p, v);
+        self.fill(3, t, x, u, p, v);
         program.run(v);
         v.clone()
     }
 
     /// Put time `t`, states `x`, inputs `u` and parameters `p` in the
-    /// registers `v`. Missing inputs read as 0.
-    fn fill(&self, t: f64, x: &[f64], u: &[f64], p: &[f64], v: &mut [f64]) {
+    /// registers `v` of program `which` (by its place in `scratch`).
+    /// Missing inputs read as 0.
+    fn fill(&self, which: usize, t: f64, x: &[f64], u: &[f64], p: &[f64], v: &mut [f64]) {
         let ns = self.layout.states;
         v[1..=ns].copy_from_slice(&x[..ns]);
-        self.fill_rest(t, u, p, v);
+        self.fill_rest(which, t, u, p, v);
     }
 
     /// As [`EquationSet::fill`], with only the parts `states` of the
@@ -398,6 +400,7 @@ impl EquationSet {
     #[allow(clippy::too_many_arguments)]
     fn fill_parts(
         &self,
+        which: usize,
         t: f64,
         x: &[f64],
         states: &[std::ops::Range<usize>],
@@ -408,11 +411,12 @@ impl EquationSet {
         for r in states {
             v[1 + r.start..1 + r.end].copy_from_slice(&x[r.clone()]);
         }
-        self.fill_rest(t, u, p, v);
+        self.fill_rest(which, t, u, p, v);
     }
 
-    /// Time, inputs and parameters into the registers.
-    fn fill_rest(&self, t: f64, u: &[f64], p: &[f64], v: &mut [f64]) {
+    /// Time, inputs, what the step gives (`dt`, random numbers) and
+    /// parameters into the registers.
+    fn fill_rest(&self, which: usize, t: f64, u: &[f64], p: &[f64], v: &mut [f64]) {
         let Layout {
             states: ns,
             inputs: ni,
@@ -422,6 +426,9 @@ impl EquationSet {
         v[0] = t;
         for (k, slot) in v[1 + ns..1 + ns + ni].iter_mut().enumerate() {
             *slot = u.get(k).copied().unwrap_or(0.0);
+        }
+        if self.per_step.any() {
+            self.per_step.fill(which, v);
         }
         v[1 + ns + ni..1 + ns + ni + np].copy_from_slice(&p[..np]);
     }
@@ -476,7 +483,7 @@ impl Equations for EquationSet {
         let (ns, at) = (self.layout.states, self.layout.rates_at);
         let copies = &self.rates_copy;
         if !copies.placed || dx.len() < ns {
-            self.fill(t, x, u, p, v);
+            self.fill(1, t, x, u, p, v);
             self.find_unknowns(v);
             self.rates.run(v);
             let n = dx.len().min(ns);
@@ -486,10 +493,10 @@ impl Equations for EquationSet {
         // Large arrays read from `x` and written to `dx` where they are
         // (the unknowns are found from the registers).
         if self.unknowns.is_some() {
-            self.fill(t, x, u, p, v);
+            self.fill(1, t, x, u, p, v);
             self.find_unknowns(v);
         } else {
-            self.fill_parts(t, x, &copies.states, u, p, v);
+            self.fill_parts(1, t, x, &copies.states, u, p, v);
         }
         self.rates.run_outside(
             v,
@@ -514,7 +521,7 @@ impl Equations for EquationSet {
             // The fixed states are outputs; states over rows are not.
             let nf = self.layout.fixed;
             y[..nf].copy_from_slice(&x[..nf]);
-            self.fill(t, x, u, p, v);
+            self.fill(0, t, x, u, p, v);
             self.find_unknowns(v);
             self.outputs.run(v);
             y[nf..nf + len].copy_from_slice(&v[at..at + len]);
@@ -522,10 +529,10 @@ impl Equations for EquationSet {
         }
         y[..ns].copy_from_slice(&x[..ns]);
         if self.unknowns.is_some() {
-            self.fill(t, x, u, p, v);
+            self.fill(0, t, x, u, p, v);
             self.find_unknowns(v);
         } else {
-            self.fill_parts(t, x, &copies.states, u, p, v);
+            self.fill_parts(0, t, x, &copies.states, u, p, v);
         }
         // Large arrays read from `x` and written to `y` where they are.
         let (_, rest) = y.split_at_mut(ns);
@@ -591,7 +598,7 @@ impl EquationSet {
             put(&mut c.changes[1 + ns + ni..1 + ns + ni + np], by.p);
         }
         let v = &mut self.scratch.borrow_mut()[which];
-        self.fill(at.t, at.x, at.u, at.p, v);
+        self.fill(which, at.t, at.x, at.u, at.p, v);
         if let Some(u) = unknowns {
             self.find_unknowns(v);
             let (given, rest) = c.changes.split_at_mut(u.at);
@@ -665,6 +672,10 @@ impl OdeSystem for EquationSet {
             *d = all;
         }
         Some(deps)
+    }
+
+    fn as_stepped(&self) -> Option<&dyn simsandbox_core::block::Stepped> {
+        self.stepped()
     }
 
     fn start(&self) {

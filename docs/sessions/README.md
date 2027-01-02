@@ -12,6 +12,7 @@ One note per non-trivial working session (human or agent): what was done, what w
 
 | Date | Note | Summary |
 | --- | --- | --- |
+| 2027-01-02 | [Random numbers, `dt` and `mod` in typed equations](2027-01-02-random-numbers.md) | ADR 0128 accepted, its step 1 built |
 | 2027-01-02 | [Agents in typed equations: the design](2027-01-02-agents-design.md) | ADR 0128 proposed, with update orders, changing rows and neighbour searches measured |
 | 2027-01-01 | [Loops out of the kernel](2027-01-01-loops-out-of-the-kernel.md) | ADR 0127 step 4: `run.loops` solved by `simsandbox-eq`, damped where plain Newton fails; steady searches right closer to a fold |
 | 2027-01-01 | [Steady states](2027-01-01-steady-states.md) | ADR 0127 step 2: the method `steady`, alone, wired together and beside moving blocks |

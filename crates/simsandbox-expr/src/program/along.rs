@@ -117,7 +117,7 @@ fn call1(f: Func, a: f64, da: &Lanes) -> (f64, Lanes) {
         Func::Log10 => 1.0 / (a * std::f64::consts::LN_10),
         Func::Sqrt => 0.5 / v,
         Func::Sign | Func::Floor | Func::Ceil => 0.0,
-        Func::Atan2 | Func::Min | Func::Max | Func::Pow => {
+        Func::Atan2 | Func::Min | Func::Max | Func::Pow | Func::Mod => {
             unreachable!("a function of two values")
         }
     };
@@ -130,6 +130,11 @@ fn call2(f: Func, a: f64, b: f64, da: &Lanes, db: &Lanes) -> (f64, Lanes) {
         Func::Atan2 => {
             let r2 = a * a + b * b;
             (a.atan2(b), blend(b / r2, da, -a / r2, db))
+        }
+        // a less a whole number of b's, which stays as it is.
+        Func::Mod => {
+            let v = f.apply(a, b);
+            (v, blend(1.0, da, -((a - v) / b).round(), db))
         }
         Func::Min | Func::Max => {
             let v = f.apply(a, b);
@@ -719,6 +724,13 @@ mod tests {
         check("copy", 8, &var(1));
         for (name, f) in Func::ALL {
             match f {
+                // Off its jumps, one of which is where 2.1 is three times 0.7.
+                Func::Mod => {
+                    let off = |v| op(Op::Add, var(v), Expr::Num(0.05));
+                    check(name, 7, &call(*f, vec![off(1), var(2)]));
+                    check(name, 8, &call(*f, vec![off(3), var(2)]));
+                    check(name, 8, &call(*f, vec![off(1), positive()]));
+                }
                 Func::Atan2 | Func::Min | Func::Max | Func::Pow => {
                     check(name, 7, &call(*f, vec![var(1), var(2)]));
                     check(name, 8, &call(*f, vec![positive(), var(2)]));

@@ -1,6 +1,6 @@
 # Typed equations: the language
 
-_Last updated: 2027-01-01_
+_Last updated: 2027-01-02_
 
 The lines of an `eq.equations` block's `equations` ([ADR 0017](../decisions/0017-typed-equations.md)), the primary way to build a model ([ADR 0091](../decisions/0091-equations-first-hosting-for-existing-codes.md)). This page is the whole language as the code reads it; the decisions behind each part are in the ADRs it links. Every block of lines marked `ssbx` here is parsed by a test (`crates/simsandbox-eq/tests/reference.rs`), which also checks that every function is listed, so the page cannot fall behind the code.
 
@@ -103,7 +103,7 @@ param NAME[table] [unit] [= expression]   a value per row, which does not change
 
 - A default is a plain number, not an expression.
 - `as ROLE` says what kind of value it is ([ADR 0109](../decisions/0109-parameter-roles-key-parameters-port-groups.md)): `property` (the default), `geometry`, `start` (acts when the run starts again), `tuning` (gains, limits, set points) or `numerics`. A state's initial value (`x0`) is `start`. Another word is an error at its line. The retired `drive` role ([ADR 0115](../decisions/0115-parameters-are-set-inputs-are-wired.md)) is converted as a file is read: `param F … as drive` becomes `input F … = value`, an input with a default. Interfaces group parameters by role: `param k1 [N/m] = -10 as tuning  # gain on position`.
-- Every other name used in an equation, a grid's ends, an array's initial value, an edge value or a [rule](#rules-between-steps) is a parameter too, with default 1, in order of first use (those used only in rules after the others).
+- Every other name but [`dt`](#equations) used in an equation, a grid's ends, an array's initial value, an edge value or a [rule](#rules-between-steps) is a parameter too, with default 1, in order of first use (those used only in rules after the others).
 - A value per row is kept with the rows and filled from the table's `start` file; it is an output of the block and has no entry among the parameters. It needs a block with states (`dx/dt = …`, `x' = …` or `x[n+1] = …`).
 
 ### `state`
@@ -181,6 +181,7 @@ NAME = expression [unit]          a formula: an output computed at every instant
 ```
 
 - A formula may use formulas defined above it; a state's equation may use any formula.
+- **`dt`** is the block's step in seconds, in maps and in the rules of any block. A block that declares a `dt` of its own (`param dt = 1`) keeps that. Elsewhere, in rates and in a block without states, `dt` must be declared.
 - In a map, `x[n]` is `x`, the present value, in every equation and in the [rules](#rules-between-steps); an initial value uses no state.
 - A formula is over the axes its right side uses; a state's right side over fewer axes than the state is spread over them.
 
@@ -322,6 +323,7 @@ Applied cell by cell to arrays; arguments over different axes spread over all of
 | `abs` `floor` `ceil` | 1 | The argument's |
 | `sign` | 1 | Gives −1, 0 or 1 |
 | `min` `max` | 2 | Both the same; kept |
+| `mod` | 2 | Both the same; kept. `mod(a, b)` is what is left of `a` after whole times `b`: from 0 up to `b`, for a negative `a` too, so it wraps a field |
 | `atan2` | 2 | Both the same; dimensionless out |
 | `pow` | 2 | As `^` |
 
@@ -363,6 +365,35 @@ Applied cell by cell to arrays; arguments over different axes spread over all of
 | `boundary(f)` | 1 for a side on the boundary, else 0 | None |
 
 `lap`, `dd`, `prev`, `next`, `spacing` and `on` work along grids, not tables: rows have no neighbours by place, only by the edges and sides that join them. Where a call's later arguments name a table or an axis, or are a plain number (a corner, a component), they have no unit to check.
+
+### Random numbers
+
+[ADR 0128](../decisions/0128-agents-in-typed-equations.md).
+
+| Call | Gives | Unit |
+| --- | --- | --- |
+| `uniform(tbl)`, `uniform(x, y)`, `uniform()` | A random number from 0 up to 1: one for each row, for each cell, or one alone | None |
+| `normal(tbl)`, `normal(x, y)`, `normal()` | The same, normally distributed: mean 0, variance 1 (`normal(f, k, x, y)`, with a number second, is a side's normal) | None |
+
+- **Each step gives new numbers**, the same wherever the line is read within the step. A formula shows the number the next step will use.
+- **Where:** in a map's lines, formulas and rules, and in the starting values of arrays and rows in any block with states (a single state starts from its parameter `x0`). Not in rates: noise in a rate needs a method of its own. Not in a block without states, an equation for an [unknown](#unknown), a grid's ends or an edge value: draw in a map and connect it, or in a line above.
+- **The same seed gives the same run.** A number depends on the model's seed (`run.seed`), the block's name, the step, the row's id (or the cell's number), and the line: what is on its left and which draw in it this is. So a run can be rewound and replayed, one row's numbers do not change when others come or go, and editing a line leaves the numbers of the others as they were. A rule counts by what it does to which table: the second `add` to `a` keeps its numbers while it is the second.
+- `check` lists the blocks that draw under `draws`, and the model card says so.
+
+```ssbx
+# animals that wander on a square field and wrap at its edges
+param D [m^2/s] = 2
+param size [m] = 40
+param rate [1/s] = 0.01
+table a
+start a = 100
+state x[a] [m] = size*uniform(a)
+state y[a] [m] = size*uniform(a)
+stride = sqrt(2*D*dt)
+x[n+1] = mod(x + stride*normal(a), size)
+y[n+1] = mod(y + stride*normal(a), size)
+remove a where uniform(a) < rate*dt
+```
 
 A study's `reduce` formulas have functions of their own over a run in time (`final`, `mean`, `min`, `max`, `amplitude`, `period`, `first_time`, `at_times`, `at_samples`; [headless guide](../guides/headless.md)); they are not part of this language.
 

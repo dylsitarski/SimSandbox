@@ -1,6 +1,6 @@
 //! Lowering a checked syntax tree to an expression with its axes (ADR 0080).
 
-use super::functions::{grids, linear, meshes, reduce, tables, Function};
+use super::functions::{grids, linear, meshes, reduce, tables, Function, NO_DRAW};
 use super::shapes::{fit, union, Shapes};
 use super::Axis;
 use simsandbox_expr::{Along, Ast, Expr};
@@ -94,6 +94,12 @@ impl Lower<'_> {
                     .collect();
                 (Expr::Call(*f, args), to)
             }
+            Ast::Apply(name, args, column) if super::draws::is_draw(name, args) => {
+                return Err(simsandbox_expr::Error {
+                    column: *column,
+                    message: NO_DRAW.into(),
+                })
+            }
             Ast::Apply(name, args, _) => return self.apply(name, args),
         })
     }
@@ -141,6 +147,7 @@ impl Lower<'_> {
             Outer => meshes::cell_lower(self, args, 1),
             Across => meshes::cell_lower(self, args, 3),
             Boundary => meshes::boundary_lower(self, args),
+            Uniform => unreachable!("a draw"),
         }
     }
 }

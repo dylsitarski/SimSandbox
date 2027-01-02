@@ -941,6 +941,11 @@ pub struct Simulator {
     /// The Blocks that search for unknowns from their last solution
     /// ([`Simulator::keep_solutions`]).
     solving: Vec<usize>,
+    /// The Blocks told which step comes next ([`Simulator::tell`]), and
+    /// the step's length without clocks: the last one's, before it the
+    /// model's.
+    stepped: Vec<usize>,
+    dt: f64,
 }
 
 /// Stands in for a Block lent to a thread of the pool for one instant;
@@ -1268,6 +1273,10 @@ impl Simulator {
             .collect();
         // A block with driven parameters may have computed its outputs with
         // values since replaced: kept.
+        let stepped: Vec<bool> = (model.blocks.iter())
+            .map(|b| b.as_stepped().is_some())
+            .collect();
+        let dt = model.step;
         let recomputable = model
             .blocks
             .iter()
@@ -1323,6 +1332,8 @@ impl Simulator {
             held: vec![false; blocks],
             grouped: Vec::new(),
             solving: Vec::new(),
+            stepped: (0..blocks).filter(|&b| stepped[b]).collect(),
+            dt,
         };
         // A model with nothing in time is evaluated: each of its points
         // starts its searches afresh (ADR 0127 point 2).
@@ -1367,9 +1378,6 @@ impl Simulator {
     /// Block re-initialises its state, so changed initial conditions take
     /// effect. Snapshots taken earlier stay valid.
     pub fn restart(&mut self, t0: f64) -> Result<()> {
-        for bi in 0..self.model.blocks.len() {
-            self.start_block(bi, t0, true)?;
-        }
         self.t = t0;
         self.step = 0;
         self.changed.clear();
@@ -1378,6 +1386,10 @@ impl Simulator {
         // Listed instants already past are not reached again.
         for (c, clock) in self.model.clocks.iter().enumerate() {
             self.clock_taken[c] = clock.times.partition_point(|&(_, t)| t <= t0) as u128;
+        }
+        self.tell(0, &|_| true);
+        for bi in 0..self.model.blocks.len() {
+            self.start_block(bi, t0, true)?;
         }
         self.active.fill(true);
         self.gates.fill([f64::NAN; 2]);
@@ -1392,6 +1404,58 @@ impl Simulator {
         self.start_driven(&starting, t0, &mut |sim, bi| sim.start_block(bi, t0, false))?;
         self.keep_solutions();
         Ok(())
+    }
+
+    /// The step block `b` takes next, or with `after` 1 the one after it.
+    fn ahead(&self, b: usize, after: u64) -> StepContext {
+        let seed = self.seeds[b];
+        let c = self.model.clock_of.get(b).copied().unwrap_or(0);
+        let Some(clock) = self.model.clocks.get(c) else {
+            return StepContext {
+                t: self.t + after as f64 * self.dt,
+                dt: self.dt,
+                step: self.step + after,
+                seed,
+            };
+        };
+        let step = self.clock_taken[c] as u64 + after;
+        if clock.times.is_empty() {
+            return StepContext {
+                t: self.clock_t[c] + after as f64 * clock.dt,
+                dt: clock.dt,
+                step,
+                seed,
+            };
+        }
+        // From one listed time to the next; past the last, where no step
+        // follows, as long as the last.
+        let at = |n: u64| clock.times.get(n as usize).map(|i| i.1);
+        let t = match after {
+            0 => self.clock_t[c],
+            _ => at(step - 1).unwrap_or(self.clock_t[c]),
+        };
+        let dt = match (at(step), &clock.times[..]) {
+            (Some(end), _) => end - t,
+            (None, [.., (_, a), (_, b)]) => b - a,
+            _ => 0.0,
+        };
+        StepContext { t, dt, step, seed }
+    }
+
+    /// Whether what block `b` shows reads the step's length.
+    fn reads_dt(&self, b: usize) -> bool {
+        (self.model.blocks[b].as_stepped()).is_some_and(|s| s.reads_dt())
+    }
+
+    /// Tell the Blocks `of` that ask ([`crate::block::Stepped`]) which step
+    /// their evaluations are for: the next, or with `after` 1 the one after
+    /// it.
+    fn tell(&self, after: u64, of: &dyn Fn(usize) -> bool) {
+        for &b in self.stepped.iter().filter(|&&b| of(b)) {
+            if let Some(s) = self.model.blocks[b].as_stepped() {
+                s.before(self.ahead(b, after));
+            }
+        }
     }
 
     /// Blocks that solve equations search from the solutions they have
@@ -1457,6 +1521,7 @@ impl Simulator {
     /// Block `bi`'s state and tables as it starts; `fresh` clears its
     /// inputs.
     fn init_block(&mut self, bi: usize, fresh: bool) -> Result<()> {
+        self.tell(0, &|b| b == bi);
         let block = &mut self.model.blocks[bi];
         let params = &self.model.params[bi];
         // As when it was built: what it does not set starts at 0, not
@@ -1667,10 +1732,21 @@ impl Simulator {
         if !self.model.clocks.is_empty() {
             return self.advance();
         }
+        // What read another length before it reads this one.
+        if dt != self.dt {
+            self.dt = dt;
+            self.tell(0, &|_| true);
+            for b in 0..self.model.blocks.len() {
+                if self.reads_dt(b) && !self.changed.contains(&b) {
+                    self.changed.push(b);
+                }
+            }
+        }
         if !self.changed.is_empty() {
             self.refresh_changed()?;
         }
         self.gate(&|_| true)?;
+        self.tell(1, &|_| true);
         let base = StepContext {
             t: self.t,
             dt,
@@ -1917,6 +1993,7 @@ impl Simulator {
             .collect();
         // Activated parts (ADR 0088) at this instant of their clocks.
         self.gate(&|c: usize| stepping[c])?;
+        self.tell(1, &|b| stepping[self.model.clock_of[b]]);
         for (b, a) in self.active.iter_mut().enumerate() {
             *a = reaching[self.model.clock_of[b]] && !self.held[b];
         }
@@ -2416,6 +2493,7 @@ impl Simulator {
         self.gates.clone_from(&snap.gates);
         self.starts.clone_from(&snap.starts);
         self.held.clone_from(&snap.held);
+        self.tell(0, &|_| true);
         self.states.clone_from(&snap.states);
         self.tables.clone_from(&snap.tables);
         self.model.params.clone_from(&snap.params);

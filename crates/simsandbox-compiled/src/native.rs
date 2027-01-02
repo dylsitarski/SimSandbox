@@ -963,6 +963,8 @@ fn func(f: Func, x: &str, y: &str) -> String {
         Func::Min => format!("{x}.min({y})"),
         Func::Max => format!("{x}.max({y})"),
         Func::Pow => format!("{x}.powf({y})"),
+        // `simsandbox_expr::modulo`, written out.
+        Func::Mod => format!("{{ let b: f64 = {y}; let r: f64 = ({x}) % b; let b = b.abs(); let r = if r < 0.0 {{ r + b }} else {{ r }}; if r == b || r == 0.0 {{ 0.0 }} else {{ r }} }}"),
     }
 }
 

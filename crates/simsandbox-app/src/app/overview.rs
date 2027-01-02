@@ -286,6 +286,9 @@ impl SimApp {
                             text(&me["speed"]),
                             text(&me["accuracy"]),
                         ));
+                        if part["draws"] == true {
+                            ui.weak("Draws random numbers: another seed gives another run.");
+                        }
                         let equations = strings(&part["equations"]);
                         if !equations.is_empty() {
                             egui::Frame::group(ui.style()).show(ui, |ui| {

@@ -1,6 +1,6 @@
 # 0034 — The agent domain: populations, update order and randomness
 
-- **Status:** Accepted
+- **Status:** Accepted; the `update` setting and populations as a shape of their own are to go by [ADR 0128](0128-agents-in-typed-equations.md) (not yet built)
 - **Date:** 2026-10-19
 
 ## Context

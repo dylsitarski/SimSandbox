@@ -88,7 +88,8 @@ impl EquationSet {
             outputs_copy,
             rates_copy,
             scratch,
-        } = programs(&declared, &registers, &steps);
+            per_step,
+        } = programs(&declared, &shaped, &registers, &steps);
         let unknowns = Unknowns::new(&declared, &shaped, &registers, sides, froms)?;
         Ok(Self {
             unknowns,
@@ -109,6 +110,7 @@ impl EquationSet {
             rules_program,
             inputs_in,
             rows_out,
+            per_step,
             source: (name.to_string(), lines.to_vec()),
         })
     }

@@ -254,6 +254,7 @@ impl RunFrom {
         Point {
             t: self.t,
             step: self.step,
+            dt: f64::NAN,
             clocks: self.clocks.iter().map(|&(t, n)| (t, n.into())).collect(),
             defined: Vec::new(),
             blocks: self

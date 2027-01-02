@@ -14,8 +14,8 @@ use crate::ode::{OdeBlock, OdeSystem};
 use crate::symbolic::EquationSet;
 use simsandbox_core::block::{
     AccuracyClass, At, Block, BlockSpec, Causality, Changes, Derivatives, Equations, GeneratedCode,
-    Lanes, MethodSpec, ParamRole, Pictures, SpeedClass, Steady, StepContext, StepIo, TimeSemantics,
-    Unknowns, LANES,
+    Lanes, MethodSpec, ParamRole, Pictures, SpeedClass, Steady, StepContext, StepIo, Stepped,
+    TimeSemantics, Unknowns, LANES,
 };
 use simsandbox_core::fusion::GroupSystem;
 use simsandbox_core::registry::{MethodOption, MethodSettings};
@@ -295,6 +295,10 @@ impl Block for SteadyBlock {
 
     fn as_unknowns(&self) -> Option<&dyn Unknowns> {
         Some(self)
+    }
+
+    fn as_stepped(&self) -> Option<&dyn Stepped> {
+        self.system().as_stepped()
     }
 
     fn as_derivatives(&self) -> Option<&dyn Derivatives> {
